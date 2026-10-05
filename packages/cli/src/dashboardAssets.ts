@@ -1,12 +1,5 @@
-import { DashboardAssets } from "@things/server";
-import { Effect, Layer, Option } from "effect";
-
-/** `DashboardAssets` over a build's files, each one's bytes by its path in the build. */
-export const layerDashboardAssets = (files: ReadonlyMap<string, Uint8Array>) =>
-  Layer.succeed(
-    DashboardAssets,
-    DashboardAssets.of({ read: (path) => Effect.succeed(Option.fromNullishOr(files.get(path))) }),
-  );
+import { layerDashboardAssets } from "@things/server";
+import { Effect, Layer } from "effect";
 
 /**
  * `DashboardAssets` over `@things/web/assets`, the module the dashboard's

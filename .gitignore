@@ -27,3 +27,11 @@ session-*.md
 # Isolated dev stores, lockfiles and seed staging directories.
 # Root-anchored so it only matches this worktree's stores.
 /storage/
+/packages/worker/src/prime.generated.ts
+/packages/worker/.wrangler/
+/packages/worker/.dev.vars
+.cloudflare/
+
+# A hosted deployment's settings are its own; only the example is in source.
+/packages/worker/deployments/*
+!/packages/worker/deployments/example.json

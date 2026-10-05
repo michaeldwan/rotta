@@ -70,6 +70,7 @@ describe("generateQueuedSummaries", () => {
       const result = yield* pass();
       assert.strictEqual(result.generated, 2);
       assert.deepStrictEqual(result.failed, []);
+      assert.isUndefined(result.retryAt);
       assert.deepStrictEqual(yield* queue, []);
       assert.deepStrictEqual(yield* stored, [
         `${home.id} summary of the plan true`,
@@ -193,6 +194,7 @@ describe("generateQueuedSummaries", () => {
       const early = yield* pass(fail);
       assert.deepStrictEqual(early.given, []);
       assert.isFalse(early.remaining);
+      assert.strictEqual(early.retryAt, T0 + summaryRetryDelay);
 
       const minutes = (n: number) => n * 60_000;
       // 5 minutes, doubling, until it reaches six hours, and six hours after.

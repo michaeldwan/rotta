@@ -1,0 +1,427 @@
+// One project: a SQLite Durable Object serving the same HTTP app the local
+// server does (@things/server's layerApp), for this one project, over its own
+// storage. Its project is the name the Worker reaches it by (`getByName`),
+// always the project's own name, which the Worker resolves through the
+// Directory object first. The Worker sends it only requests it has
+// authenticated, naming the user in `X-Things-User`.
+//
+// The dashboard learns of a write from the object itself rather than by
+// polling: `/<project>/-/api/changes` is a WebSocket the object accepts with
+// the hibernation API, so an open page costs nothing while nothing changes.
+// It sends the project's data version (`{"data_version": n}`) once on
+// connecting, then again after every commit (an MCP write, a dashboard write
+// or an import) and after a summaries pass that saved any.
+//
+// A Durable Object exists for any name, so a project's database is its
+// storage once migrated, which only the project's first write or an import
+// does, after registering the project in the Directory object. Until then the
+// project reads as empty: a read runs on the storage migrated inside a
+// transaction that is rolled back, which leaves nothing behind.
+import { SqliteClient } from "@effect/sql-sqlite-do";
+import {
+  CommitListener,
+  Directory,
+  generateQueuedSummaries,
+  IdCounter,
+  migrate,
+  migrations,
+} from "@things/core";
+import {
+  isCrossSite,
+  parseDashboardPath,
+  Store,
+  summaryBatchSize,
+  summaryConcurrency,
+} from "@things/server";
+import { DurableObject } from "cloudflare:workers";
+import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { appHandler, failure, readConfig, version } from "./app.ts";
+import { hostedDirectory, refused, type Refused } from "./Directory.ts";
+import type { Env } from "./env.ts";
+import { fromSnapshotValue, snapshotTables, type Snapshot } from "./snapshot.ts";
+import { layerWorkersAiSummaries } from "./summaries.ts";
+
+/**
+ * Registers the project `name` in the Directory object before its database is
+ * created, refusing a project's name in another case as taken. One can only
+ * have registered since the Worker resolved `name`, and the Worker reaches a
+ * project's object by its registered name alone, so a database here would be
+ * one nothing reaches. (The local server lets the database's name win when it
+ * next registers its databases; the hosted directory has none to register.)
+ */
+const registerProject = (name: string) =>
+  Effect.flatMap(hostedDirectory.registerProject(name), (registration) =>
+    registration.project === name
+      ? Effect.succeed(registration)
+      : Effect.fail(
+          new Directory.NameTakenError({
+            name,
+            taken: registration.project,
+            kind: "project",
+            project: registration.project,
+          }),
+        ),
+  );
+
+/** How long after a write the summaries pass runs, so a burst of writes takes one. */
+const summaryDelay = 2_000;
+
+/** When a pass leaves summaries it couldn't generate, how long before it tries again. */
+const summaryRetry = 5 * 60_000;
+
+/** Ends a transaction on an empty project's storage, rolling it back: `exit` is what ran in it. */
+class RolledBack extends Data.TaggedError("RolledBack")<{
+  readonly exit: Exit.Exit<unknown, unknown>;
+}> {}
+
+/**
+ * Runs `effect` on storage that has no project's database yet, migrated
+ * inside a transaction that is then rolled back, whatever `effect` did:
+ * nothing it or the migrations wrote is kept.
+ */
+const onEmptyStorage = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient | IdCounter>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const exit = yield* sql
+      .withTransaction(
+        Effect.flatMap(Effect.exit(Effect.andThen(Effect.orDie(migrate), effect)), (exit) =>
+          Effect.fail(new RolledBack({ exit })),
+        ),
+      )
+      .pipe(
+        Effect.catchTag("RolledBack", (rolledBack) => Effect.succeed(rolledBack.exit)),
+        Effect.orDie,
+      );
+    return yield* exit as Exit.Exit<A, E>;
+  });
+
+/** This build's migrations as `<id>_<name>`, by id: what an imported snapshot's must be. */
+const buildMigrations = Object.keys(migrations)
+  .map((key) => {
+    const [id, ...name] = key.split("_");
+    return [Number(id), name.join("_")] as const;
+  })
+  .toSorted(([a], [b]) => a - b)
+  .map(([id, name]) => `${id}_${name}`);
+
+/** Why an import into a project was refused once the import began. */
+class ImportRefused extends Data.TaggedError("ImportRefused")<{ readonly refused: Refused }> {}
+
+type Client = SqlClient.SqlClient | IdCounter;
+type Database = Client | CommitListener;
+
+export class Project extends DurableObject<Env> {
+  #handler: ((request: Request) => Promise<Response>) | undefined;
+  #client: Promise<Context.Context<Client>> | undefined;
+  #database: Promise<Context.Context<Database>> | undefined;
+  // The data version pushed to the dashboard. DO SQLite has one connection, whose
+  // own writes never move `PRAGMA data_version`, so each commit counts here;
+  // starting from the clock means a restarted object never repeats a version
+  // a page already saw.
+  #dataVersion = Date.now();
+  /** The generator summaries come from: Workers AI, when the Worker has it bound. */
+  readonly #summaries =
+    this.env.AI === undefined || !this.env.SUMMARY_MODEL
+      ? undefined
+      : layerWorkersAiSummaries(this.env.AI, this.env.SUMMARY_MODEL);
+
+  /** This object's project: the name the Worker reached it by. */
+  get #project(): string {
+    const name = this.ctx.id.name;
+    if (name === undefined) throw new Error("a Project object is reached only by a project's name");
+    return name;
+  }
+
+  /** Whether the project has a database: storage its first write or an import migrated. */
+  #hasDatabase(): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'effect_sql_migrations'")
+        .toArray().length > 0
+    );
+  }
+
+  /**
+   * Loads a project's rows from a local database's snapshot, in one
+   * transaction: what moves a project from a local store to this one. Like a
+   * first write, it registers the project in the directory before creating
+   * its database, and removes the registration again when it registered it
+   * and the import fails. Refused unless the snapshot was taken at the
+   * migrations this build runs, so every row lands in the columns it was read
+   * from, and the project has no things yet.
+   */
+  async importSnapshot(snapshot: Snapshot): Promise<Record<string, number> | Refused> {
+    const project = this.#project;
+    const theirs = snapshot.migrations.map(([id, name]) => `${id}_${name}`);
+    if (buildMigrations.join() !== theirs.join()) {
+      return refused(
+        409,
+        "conflict",
+        `the snapshot's migrations (${theirs.join(", ")}) aren't this build's (${buildMigrations.join(", ")})`,
+      );
+    }
+    const unknown = Object.keys(snapshot.tables).filter(
+      (table) => !(snapshotTables as ReadonlyArray<string>).includes(table),
+    );
+    if (unknown.length > 0) {
+      return refused(409, "conflict", `the snapshot has unknown tables: ${unknown.join(", ")}`);
+    }
+    const registration = await Effect.runPromise(Effect.result(registerProject(project)));
+    if (registration._tag === "Failure") {
+      const error = registration.failure;
+      if (error._tag === "StoreError") throw new Error(error.message, { cause: error.cause });
+      return refused(
+        error._tag === "NameTakenError" ? 409 : 400,
+        error._tag === "NameTakenError" ? "conflict" : "validation",
+        `can't create project ${JSON.stringify(project)}: ${error.message}`,
+      );
+    }
+    const storage = this.ctx.storage;
+    const load = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* migrate;
+          if (storage.sql.exec("SELECT 1 FROM things LIMIT 1").toArray().length > 0) {
+            return yield* new ImportRefused({
+              refused: refused(
+                409,
+                "conflict",
+                `project ${project} already has things; import only into a new project`,
+              ),
+            });
+          }
+          return yield* Effect.try({
+            try: () => {
+              const counts: Record<string, number> = {};
+              // A new project's database already holds its counters' first
+              // rows, which a snapshot with counters replaces.
+              if (snapshot.tables["counters"] !== undefined)
+                storage.sql.exec("DELETE FROM counters");
+              for (const table of snapshotTables) {
+                const data = snapshot.tables[table];
+                if (data === undefined) continue;
+                const columns = data.columns
+                  .map((column) => `"${column.replaceAll('"', '""')}"`)
+                  .join(", ");
+                const marks = data.columns.map(() => "?").join(", ");
+                const insert = `INSERT INTO ${table} (${columns}) VALUES (${marks})`;
+                for (const row of data.rows)
+                  storage.sql.exec(insert, ...row.map(fromSnapshotValue));
+                counts[table] = data.rows.length;
+              }
+              return counts;
+            },
+            // A row the schema refuses, or a table without columns: the
+            // snapshot is what's wrong.
+            catch: (error) =>
+              new ImportRefused({
+                refused: refused(
+                  400,
+                  "validation",
+                  `the snapshot doesn't load: ${error instanceof Error ? error.message : String(error)}`,
+                ),
+              }),
+          });
+        }),
+      );
+    });
+    const loaded = await Effect.runPromise(
+      Effect.result(Effect.provideContext(load, await this.#openClient())),
+    );
+    if (loaded._tag === "Success") {
+      this.#committed();
+      return loaded.success;
+    }
+    // The transaction rolled back, so a project this import registered has
+    // no database: it isn't one. Unless a first write, landing while this
+    // import waited on the directory, created the database since.
+    if (registration.success.registered && !this.#hasDatabase()) {
+      await Effect.runPromise(Effect.ignore(hostedDirectory.unregisterProject(project)));
+    }
+    const error = loaded.failure;
+    if (error._tag === "ImportRefused") return error.refused;
+    throw new Error(`import into ${project}: ${String(error)}`, { cause: error });
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    // Parsed only when it could be: every MCP and API request comes this way.
+    if (pathname.endsWith("/-/api/changes")) {
+      const path = parseDashboardPath(pathname);
+      if (path?.project === this.#project && path.rest?.join("/") === "api/changes") {
+        return Promise.resolve(this.#acceptChanges(request));
+      }
+    }
+    this.#handler ??= this.#build();
+    return this.#handler(request);
+  }
+
+  /**
+   * A page's `api/changes` WebSocket, accepted for hibernation: the object
+   * can leave memory while it's open, and each new data version wakes it to
+   * send. Refused unless it's a WebSocket upgrade from a page on this site.
+   */
+  #acceptChanges(request: Request): Response {
+    if (request.method !== "GET" || request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return failure(
+        426,
+        "upgrade_required",
+        "api/changes is a WebSocket: send Upgrade: websocket",
+      );
+    }
+    // A WebSocket isn't held to CORS: this keeps another site's page from
+    // following a project in a signed-in person's browser. The host is the
+    // URL's, since a request in workerd needn't carry `Host`.
+    const header = (name: string) => request.headers.get(name) ?? undefined;
+    if (isCrossSite(header("sec-fetch-site"), header("origin"), new URL(request.url).host)) {
+      return failure(403, "cross_origin", "a page on another site can't follow this project");
+    }
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server);
+    server.send(this.#versionMessage());
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  #versionMessage(): string {
+    return JSON.stringify({ data_version: this.#dataVersion });
+  }
+
+  /** Nothing a page sends means anything: the socket only pushes. */
+  override webSocketMessage(): void {}
+
+  /** A page closed its socket: closes the object's end too. */
+  override webSocketClose(socket: WebSocket, code: number): void {
+    // 1005 (the page gave no code) and 1006 (the connection dropped) are
+    // codes an end reports but never sends (RFC 6455); closing with 1005 throws.
+    socket.close(code === 1005 || code === 1006 ? 1000 : code);
+  }
+
+  /**
+   * The summaries pass a write scheduled: one batch, then another alarm if
+   * more is left. A summary the model fails is recorded and put off
+   * (generateQueuedSummaries), never retried at once, so a model that fails
+   * everything costs one batch per write, or one every `summaryRetry` while
+   * more is queued. With nothing more to take now, the next alarm is when the
+   * first summary put off can be tried again, since no sweep would. A write
+   * during the pass set an alarm of its own, which stays when it's sooner.
+   * Saving summaries isn't a commit, so the pass tells open pages itself.
+   */
+  override async alarm(): Promise<void> {
+    const summaries = this.#summaries;
+    if (summaries === undefined || !this.#hasDatabase()) return;
+    const project = this.#project;
+    const database = await this.#open();
+    const { generated, failed, remaining, retryAt } = await Effect.runPromise(
+      generateQueuedSummaries(summaryBatchSize, summaryConcurrency).pipe(
+        Effect.provide(summaries),
+        Effect.provideContext(database),
+      ),
+    );
+    for (const failure of failed) {
+      console.warn(`summaries: #${failure.thing_id} in ${project} failed: ${failure.message}`);
+    }
+    if (generated > 0) this.#announce();
+    const next = remaining ? Date.now() + (generated > 0 ? summaryDelay : summaryRetry) : retryAt;
+    if (next === undefined) return;
+    // While the handler runs, getAlarm is null unless a write set one since.
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || set > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  /** A client on the object's storage, made once for the object's life; it migrates nothing. */
+  #openClient(): Promise<Context.Context<Client>> {
+    this.#client ??= ManagedRuntime.make(
+      IdCounter.layer.pipe(Layer.provideMerge(SqliteClient.layer({ storage: this.ctx.storage }))),
+    ).context();
+    return this.#client;
+  }
+
+  /**
+   * The project's database, migrated, opened once for the object's life:
+   * creating it when the project has none, which only a first write does.
+   */
+  #open(): Promise<Context.Context<Database>> {
+    this.#database ??= this.#openClient()
+      .then(async (client) => {
+        await Effect.runPromise(Effect.provideContext(migrate, client));
+        return Context.add(client, CommitListener, {
+          committed: Effect.sync(() => this.#committed()),
+        });
+      })
+      .catch((error: unknown) => {
+        this.#database = undefined;
+        throw new Error(`open project ${this.#project}: ${String(error)}`, { cause: error });
+      });
+    return this.#database;
+  }
+
+  #committed() {
+    this.#announce();
+    if (this.#summaries === undefined) return;
+    // A write in a burst finds the alarm the first one set; one set later,
+    // for a retry, is brought forward.
+    const due = Date.now() + summaryDelay;
+    this.ctx.waitUntil(
+      this.ctx.storage
+        .getAlarm()
+        .then((alarm) =>
+          alarm === null || alarm > due ? this.ctx.storage.setAlarm(due) : undefined,
+        ),
+    );
+  }
+
+  /** Moves the data version and sends it to every open page. */
+  #announce() {
+    this.#dataVersion++;
+    const message = this.#versionMessage();
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(message);
+      } catch {
+        // A send that throws mustn't fail the write or pass that called this, or keep
+        // the other pages from hearing of it; a page that misses one hears
+        // the current version when it reconnects.
+      }
+    }
+  }
+
+  #build() {
+    const project = this.#project;
+    const connection = (name: string) =>
+      name === project
+        ? Effect.tryPromise({ try: () => this.#open(), catch: (cause) => cause })
+        : Effect.die(new Error(`this object serves project ${project}, not ${name}`));
+    const store = Layer.effect(
+      Store,
+      Effect.map(readConfig(this.env), () =>
+        Store.of({
+          projects: Effect.sync(() => (this.#hasDatabase() ? [project] : [])),
+          config: readConfig(this.env),
+          connection,
+          database: (name) => Layer.effectContext(connection(name)),
+          withEmptyDatabase: (effect) =>
+            Effect.flatMap(
+              Effect.promise(() => this.#openClient()),
+              (client) => Effect.provideContext(onEmptyStorage(effect), client),
+            ),
+          // The Worker resolved the name it forwards here, so the object's
+          // own name needs no second trip to the Directory object.
+          directory: {
+            ...hostedDirectory,
+            registerProject,
+            resolveProject: (name) =>
+              name === project ? Effect.succeed(project) : hostedDirectory.resolveProject(name),
+          },
+        }),
+      ),
+    );
+    return appHandler(store, {
+      version,
+      dataVersion: () => Effect.sync(() => this.#dataVersion),
+      changes: "socket",
+      store: { path: project, live: true },
+    });
+  }
+}

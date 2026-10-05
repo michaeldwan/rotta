@@ -1,0 +1,11 @@
+{
+  "name": "things-example",
+  "domain": "things.example.com",
+  "githubClientId": "Iv23liExampleClientId",
+  "teamDomain": "example.cloudflareaccess.com",
+  "aud": "the-application-aud-tag-mise-run-worker-access-prints",
+  "people": [
+    { "name": "ann", "email": "ann@example.com" },
+    { "name": "bob", "email": "bob@example.com" }
+  ]
+}

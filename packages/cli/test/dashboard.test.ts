@@ -1,5 +1,5 @@
 import { Directory } from "@things/core";
-import { layerApp } from "@things/server";
+import { layerApp, layerDashboardAssets } from "@things/server";
 import { Effect, Layer } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { HttpRouter } from "effect/http";
@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { makeBackupMonitor } from "../src/backupStatus.ts";
-import { layerDashboardAssets } from "../src/dashboardAssets.ts";
 import { layerPrimeText } from "../src/primeText.ts";
 import { layerDirectoryDatabase } from "../src/ProjectDatabase.ts";
 import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
@@ -248,7 +247,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(missing.code, "not_found");
   });
 
-  it("answers meta with the project, the vocabularies and the store", async () => {
+  it("answers meta with the project, the vocabularies, the store and polling for changes", async () => {
     const meta = await getJson("/things/-/api/meta");
     assert.deepStrictEqual(meta, {
       project: "things",
@@ -256,6 +255,7 @@ describe("the dashboard API", () => {
       frontiers: ["ready", "blocked", "reviewable", "open", "done", "canceled"],
       terminal: ["done", "canceled"],
       store: { path: dir, live: false },
+      changes: "poll",
     });
   });
 

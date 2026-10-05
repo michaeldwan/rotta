@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createClient } from "./client.js";
+import { hosted } from "./hosted.js";
 import { addAlias, removeAlias, startServer, type TestServer } from "./launcher.js";
 
 // A project's aliases, added to the store's directory beside the running
@@ -44,7 +45,9 @@ async function titles(project: string): Promise<string[]> {
 const dashboard = (path: string) =>
   fetch(new URL(path, server.url), { redirect: "manual", signal: AbortSignal.timeout(10_000) });
 
-describe("project aliases", () => {
+// Aliases are added to the store's directory.db, which a hosted store has
+// none of; the hosted server has no way to add one yet.
+describe.skipIf(hosted)("project aliases", () => {
   test("an alias reaches its project, which answers by its own name", async () => {
     addAlias(server, server.project, "t");
     const before = await databases();

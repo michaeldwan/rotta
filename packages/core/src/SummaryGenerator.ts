@@ -136,6 +136,9 @@ const generateOne = (thing_id: ThingId, queued: Uint8Array) =>
  * has the failure recorded and is returned, and the pass goes on.
  * `remaining` says whether more summaries could be taken now; the host runs
  * another pass for them, and again after the next commit or sweep.
+ * `retryAt` is when the first summary still queued and put off by its
+ * failures can be tried again, or `undefined` when none is, for a host
+ * with no sweep to schedule its next pass by.
  */
 export const generateQueuedSummaries = (limit: number, concurrency = 1) =>
   Effect.gen(function* () {
@@ -176,5 +179,19 @@ export const generateQueuedSummaries = (limit: number, concurrency = 1) =>
       (result): result is SummaryFailure => typeof result !== "boolean",
     );
     const generated = results.filter((result) => result === true).length;
-    return { generated, failed, remaining: queued.length > limit };
+    const [put] = yield* sql<{ readonly retry_at: number | null }>`
+      SELECT min(a.retry_at) AS retry_at
+      FROM summary_queue q
+      JOIN things_live t ON t.id = q.thing_id
+      JOIN summary_attempts a ON a.thing_id = q.thing_id
+        AND a.source_digest = t.content_digest
+        AND a.generator = ${generator.name}
+      WHERE a.retry_at > ${at}
+    `;
+    return {
+      generated,
+      failed,
+      remaining: queued.length > limit,
+      retryAt: put?.retry_at ?? undefined,
+    };
   });

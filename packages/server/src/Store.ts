@@ -1,6 +1,7 @@
-import type { ConfigFile, IdCounter } from "@things/core";
-import { Context, Data, type Effect, type Layer, type Scope } from "effect";
+import { type ConfigFile, Directory, type IdCounter } from "@things/core";
+import { Context, Data, Effect, type Layer, type Scope } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
+import { isSqlError, type SqlError } from "effect/sql/SqlError";
 
 /** The store couldn't be read: its config or its project databases. */
 export class StoreError extends Data.TaggedError("StoreError")<{
@@ -50,18 +51,21 @@ export class Store extends Context.Service<
      */
     readonly database: (project: string) => Layer.Layer<SqlClient | IdCounter, unknown>;
     /**
-     * A new, empty, migrated database that lasts as long as the layer and is
-     * no project's: what a project with no database reads as.
+     * Runs `effect` on a new, empty, migrated database that is no project's,
+     * and discards the database after: what a project with no database reads
+     * as, and where its first write is tried before the project is created.
+     * A database that can't be made is a defect.
      */
-    readonly emptyDatabase: Layer.Layer<SqlClient | IdCounter, unknown>;
+    readonly withEmptyDatabase: <A, E>(
+      effect: Effect.Effect<A, E, SqlClient | IdCounter>,
+    ) => Effect.Effect<A, E>;
     /**
-     * Runs a directory operation (`Directory` in the core: `resolveProject`,
-     * `listProjects`, `addAlias`, `removeAlias`, ...) on the store's directory,
-     * through one shared connection. Nothing read through it is cached:
-     * another process may write the directory (a `things` command beside the
-     * server), and the next operation sees what it committed.
+     * The store's directory, as the server reads and writes it. Nothing read
+     * through it is cached: another process may write the directory (a
+     * `things` command beside the server), and the next operation sees what
+     * it committed.
      */
-    readonly directory: <A, E>(operation: Effect.Effect<A, E, SqlClient>) => Effect.Effect<A, E>;
+    readonly directory: StoreDirectory;
     /**
      * The install's config, read on each use so an edit reaches the next
      * request that renders from it.
@@ -69,3 +73,66 @@ export class Store extends Context.Service<
     readonly config: Effect.Effect<ConfigFile, StoreError>;
   }
 >()("@things/server/Store") {}
+
+/**
+ * The directory operations the server runs, each the core's `Directory`
+ * operation of the same name. A host answers them from wherever its directory
+ * is: the Node host from `directory.db` (`makeStoreDirectory`), the Cloudflare
+ * host from its Directory Durable Object. A failure to reach or read the
+ * directory is a `StoreError`.
+ */
+export interface StoreDirectory {
+  /**
+   * The project `name` is the name or an alias of, ignoring case, by its own
+   * name, or `undefined` when it's neither.
+   */
+  readonly resolveProject: (name: string) => Effect.Effect<string | undefined, StoreError>;
+  /** Every project with its aliases, by name. */
+  readonly listProjects: Effect.Effect<ReadonlyArray<Directory.DirectoryProject>, StoreError>;
+  /**
+   * Adds a project, or does nothing when the directory has one by this name,
+   * ignoring case. Refuses a name that breaks the project name rule, and one
+   * taken by an alias.
+   */
+  readonly registerProject: (
+    name: string,
+  ) => Effect.Effect<
+    { readonly project: string; readonly registered: boolean },
+    Directory.NameTakenError | Directory.InvalidNameError | StoreError
+  >;
+  /** Removes a project, by its own name ignoring case, with its aliases. */
+  readonly unregisterProject: (
+    name: string,
+  ) => Effect.Effect<void, Directory.ProjectNotFoundError | StoreError>;
+  /**
+   * Brings the directory into agreement with the host's project databases,
+   * `databases` (`Directory.registerDatabases`): registers those it lacks,
+   * and renames a project whose database's name changed case.
+   */
+  readonly registerDatabases: (databases: ReadonlyArray<string>) => Effect.Effect<void, StoreError>;
+}
+
+/**
+ * `StoreDirectory` over a database the host runs the core's directory
+ * operations on: `run` gives an operation the directory's connection. A
+ * database error is a `StoreError`.
+ */
+export const makeStoreDirectory = (
+  run: <A, E>(operation: Effect.Effect<A, E, SqlClient>) => Effect.Effect<A, E>,
+): StoreDirectory => {
+  const runOn = <A, E>(
+    operation: Effect.Effect<A, E | SqlError, SqlClient>,
+  ): Effect.Effect<A, Exclude<E, SqlError> | StoreError> =>
+    run(operation).pipe(
+      Effect.catchIf(isSqlError, (cause) =>
+        Effect.fail(new StoreError({ message: `directory: ${cause.message}`, cause })),
+      ),
+    ) as Effect.Effect<A, Exclude<E, SqlError> | StoreError>;
+  return {
+    resolveProject: (name) => runOn(Directory.resolveProject(name)),
+    listProjects: runOn(Directory.listProjects),
+    registerProject: (name) => runOn(Directory.registerProject(name)),
+    unregisterProject: (name) => Effect.asVoid(runOn(Directory.unregisterProject(name))),
+    registerDatabases: (databases) => Effect.asVoid(runOn(Directory.registerDatabases(databases))),
+  };
+};

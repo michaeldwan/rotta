@@ -31,10 +31,44 @@ the agent.
   loopback.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
+- `packages/worker` (`@things/worker`) is the Cloudflare host. Cloudflare Access is its only source of identity. A Worker
+  verifies each request's Access token (`Cf-Access-Jwt-Assertion`) and names
+  its email's person from the deployment's people, registering that name as
+  a directory user the first time it's seen; an email with no name is
+  refused. It resolves the project the request names through the `Directory`
+  object and hands it to that project's SQLite Durable Object (`Project`,
+  named by the project's own name), which serves `layerApp` over its own
+  storage. The `Directory` object runs the core directory over its storage
+  and serves `layerApp` for what isn't one project's: the dashboard's shell,
+  assets and project list, MCP that names no project, and alias redirects.
+  Both objects answer `Store.directory` from it, the `Project` objects over
+  RPC. Each `Project` object counts its data version and pushes it to the
+  dashboard pages connected to its `api/changes` WebSocket, accepted with the
+  hibernation API, after every commit. After a commit it also sets an alarm
+  that runs a summaries pass (`generateQueuedSummaries`) with a
+  `SummaryGenerator` over Workers AI (`src/summaries.ts`): the `AI` binding,
+  asking `SUMMARY_MODEL`. Workers AI runs only on a Cloudflare account, even
+  under `cf dev`, so a deployed Worker always has the binding and `cf dev` has
+  it only with `THINGS_DEV_AI=1`; without it nothing is summarized. Anyone signed in reaches every project. A project is created by its first write as
+  locally; until then it reads as empty, its reads running on its storage
+  migrated in a transaction that is rolled back (`Store.withEmptyDatabase`).
+  `scripts/import.ts` (`mise run worker-import`) creates one from a local
+  backup snapshot the same way, signed in through Access with a token
+  `cloudflared access` gets for the person.
+  The Worker reaches both objects through `ctx.exports`. The MCP suite runs
+  against it under `cf dev` with `THINGS_TEST_HOST=workers`
+  (`mise run test:mcp:hosted`); tests that read or write a store's files are
+  local-only.
+  The Worker is declared in `cloudflare.config.ts`. `cf dev` passes wrangler
+  only `--port`, `--host`, `--mode` and `--local`, and wrangler keeps local
+  state and reads `.dev.vars` beside that file, so a server with state and
+  variables of its own (each hosted test file's, `worker-demo`'s) runs from a
+  directory `scripts/devProject.ts` makes. Under `cf dev` there's no Access:
+  a loopback request is `DEV_EMAIL`'s, named by `PEOPLE`, both from
+  `.dev.vars`.
 - `tests/workerd` runs the core against Durable Object SQLite through
   `@effect/sql-sqlite-do`. It tests compatibility, including shared behavior
-  cases. There's no shipped Worker, hosted routing, Access authentication or
-  local/hosted synchronization product.
+  cases. There's no local/hosted synchronization.
 
 ## Store and project boundary
 
@@ -91,7 +125,9 @@ another process created while the server runs, is registered by the server's
 next request that names a project or lists them (`registerDatabases`), unless
 the directory refuses its name; a file renamed in another case meanwhile
 renames its project then. The server runs directory operations through
-`Store.directory`. Another process can open `directory.db` beside a running
+`Store.directory`, the operations it needs, which a host answers from
+wherever its directory is (`makeStoreDirectory` runs them on a local
+database). Another process can open `directory.db` beside a running
 server: it's in WAL with the busy timeout, and nothing read from it is cached.
 
 MCP chooses a project with `X-Things-Project` at `/mcp`. No tool takes a project
@@ -339,7 +375,8 @@ worker only with `summaries.command` configured (README, Execution config).
 group, killed when the program exits or the run ends; a non-zero exit, a failure to start, more than
 `summaryOutputLimit` characters on stdout, or a run past
 `summaryCommandTimeout` is a failed generation, and the command as JSON names
-the generator. The workerd tests provide no generator.
+the generator. The hosted Worker runs passes from each project's Durable
+Object instead (`packages/worker` above). The workerd tests provide no generator.
 
 ## Derived frontier and ready work
 
@@ -632,7 +669,7 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 | `POST /<project>/-/api/things/<id>/status` | guarded status update |
 | `GET /<project>/-/api/search?q=` | bounded title/ID search or recent activity |
 | `GET /<project>/-/api/version` | database `data_version`, not software version |
-| `GET /<project>/-/api/meta` | project, vocabularies and store path/live flag |
+| `GET /<project>/-/api/meta` | project, vocabularies, store path/live flag and how the page follows changes |
 
 Dashboard search spans statuses, returns at most fifty items and `has_more`,
 and accepts integer IDs or imported aliases. A blank query returns recent
@@ -641,7 +678,11 @@ work under each parent. Detail includes comments and the thing's ancestors, not
 just the stored row.
 
 Freshness uses `PRAGMA data_version` on a dedicated connection that never
-writes, so the dashboard's own status mutations move the watermark. Status
+writes, so the dashboard's own status mutations move the watermark. The page
+learns of a new one as `api/meta`'s `changes` says: `poll` reads `api/version`
+every 500 ms; `socket`, the hosted server's, takes each one pushed over the
+`api/changes` WebSocket, which `Project` answers itself. A socket that closes
+reconnects with growing waits, and one that never opens falls back to polling. Status
 writes compare `from` to the current authored status inside the write
 transaction; a stale value returns HTTP 409. They use the same core mutation
 and close gates as MCP. Their actor is the user `Identity` gives, with no
@@ -783,6 +824,48 @@ Import writes selected rows in one transaction, and removes a newly created
 destination database if it fails. It can run beside serve on the destination.
 Use an isolated destination for verification; never rename a live database to
 get around the snapshot-only boundary.
+
+## Hosted deployment settings
+
+A hosted deployment is described by a JSON file in `packages/worker/deployments/`
+(`example.json` shows the shape): its `name`, the `domain` it's served on, the
+GitHub OAuth app's `githubClientId` or the `identityProvider` name of a
+provider already in the account, the account's Access `teamDomain`, the
+Access application's `aud`, and `people`, each `{name, email}`. A domain under
+workers.dev must be the Worker's own URL, `<name>.<subdomain>.workers.dev`;
+the deploy then turns on that URL instead of adding a custom domain.
+Only `example.json` is in source; every other file there is ignored, as a
+deployment's own.
+`scripts/settings.ts` parses and checks it without Node APIs, so the Worker's
+config imports it too.
+
+`mise run worker-deploy -- <name>` runs `cf deploy --mode <name>`, and
+`cloudflare.config.ts` builds the Worker from `deployments/<name>.json`: the
+Worker named `name` on `domain`, with `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`
+from `teamDomain` and `aud`, and `PEOPLE`, each person's name by their
+lowercased email. Without a mode, as under `cf dev`, Access is off. A deploy
+refuses a file without `teamDomain` and `aud`, which exist only once the
+Access application does.
+
+`mise run worker-access -- <file> [--apply]` (`scripts/access.ts`) makes the
+account cf is signed in to match the file, through `cf zero-trust`: the
+identity provider `<name> GitHub` (or the file's `identityProvider`, which
+must exist and is never changed), the reusable Allow policy `<name> people`
+including exactly the people's emails, and the self-hosted Access application
+`<name>` on the domain, with only that policy and identity provider and
+Managed OAuth (`oauth_configuration`, with dynamic client registration for
+localhost and loopback redirects). Each is found by name and created, or,
+when one of those fields differs, replaced in full: an update returns
+settings the file doesn't cover to their defaults. A second run reports no
+changes. Without
+`--apply` it only reads the account and prints the changes. It also prints the
+account's team domain and the application's AUD tag, saying when the file's
+`teamDomain` or `aud` differs. The GitHub client
+secret comes from `THINGS_GITHUB_CLIENT_SECRET` and is needed only when the
+identity provider is created or its client ID changes. cf 1.0.0-beta.12 has no
+flags for these objects' fields, so the script passes each request body whole
+with `--body`, which cf sends unchecked. Its tests run the real cf against a
+fake API loaded with `NODE_OPTIONS=--import` (`scripts/test/fakeCloudflareApi.ts`).
 
 ## Config and development stores
 

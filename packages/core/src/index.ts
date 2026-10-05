@@ -42,6 +42,7 @@ export {
   generateQueuedSummaries,
   SummaryGenerationError,
   SummaryGenerator,
+  summaryMaxLength,
   summaryPrompt,
   type SummaryFailure,
 } from "./SummaryGenerator.ts";

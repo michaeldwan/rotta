@@ -7,7 +7,7 @@
 // project's dashboard and `/<project>/-/api` its API.
 // Runtime-agnostic: a host serves it with Node's HTTP server or as a Workers
 // fetch handler.
-import { type BackupStatus, ServerStatus } from "@things/core/dashboard";
+import { type BackupStatus, type Meta, ServerStatus } from "@things/core/dashboard";
 import { Cause, Duration, Effect, Layer, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";
@@ -31,6 +31,20 @@ export interface AppOptions {
    * warning about irreversible writes should err on.
    */
   readonly store?: { readonly path: string; readonly live: boolean } | undefined;
+  /**
+   * A project's data version, which the dashboard polls to see a change: any
+   * write moves it. Omitted, it's `PRAGMA data_version` on a second
+   * connection to the project's database (`Store.database`); a host with one
+   * connection, which never sees that move for its own writes, counts it.
+   */
+  readonly dataVersion?: ((project: string) => Effect.Effect<number>) | undefined;
+  /**
+   * How the dashboard learns of a write, as `api/meta` reports it: `poll`
+   * (the default) reads `api/version` on a timer; `socket` is for a host that
+   * answers `api/changes` itself, pushing each new data version over a
+   * WebSocket.
+   */
+  readonly changes?: Meta["changes"] | undefined;
 }
 
 /**
@@ -81,7 +95,11 @@ export const layerApp = (options: AppOptions) =>
             ),
           ),
         );
-        const dashboard = yield* addDashboard({ store: options.store });
+        const dashboard = yield* addDashboard({
+          store: options.store,
+          dataVersion: options.dataVersion,
+          changes: options.changes,
+        });
         // The router matches `/mcp/` and `/MCP` here too, ignoring a trailing
         // slash and case; only `/mcp` itself is MCP, and the rest go to the
         // dashboard: `/mcp/` is the page of a project named `mcp`.

@@ -11,6 +11,7 @@ import type {
   VersionResponse,
 } from "./types";
 import { apiBase, type ProjectRef } from "./route";
+import { socketUrl } from "./changes";
 
 // Thin fetch wrappers over the JSON API: a project's at /<project>/-/api,
 // and the project list at /_/projects. Errors surface the {error, code, detail}
@@ -94,6 +95,12 @@ export function fetchSearch(project: ProjectRef, q: string): Promise<SearchRespo
 
 export function fetchVersion(project: ProjectRef): Promise<number> {
   return getJSON<VersionResponse>(`${apiBase(project)}/version`).then((v) => v.data_version);
+}
+
+// changesUrl is the project's api/changes WebSocket, on the page's own server:
+// the hosted server pushes each new data version over it (changes.ts).
+export function changesUrl(project: ProjectRef, page: { readonly href: string }): string {
+  return socketUrl(`${apiBase(project)}/changes`, page);
 }
 
 // metaPromises memoizes one /api/meta fetch per project so every control shares a

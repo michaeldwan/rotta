@@ -62,7 +62,11 @@ export const SearchResponse = Schema.Struct({
 });
 export type SearchResponse = typeof SearchResponse.Type;
 
-/** GET api/version: a number that changes whenever the project's data does. */
+/**
+ * GET api/version: a number that changes whenever the project's data does.
+ * A server that pushes changes sends the same shape as each message on its
+ * api/changes WebSocket (`Meta.changes`).
+ */
 export const VersionResponse = Schema.Struct({ data_version: Schema.Int });
 export type VersionResponse = typeof VersionResponse.Type;
 
@@ -75,8 +79,11 @@ export const ApiError = Schema.Struct({
 export type ApiError = typeof ApiError.Type;
 
 /**
- * GET api/meta: the project, the vocabularies the controls offer, and the
- * store behind the server. `store.live` says whether writes land in real data.
+ * GET api/meta: the project, the vocabularies the controls offer, the store
+ * behind the server, and how the page learns of a write. `store.live` says
+ * whether writes land in real data. `changes` is `poll` when the page reads
+ * api/version on a timer, and `socket` when the server pushes each new data
+ * version over the api/changes WebSocket, beginning with the current one.
  */
 export const Meta = Schema.Struct({
   project: Schema.String,
@@ -85,6 +92,7 @@ export const Meta = Schema.Struct({
   /** The statuses a change to needs a message. */
   terminal: Schema.Array(Status),
   store: Schema.Struct({ path: Schema.String, live: Schema.Boolean }),
+  changes: Schema.Literals(["poll", "socket"]),
 });
 export type Meta = typeof Meta.Type;
 

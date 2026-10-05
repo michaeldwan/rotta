@@ -9,6 +9,7 @@ import {
   protocolVersion,
   type MCPClient,
 } from "./client.js";
+import { hosted } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 let server: TestServer;
@@ -22,8 +23,15 @@ afterAll(async () => {
   await server?.stop();
 });
 
-// The database files in the store, which a project has once it exists.
+// The database files in the store, which a project has once it exists. A
+// hosted store has no files: its projects with a database are those the
+// dashboard lists, named here as their files would be.
 async function databases(): Promise<string[]> {
+  if (hosted) {
+    const response = await fetch(new URL("/_/projects", server.url));
+    const { projects } = (await response.json()) as { projects: { project: string }[] };
+    return projects.map(({ project }) => `${project.replaceAll("/", "+")}.db`).sort();
+  }
   const names = await readdir(join(server.store, "projects"));
   return names.filter((name) => name.endsWith(".db")).sort();
 }
@@ -93,13 +101,13 @@ describe("MCP routing and write guards", () => {
   });
 
   test("a slash-named project serves its own things", async () => {
-    const app = createClient(server.url, "team/app");
-    expect(projectLine(await instructions("team/app"))).toBe("team/app");
-    await app.tool("create", { title: "in team/app" });
-    const listed = await app.tool<{ items: { title: string }[] }>("list");
+    const [, other, app] = server.projects as [string, string, string];
+    expect(projectLine(await instructions(app))).toBe(app);
+    await createClient(server.url, app).tool("create", { title: "in team/app" });
+    const listed = await createClient(server.url, app).tool<{ items: { title: string }[] }>("list");
     expect(listed.items.map((thing) => thing.title)).toEqual(["in team/app"]);
-    const other = await createClient(server.url, "other").tool<{ items: unknown[] }>("list");
-    expect(other.items).toEqual([]);
+    const elsewhere = await createClient(server.url, other).tool<{ items: unknown[] }>("list");
+    expect(elsewhere.items).toEqual([]);
   });
 
   test.each([

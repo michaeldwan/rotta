@@ -166,6 +166,18 @@ describe("the store's directory", () => {
     return rows.map((row) => row.name);
   });
 
+  /**
+   * Runs a directory operation on the store's `directory.db` through a second
+   * open of it, as a `things` command beside a running server does.
+   */
+  const onDirectory = <A, E>(dir: string, operation: Effect.Effect<A, E, SqlClient>) =>
+    Effect.scoped(
+      Effect.flatMap(
+        openDirectory(dir, () => Effect.void),
+        (directory) => directory(operation),
+      ),
+    );
+
   /** Runs `use` with the store over `dir`, collecting what it warns. */
   const withStore = <A, E>(dir: string, use: (store: Store["Service"]) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
@@ -187,8 +199,8 @@ describe("the store's directory", () => {
       const dir = yield* store(["things", "scratch+demo"]);
       const { result, warnings } = yield* withStore(dir, (store) =>
         Effect.all({
-          projects: store.directory(Directory.listProjects),
-          users: store.directory(users),
+          projects: store.directory.listProjects,
+          users: onDirectory(dir, users),
         }),
       );
       assert.isTrue(existsSync(join(dir, "directory.db")));
@@ -207,12 +219,12 @@ describe("the store's directory", () => {
     Effect.gen(function* () {
       const dir = yield* store(["things"], {});
       vi.stubEnv("USER", "someone");
-      yield* withStore(dir, (store) => store.directory(Directory.addAlias("things", "t")));
+      yield* withStore(dir, () => onDirectory(dir, Directory.addAlias("things", "t")));
       vi.stubEnv("USER", "another");
       const { result } = yield* withStore(dir, (store) =>
         Effect.all({
-          projects: store.directory(Directory.listProjects),
-          users: store.directory(users),
+          projects: store.directory.listProjects,
+          users: onDirectory(dir, users),
         }),
       );
       assert.deepStrictEqual(result, {
@@ -229,7 +241,7 @@ describe("the store's directory", () => {
         Effect.gen(function* () {
           yield* store.connection("alpha").pipe(Effect.scoped);
           yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
-          return yield* store.directory(Directory.listProjects);
+          return yield* store.directory.listProjects;
         }),
       );
       // The server registers a project before its first write creates the
@@ -243,7 +255,7 @@ describe("the store's directory", () => {
   it.effect("renames a project to its database's name when that differs only in case", () =>
     Effect.gen(function* () {
       const dir = yield* store(["Alpha"]);
-      yield* withStore(dir, (store) => store.directory(Directory.addAlias("Alpha", "beta")));
+      yield* withStore(dir, () => onDirectory(dir, Directory.addAlias("Alpha", "beta")));
       // Renamed by hand, or the store copied from another filesystem.
       renameCase(join(dir, "projects", "Alpha.db"), join(dir, "projects", "alpha.db"));
       // A database named like an alias is refused.
@@ -251,9 +263,9 @@ describe("the store's directory", () => {
 
       const { result, warnings } = yield* withStore(dir, (store) =>
         Effect.all({
-          projects: store.directory(Directory.listProjects),
+          projects: store.directory.listProjects,
           databases: store.projects,
-          alias: store.directory(Directory.resolveProject("BETA")),
+          alias: store.directory.resolveProject("BETA"),
         }),
       );
       assert.deepStrictEqual(result, {
@@ -276,7 +288,7 @@ describe("the store's directory", () => {
         const dir = yield* store(["alpha", "ALPHA", "Alpha"]);
         const opened = yield* withStore(dir, (store) =>
           Effect.all({
-            projects: store.directory(Directory.listProjects),
+            projects: store.directory.listProjects,
             databases: store.projects,
           }),
         );
@@ -294,7 +306,7 @@ describe("the store's directory", () => {
         const reopen = () =>
           withStore(dir, (store) =>
             Effect.all({
-              projects: store.directory(Directory.listProjects),
+              projects: store.directory.listProjects,
               databases: store.projects,
             }),
           );
@@ -322,13 +334,13 @@ describe("the store's directory", () => {
       const dir = yield* store(["things"]);
       const { result } = yield* withStore(dir, (store) =>
         Effect.gen(function* () {
-          const before = yield* store.directory(Directory.resolveProject("t"));
+          const before = yield* store.directory.resolveProject("t");
           // Another open of the directory, as a `things` command beside a
           // running server makes, with its own connection.
           yield* Effect.flatMap(openDirectory(dir), (other) =>
             other(Directory.addAlias("things", "t")),
           ).pipe(Effect.scoped);
-          const after = yield* store.directory(Directory.resolveProject("t"));
+          const after = yield* store.directory.resolveProject("t");
           return { before, after };
         }),
       );

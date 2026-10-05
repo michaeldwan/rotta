@@ -437,7 +437,7 @@ describe("MCP protocols", () => {
     const session = await initializeLegacy({ name: "pi", version: "per-project" });
     const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session };
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
-    const elsewhere = await send(list, { ...headers, ...projectHeaders("other") });
+    const elsewhere = await send(list, { ...headers, ...projectHeaders(server.projects[1]) });
     await elsewhere.text();
     expect(elsewhere.status).toBe(404);
     const here = await send(list, headers);

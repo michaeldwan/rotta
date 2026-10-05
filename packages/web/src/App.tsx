@@ -19,6 +19,7 @@ import {
   fetchMeta,
   fetchServerStatus,
   fetchThing,
+  changesUrl,
 } from "./api";
 import {
   listRows,
@@ -30,6 +31,7 @@ import {
   resolveRowIndex,
   type WorkRow,
 } from "./forest";
+import { followChanges } from "./changes";
 import {
   projectPath,
   thingPath,
@@ -49,8 +51,9 @@ import { Specimen } from "./components/Specimen";
 import { ProjectList } from "./components/ProjectList";
 import styles from "./App.module.css";
 
-// Poll for committed changes every 500ms.
-const POLL_MS = 500;
+// At most one forest load starts in this long: a stream of pushed writes
+// reloads no more often than polling did.
+const RELOAD_GAP_MS = 500;
 // Redraw cadence so relative timestamps ("2m ago") advance while data is
 // unchanged.
 const REDRAW_MS = 30_000;
@@ -60,7 +63,8 @@ const REDRAW_MS = 30_000;
 // (see route.ts). Root is the Router's root layout so it stays mounted across
 // every route: / shows the project list, and a project's routes show its Shell,
 // keyed by the project so moving to another one starts it fresh. Within a
-// project, selecting a thing never tears down the poll loop or the loaded forest.
+// project, selecting a thing never tears down how the page follows changes or
+// the loaded forest.
 export function App() {
   // The graph's specimen sheet, at /_specimen. Dev-only and checked before the
   // router: `import.meta.env.DEV` is a compile-time constant, so the whole sheet and
@@ -138,11 +142,13 @@ function Shell(props: { project: ProjectRef }) {
   const [forest, setForest] = createSignal<Forest>([]);
   const [error, setError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
-  // -1 can't equal any real data_version, so the first poll always loads.
+  // -1 can't equal any real data_version, so the first one always loads.
   let watermark = -1;
-  // When the soonest claim in the loaded forest expires. Expiry writes nothing,
-  // so poll reloads at this time even when the watermark hasn't moved.
-  let claimExpiry: number | undefined;
+  // Reloads when the soonest claim in the loaded forest expires: expiry writes
+  // nothing, so no new data version says it happened.
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  // Set when the Shell goes, so a load still in flight schedules nothing more.
+  let disposed = false;
 
   const [meta] = createResource(() => fetchMeta(project));
   // metaData reads the meta resource guarded: reading an errored resource
@@ -194,11 +200,12 @@ function Shell(props: { project: ProjectRef }) {
   }
 
   // load fetches the forest and applies it, then bumps dataVersion so the detail
-  // pane refetches the selected thing too.
+  // pane refetches the selected thing too. A failed load forgets the watermark,
+  // so the next data version, even the same one, loads again.
   function load(): Promise<void> {
     return fetchForest(project)
       .then((f) => {
-        claimExpiry = nextClaimExpiry(f);
+        reloadAtExpiry(nextClaimExpiry(f));
         batch(() => {
           setForest(f);
           setLoaded(true);
@@ -206,23 +213,66 @@ function Shell(props: { project: ProjectRef }) {
           setDataVersion((n) => n + 1);
         });
       })
-      .catch(reportError);
+      .catch((e: unknown) => {
+        watermark = -1;
+        reportError(e);
+      });
   }
 
-  // poll reads the watermark and reloads the forest only when it advanced or a
-  // claim it shows has expired. Selection and scroll survive because the load
-  // only swaps the data — the focus lives in the URL, untouched by a reload.
-  function poll() {
-    fetchVersion(project)
-      .then((v) => {
-        setError(null);
-        const expired = claimExpiry !== undefined && Date.now() >= claimExpiry;
-        if (v === watermark && !expired) return;
-        watermark = v;
-        claimExpiry = undefined;
-        void load();
-      })
-      .catch(reportError);
+  // reloadAtExpiry schedules a reload for when a claim the forest shows
+  // expires, replacing the last one scheduled. A page clock ahead of the
+  // server's counts a claim expired before the server does; waiting at least
+  // RELOAD_GAP_MS keeps that to one reload per gap until the server agrees.
+  function reloadAtExpiry(at: number | undefined) {
+    clearTimeout(expiryTimer);
+    if (at === undefined || disposed) return;
+    expiryTimer = setTimeout(refresh, Math.max(at - Date.now(), RELOAD_GAP_MS));
+  }
+
+  // refresh reloads the forest, one load at a time and at most one per
+  // RELOAD_GAP_MS: a refresh while one runs, or within the gap after it, runs
+  // once when the gap ends. So an older forest can't land after a newer one,
+  // and a burst of writes costs two loads. Selection and scroll survive because
+  // the load only swaps the data — the focus lives in the URL, untouched by a
+  // reload.
+  let busy = false;
+  let reloadAfter = false;
+  let gapTimer: ReturnType<typeof setTimeout> | undefined;
+  function refresh() {
+    if (disposed) return;
+    if (busy) {
+      reloadAfter = true;
+      return;
+    }
+    busy = true;
+    const started = Date.now();
+    void load().then(() => {
+      gapTimer = setTimeout(
+        () => {
+          busy = false;
+          if (!reloadAfter) return;
+          reloadAfter = false;
+          refresh();
+        },
+        Math.max(started + RELOAD_GAP_MS - Date.now(), 0),
+      );
+    });
+  }
+
+  // onVersion takes a data version, polled or pushed (changes.ts), and reloads
+  // when it's new.
+  function onVersion(v: number) {
+    setError(null);
+    if (v === watermark) return;
+    watermark = v;
+    refresh();
+  }
+
+  // checkVersion reads the data version once: after the page's own write, so
+  // the list shows it without waiting for the next poll. A version pushed for
+  // the same write then matches and loads nothing more.
+  function checkVersion() {
+    fetchVersion(project).then(onVersion, reportError);
   }
 
   // An imported thing's old 16-character id, or a unique prefix of it, in the URL
@@ -263,14 +313,33 @@ function Shell(props: { project: ProjectRef }) {
   }
 
   onMount(() => {
-    poll();
-    const pollTimer = setInterval(poll, POLL_MS);
+    // How the page follows changes is api/meta's to say; a server whose meta
+    // doesn't say (an older one) or a failed read gets polled.
+    let stopFollowing: (() => void) | undefined;
+    void fetchMeta(project)
+      .then(
+        (m) => m.changes ?? "poll",
+        () => "poll" as const,
+      )
+      .then((changes) => {
+        if (disposed) return;
+        stopFollowing = followChanges({
+          changes,
+          socketUrl: changesUrl(project, window.location),
+          version: () => fetchVersion(project),
+          onVersion,
+          onError: reportError,
+        });
+      });
     const redrawTimer = setInterval(() => setClock((c) => c + 1), REDRAW_MS);
     pollBackup();
     const backupTimer = setInterval(pollBackup, BACKUP_POLL_MS);
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
-      clearInterval(pollTimer);
+      disposed = true;
+      stopFollowing?.();
+      clearTimeout(expiryTimer);
+      clearTimeout(gapTimer);
       clearInterval(redrawTimer);
       clearInterval(backupTimer);
       window.removeEventListener("keydown", onKeyDown);
@@ -436,7 +505,7 @@ function Shell(props: { project: ProjectRef }) {
               forest={forest()}
               clock={clock()}
               version={dataVersion()}
-              onChanged={poll}
+              onChanged={checkVersion}
               onNavigate={navigateTo}
             />
           </Show>

@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "access.ts",
+    "cf.ts",
+    "settings.ts",
+    "test",
+    "../cloudflare.config.ts",
+    "../vitest.scripts.config.ts"
+  ]
+}

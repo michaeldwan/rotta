@@ -1,0 +1,137 @@
+// The suite against the Cloudflare host: with THINGS_TEST_HOST=workers,
+// startServer runs packages/worker under `cf dev` (workerd, in a fresh
+// directory of its own from packages/worker/scripts/devProject.ts, for its
+// local state and variables, and on a free port) instead of the Node CLI.
+// With no Access in front, every request reaches it on loopback as DEV_EMAIL,
+// the test user's email in its PEOPLE. The projects that exist from the start,
+// an empty database each locally, are created by importing an empty snapshot
+// into each. Tests that read or write the store's files have no hosted
+// counterpart and are skipped (`skipIf(hosted)`).
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+export const hosted = process.env["THINGS_TEST_HOST"] === "workers";
+
+const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
+const cf = join(worker, "node_modules", ".bin", "cf");
+
+/** The test user every hosted request is authenticated as. */
+export const hostedUser = "suite";
+const hostedEmail = `${hostedUser}@example.com`;
+
+export interface HostedServer {
+  url: string;
+  store: string;
+  stop(): Promise<void>;
+}
+
+/**
+ * The project migrations this checkout's server runs, as `[id, name]`, from
+ * their files (packages/core/src/schema/migrations/<id>_<name>.ts): what a
+ * snapshot imported into it must have been taken at.
+ */
+async function migrations(): Promise<Array<[number, string]>> {
+  const dir = fileURLToPath(new URL("../../packages/core/src/schema/migrations/", import.meta.url));
+  return (await readdir(dir))
+    .map((file) => file.match(/^(\d+)_(.+)\.ts$/))
+    .filter((match) => match !== null)
+    .map((match): [number, string] => [Number(match[1]), match[2]!])
+    .sort(([a], [b]) => a - b);
+}
+
+/** Starts the Worker under `cf dev` on `port` with `projects` created, signed in as the test user. */
+export async function startHosted(
+  port: number,
+  inspectorPort: number,
+  projects: string[],
+  config: Record<string, unknown>,
+  register: (stop: () => Promise<void>) => void,
+): Promise<HostedServer> {
+  const store = await mkdtemp(join(tmpdir(), "things-hosted-store-"));
+  // No THINGS_ variable reaches cf dev, THINGS_DEV_AI included, so it binds
+  // no Workers AI and touches no Cloudflare account.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
+  );
+  await promisify(execFile)(process.execPath, [
+    join(worker, "scripts", "devProject.ts"),
+    store,
+    // Each instance its own, or parallel test files collide on the default.
+    "--inspector-port",
+    String(inspectorPort),
+    `DEV_EMAIL=${hostedEmail}`,
+    `PEOPLE=${JSON.stringify({ [hostedEmail]: hostedUser })}`,
+    `THINGS_CONFIG=${JSON.stringify(config)}`,
+  ]);
+  // cf dev listens on loopback only: wrangler's default address, localhost.
+  const child = spawn(cf, ["dev", "--port", String(port)], {
+    // Its own process group, so stopping it stops workerd too.
+    cwd: store,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  let logs = "";
+  const log = (chunk: Buffer) => {
+    logs = (logs + chunk.toString()).slice(-16_384);
+  };
+  child.stdout.on("data", log);
+  child.stderr.on("data", log);
+  let ended = false;
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => ((ended = true), resolve())),
+  );
+  let stopping: Promise<void> | undefined;
+  const stop = () =>
+    (stopping ??= (async () => {
+      const signal = (name: NodeJS.Signals) => {
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, name);
+        } catch {
+          /* Already gone. */
+        }
+      };
+      if (!ended) signal("SIGTERM");
+      const timer = setTimeout(() => {
+        if (!ended) signal("SIGKILL");
+      }, 6_000);
+      try {
+        await closed;
+      } finally {
+        clearTimeout(timer);
+        await rm(store, { recursive: true, force: true });
+      }
+    })());
+  register(stop);
+
+  const base = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    if (ended) throw new Error(`cf dev exited before readiness:\n${logs}`);
+    if (Date.now() > deadline) throw new Error(`cf dev wasn't ready within 60 seconds:\n${logs}`);
+    try {
+      if ((await fetch(`${base}/_/health`)).ok) break;
+    } catch {
+      /* Not listening yet. */
+    }
+    await delay(100);
+  }
+
+  const snapshot = { migrations: await migrations(), tables: {} };
+  for (const project of projects) {
+    const response = await fetch(`${base}/_/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project, snapshot }),
+    });
+    if (!response.ok) {
+      throw new Error(`import ${project}: HTTP ${response.status}: ${await response.text()}`);
+    }
+  }
+  return { url: `${base}/mcp`, store, stop };
+}

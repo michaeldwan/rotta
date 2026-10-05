@@ -7,10 +7,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { Directory, IdCounter } from "@things/core";
 import { layerProjectDatabase, ProjectDatabase, Store } from "@things/server";
 import { Context, Effect, Exit, Layer } from "effect";
+import type { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { layerStoreDirectory, openDirectory } from "../src/StoreDirectory.ts";
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-store-"))),
@@ -18,30 +19,33 @@ const tempDir = Effect.acquireRelease(
 );
 
 /**
+ * Runs a directory operation on the store's `directory.db` through a second
+ * open of it, as a `things` command beside a running server does.
+ */
+const onDirectory = <A, E>(dir: string, operation: Effect.Effect<A, E, SqlClient>) =>
+  Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
+
+/**
  * Builds `project`'s ProjectDatabase on the store, then has `before` change the
  * directory, then makes the project's first write.
  */
-const firstWrite = (
-  dir: string,
-  project: string,
-  before: (store: Store["Service"]) => Effect.Effect<unknown, unknown>,
-) =>
+const firstWrite = (dir: string, project: string, before: Effect.Effect<unknown, unknown>) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const database = yield* Layer.build(layerProjectDatabase(project)).pipe(
       Effect.map((context) => Context.get(context, ProjectDatabase)),
     );
     assert.isTrue(database.isNew());
-    yield* before(store);
+    yield* before;
     const written = yield* Effect.result(database.write(Effect.void));
-    return { written, projects: yield* store.directory(Directory.listProjects) };
+    return { written, projects: yield* store.directory.listProjects };
   }).pipe(Effect.provide(layerStoreDirectory(dir)), Effect.scoped);
 
 describe("a new project's first write", () => {
   it.effect("registers the project and creates its database", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
-      const { written, projects } = yield* firstWrite(dir, "fresh", () => Effect.void);
+      const { written, projects } = yield* firstWrite(dir, "fresh", Effect.void);
       assert.isTrue(written._tag === "Success" && written.success.created);
       assert.deepStrictEqual(projects, [{ name: "fresh", aliases: [] }]);
       assert.isTrue(existsSync(join(dir, "projects", "fresh.db")));
@@ -51,8 +55,11 @@ describe("a new project's first write", () => {
   it.effect("is refused when the name became an alias, creating no database", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
-      const { written, projects } = yield* firstWrite(dir, "late", (store) =>
-        store.directory(
+      const { written, projects } = yield* firstWrite(
+        dir,
+        "late",
+        onDirectory(
+          dir,
           Effect.andThen(Directory.registerProject("things"), Directory.addAlias("things", "late")),
         ),
       );
@@ -65,8 +72,11 @@ describe("a new project's first write", () => {
   it.effect("is refused when the name became an alias in another case", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
-      const { written, projects } = yield* firstWrite(dir, "Late", (store) =>
-        store.directory(
+      const { written, projects } = yield* firstWrite(
+        dir,
+        "Late",
+        onDirectory(
+          dir,
           Effect.andThen(Directory.registerProject("things"), Directory.addAlias("things", "late")),
         ),
       );
@@ -79,8 +89,10 @@ describe("a new project's first write", () => {
   it.effect("writes to a project registered in another case since, which takes its name", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
-      const { written, projects } = yield* firstWrite(dir, "Fresh", (store) =>
-        store.directory(Directory.registerProject("fresh")),
+      const { written, projects } = yield* firstWrite(
+        dir,
+        "Fresh",
+        onDirectory(dir, Directory.registerProject("fresh")),
       );
       assert.isTrue(written._tag === "Success");
       assert.deepStrictEqual(projects, [{ name: "fresh", aliases: [] }]);
@@ -91,7 +103,7 @@ describe("a new project's first write", () => {
       // The next look at the store's databases renames the project.
       const reopened = yield* Effect.gen(function* () {
         const store = yield* Store;
-        return yield* store.directory(Directory.listProjects);
+        return yield* store.directory.listProjects;
       }).pipe(Effect.provide(layerStoreDirectory(dir)), Effect.scoped);
       assert.deepStrictEqual(reopened, [{ name: "Fresh", aliases: [] }]);
     }).pipe(Effect.scoped),
@@ -114,7 +126,7 @@ describe("a new project's first write", () => {
           Effect.map((context) => Context.get(context, ProjectDatabase)),
         );
         const written = yield* Effect.exit(database.write(Effect.void));
-        return { written, projects: yield* store.directory(Directory.listProjects) };
+        return { written, projects: yield* store.directory.listProjects };
       }).pipe(Effect.provide(failing), Effect.scoped);
       assert.isTrue(Exit.isFailure(written));
       assert.deepStrictEqual(projects, []);
@@ -130,7 +142,7 @@ describe("a project whose database's name changed case", () => {
   const nextId = (dir: string, name: string) =>
     Effect.gen(function* () {
       const store = yield* Store;
-      const project = (yield* store.directory(Directory.resolveProject(name))) ?? name;
+      const project = (yield* store.directory.resolveProject(name)) ?? name;
       const database = yield* Layer.build(layerProjectDatabase(project)).pipe(
         Effect.map((context) => Context.get(context, ProjectDatabase)),
       );

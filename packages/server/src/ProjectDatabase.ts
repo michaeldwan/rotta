@@ -2,7 +2,7 @@
 // serves. A project's database is created by its first write, never by
 // connecting or reading: until then the server holds no database, reads run on
 // an empty one, and the first write creates the project's.
-import { Directory, type IdCounter } from "@things/core";
+import type { Directory, IdCounter } from "@things/core";
 import { Context, Effect, Layer, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { Store } from "./Store.ts";
@@ -85,9 +85,9 @@ export const layerProjectDatabase = (project: string) =>
           // may have taken it since, so it now names the alias's project.
           // Registering refuses that before the host creates a database
           // under a name nothing would reach.
-          const { registered } = yield* store
-            .directory(Directory.registerProject(project))
-            .pipe(Effect.catchTag(["InvalidNameError", "SqlError"], Effect.die));
+          const { registered } = yield* store.directory
+            .registerProject(project)
+            .pipe(Effect.catchTag(["InvalidNameError", "StoreError"], Effect.die));
           const created = !(yield* exists.pipe(Effect.orDie));
           // When the database fails to open, the registration this write
           // added is removed, so the directory doesn't list a project with no
@@ -96,7 +96,7 @@ export const layerProjectDatabase = (project: string) =>
             Effect.orDie,
             Effect.onError(() =>
               registered
-                ? store.directory(Directory.unregisterProject(project)).pipe(Effect.ignore)
+                ? store.directory.unregisterProject(project).pipe(Effect.ignore)
                 : Effect.void,
             ),
           );
@@ -104,12 +104,7 @@ export const layerProjectDatabase = (project: string) =>
         }),
       );
 
-      const onEmpty = <A, E>(effect: Effect.Effect<A, E, Database>) =>
-        Effect.scoped(
-          Effect.flatMap(Layer.build(store.emptyDatabase).pipe(Effect.orDie), (empty) =>
-            Effect.provideContext(effect, empty),
-          ),
-        );
+      const onEmpty = store.withEmptyDatabase;
 
       return ProjectDatabase.of({
         project,

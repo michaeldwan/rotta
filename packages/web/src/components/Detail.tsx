@@ -42,8 +42,9 @@ interface DetailProps {
   // changed under a held selection (e.g. a CLI edit), not only when the
   // selection moves.
   version: number;
-  // onChanged is invoked after a status write so the parent reloads now, letting
-  // the optimistic status reconcile with the server value without waiting out the poll.
+  // onChanged is invoked after a status write so the parent checks for it now,
+  // letting the optimistic status reconcile with the server value without
+  // waiting for the next poll or push.
   onChanged: () => void;
   // onNavigate jumps selection to another thing in the project (App.navigateTo).
   onNavigate: (id: number) => void;
@@ -76,7 +77,7 @@ export function Detail(props: DetailProps) {
 
   // stableRow/stableForest hold the row and forest that were current the last
   // time thing() settled, not whatever the parent holds right now. A version
-  // bump (a poll, or onChanged after a status write) advances props.row and
+  // bump (a new data version, or onChanged after a status write) advances props.row and
   // props.forest immediately, but re-keys the fetch above, and createResource
   // reports `refreshing` while it does: thing() keeps returning the previous
   // document until the round-trip completes. Handing DetailBody the parent's

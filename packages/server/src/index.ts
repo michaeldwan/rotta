@@ -2,8 +2,8 @@
 // depends on the core, Effect and Mustache only, so the Node host (packages/cli) and a
 // Workers host can both serve it.
 export { Backups } from "./Backups.ts";
-export { addDashboard, DashboardAssets, httpStatusFor } from "./dashboard.ts";
-export { errorResponse, isLoopbackHost, refuseHost, refuseWrite } from "./guard.ts";
+export { addDashboard, DashboardAssets, httpStatusFor, layerDashboardAssets } from "./dashboard.ts";
+export { errorResponse, isCrossSite, isLoopbackHost, refuseHost, refuseWrite } from "./guard.ts";
 export { Identity } from "./Identity.ts";
 export {
   actorHeaders,
@@ -29,8 +29,8 @@ export {
 export { headerProject, parseDashboardPath, projectHeader, projectPath } from "./project.ts";
 export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
-export { Store, StoreError } from "./Store.ts";
-export { layerSummaryWorker, summaryBatchSize } from "./summaries.ts";
+export { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "./Store.ts";
+export { layerSummaryWorker, summaryBatchSize, summaryConcurrency } from "./summaries.ts";
 export {
   layerNoProjectServer,
   layerProjectServer,

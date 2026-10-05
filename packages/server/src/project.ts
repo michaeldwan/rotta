@@ -1,4 +1,4 @@
-import { Directory, projectNameError } from "@things/core";
+import { projectNameError } from "@things/core";
 import { Effect } from "effect";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { errorResponse } from "./guard.ts";
@@ -16,7 +16,7 @@ export const projectHeader = "x-things-project";
  * directory on every call, so an alias another process adds is seen at once.
  */
 export const resolveProjectName = (store: Store["Service"], name: string) =>
-  store.directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name));
+  Effect.map(store.directory.resolveProject(name), (project) => project ?? name);
 
 /**
  * Brings the store's directory into agreement with its project databases
@@ -30,7 +30,7 @@ export const resolveProjectName = (store: Store["Service"], name: string) =>
 export const registerDatabases = (store: Store["Service"]) =>
   Effect.gen(function* () {
     const databases = yield* store.projects;
-    yield* store.directory(Directory.registerDatabases(databases));
+    yield* store.directory.registerDatabases(databases);
     return databases;
   });
 
@@ -120,8 +120,8 @@ export const routeProject = (
     const databases = yield* registerDatabases(store).pipe(Effect.mapError(directoryFailed));
     const parsed = parseDashboardPath(pathname);
     if (parsed !== undefined) {
-      const project = yield* store
-        .directory(Directory.resolveProject(parsed.project))
+      const project = yield* store.directory
+        .resolveProject(parsed.project)
         .pipe(Effect.mapError(directoryFailed));
       if (project !== undefined && project !== parsed.project) {
         const segments = pathname.split("/").slice(1);
@@ -143,9 +143,9 @@ export const routeProject = (
       }
     }
     const project = parsed?.project ?? pathname;
-    const projects = (yield* store
-      .directory(Directory.listProjects)
-      .pipe(Effect.mapError(directoryFailed))).map((listed) => listed.name);
+    const projects = (yield* store.directory.listProjects.pipe(
+      Effect.mapError(directoryFailed),
+    )).map((listed) => listed.name);
     return yield* Effect.fail(
       errorResponse(404, {
         error:

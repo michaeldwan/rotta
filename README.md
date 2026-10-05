@@ -17,8 +17,8 @@ is disposable; the store is what persists.
 
 `things` is a local task store driven by agents over MCP, with a dashboard for
 humans. A local server serves one SQLite database per project. No account or cloud
-service is required. The core also runs in Durable Object SQLite tests; a hosted
-Cloudflare product isn't shipped.
+service is required. A Cloudflare host (`packages/worker`) serves the same app
+from one Durable Object per project, behind Cloudflare Access.
 
 ## The loop you drive by talking
 
@@ -395,10 +395,16 @@ and aliases share one namespace and are case-insensitive: an alias in any case
 names its project. Both write `directory.db`, so they can run while
 `things serve` does.
 
-Every write's user is the store owner: `config.json`'s `owner`, else `$USER`.
-Dashboard status writes record that user alone. The owner is provenance, not
-authentication or project selection. This is a loopback
+Every write's user on the local server is the store owner: `config.json`'s
+`owner`, else `$USER`. Dashboard status writes record that user alone. The owner
+is provenance, not authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.
+
+The hosted server (`packages/worker`) is the authenticated one: it records the
+person Cloudflare Access signed in, named in its deployment's settings
+(`docs/ARCHITECTURE.md`). Point a harness at it with
+`THINGS_MCP_URL=https://<domain>/mcp`; Claude Code and pi sign in through
+Access in a browser.
 
 The supported commands are `serve`, `service install|uninstall`, `dash`,
 `backup create|list|prune`, `import`, `alias`, `unalias`, `--help` and

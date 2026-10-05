@@ -23,7 +23,9 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run test:compiled` compiles this machine's executable and runs the
   black-box MCP suite against it.
 - `mise run lint` typechecks the workspace and runs oxlint.
-- `mise run test` runs package, workerd, web and black-box MCP tests.
+- `mise run test` runs package, workerd, Worker and web tests, and the black-box
+  MCP suite against both the Node server and the Worker under `cf dev`
+  (`test:mcp:hosted`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run harness:pi-subagents:check` typechecks and tests the RPC worker package.
 - `mise run ci` runs lint, test, fmt-check, the RPC worker check and
@@ -41,8 +43,9 @@ Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
 depend on them as `catalog:`. The core, server and CLI tests use
 `@effect/vitest` on vitest 5. `packages/web` has its own vitest 4 suite, run by
-`mise run web-test` rather than `test:packages`. `tests/workerd` uses vitest 4
-for `@cloudflare/vitest-pool-workers` compatibility.
+`mise run web-test` rather than `test:packages`. `tests/workerd` and
+`packages/worker` (`mise run test:worker`) use vitest 4 for
+`@cloudflare/vitest-pool-workers` compatibility.
 
 ## Stores and safety
 
@@ -81,6 +84,14 @@ scratch store for every store command, since it defaults to the live store.
 Never run its `service` commands against the real launchd domain. The installer
 refuses an unrelated `things` or a symlink; it doesn't preserve another binary
 under a second name.
+
+**Access settings change a real Cloudflare account.** `mise run worker-access`
+reads the account cf is signed in to, and with `--apply` writes it. Ask md
+before running it against his account; test it with its fake API
+(`packages/worker/scripts/test`), never a real account. Likewise
+`mise run worker-deploy` deploys to that account (`-- <name> --dry-run` only
+builds), and `mise run worker-import` writes a deployed server's project
+unless its server is on loopback.
 
 ## Development loops
 
@@ -174,8 +185,16 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 - `harness/pi-subagents/` -- independent pi RPC worker transport and viewer;
   no task policy, commits or worktree management.
 - `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
-- `tests/workerd/` -- the core on Durable Object SQLite. This is backend test
-  support, not a shipped hosted service.
+- `packages/worker/` (`@things/worker`) -- the Cloudflare host: a
+  Worker, a SQLite Durable Object per project serving `@things/server`, and a
+  Directory object running the core directory. Cloudflare Access is its only
+  source of identity.
+  It's declared in `cloudflare.config.ts` and served by `cf` (a pinned dev
+  dependency). `mise run worker-dev` serves it with `cf dev`; `mise run worker-demo`
+  serves it on `storage/worker-demo` with a copy of the things project's newest
+  backup. Both use local state only.
+- `tests/workerd/` -- the core on Durable Object SQLite, as backend test
+  support.
 
 ## Changing behavior
 

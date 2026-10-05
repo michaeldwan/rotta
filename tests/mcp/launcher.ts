@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Actor, createClient } from "./client.js";
+import { hosted, hostedUser, startHosted } from "./hosted.js";
 
 /**
  * The compiled things THINGS_TEST_SERVER names, by an absolute path since the
@@ -68,9 +69,10 @@ export interface TestServer {
 
 /**
  * The owner of every test store, unless a test's `config` names another: the
- * user part of every MCP write's actor.
+ * user part of every MCP write's actor. On the hosted server, the test user
+ * every request is authenticated as.
  */
-export const testOwner = "tester";
+export const testOwner = hosted ? hostedUser : "tester";
 
 /** The actor of an MCP write by `agent` that sends no X-Things-* actor headers. */
 export function agentActor(agent: string): Actor {
@@ -85,6 +87,7 @@ export interface ServerOptions {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
+  if (hosted) return startHostedServer(options);
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   const port = await freePort();
@@ -207,4 +210,36 @@ export function removeAlias(server: TestServer, alias: string): void {
   writeDirectory(server, (directory) => {
     directory.prepare("DELETE FROM aliases WHERE name = ?").run(alias);
   });
+}
+
+async function startHostedServer(options: ServerOptions): Promise<TestServer> {
+  const project = options.project ?? "things";
+  const projects = [project, ...(options.otherProjects ?? [])];
+  for (let attempt = 1; ; attempt++) {
+    let stop: (() => Promise<void>) | undefined;
+    try {
+      const server = await startHosted(
+        await freePort(),
+        await freePort(),
+        projects,
+        options.config ?? {},
+        (s) => {
+          stop = async () => {
+            await s();
+            running.delete(stop!);
+          };
+          running.add(stop);
+        },
+      );
+      if (!accepting) throw new Error("the test file ended before its server started");
+      await createClient(server.url, project).request("server/discover");
+      return { url: server.url, project, projects, store: server.store, stop: stop! };
+    } catch (error) {
+      await stop?.();
+      // A port freePort found can be taken, by a parallel test file, before
+      // cf dev binds it: start again on new ones.
+      const taken = error instanceof Error && error.message.includes("Address already in use");
+      if (!taken || attempt === 3 || !accepting) throw error;
+    }
+  }
 }

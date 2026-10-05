@@ -6,7 +6,8 @@ export default defineConfig({
     include: ["*.test.ts"],
     // Stops every server a test file started when the file ends.
     setupFiles: ["setup.ts"],
-    hookTimeout: 30_000,
+    // A hosted server (hosted.ts) starts cf dev, which builds the Worker first.
+    hookTimeout: process.env["THINGS_TEST_HOST"] === "workers" ? 120_000 : 30_000,
     testTimeout: 15_000,
   },
 });

@@ -1,6 +1,7 @@
 import { userInfo } from "node:os";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Actor, createClient, post, projectHeaders } from "./client.js";
+import { hosted } from "./hosted.js";
 import { agentActor, startServer, testOwner, type TestServer } from "./launcher.js";
 
 // Who an MCP write is recorded as: the store owner as user, clientInfo's name
@@ -158,7 +159,8 @@ describe("an MCP write's actor", () => {
 });
 
 describe("the user part", () => {
-  test("is config.json's owner, else $USER", async () => {
+  // A hosted write's user is the signed-in person's, never config.json's.
+  test.skipIf(hosted)("is config.json's owner, else $USER", async () => {
     const named = await startServer({ config: { owner: "md" } });
     const unnamed = await startServer({ config: { owner: undefined } });
     try {

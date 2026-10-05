@@ -46,13 +46,28 @@ export const refuseWrite = (
   return undefined;
 };
 
-const isCrossOrigin = (request: HttpServerRequest.HttpServerRequest): boolean => {
-  const site = request.headers["sec-fetch-site"];
+const isCrossOrigin = (request: HttpServerRequest.HttpServerRequest): boolean =>
+  isCrossSite(
+    request.headers["sec-fetch-site"],
+    request.headers["origin"],
+    request.headers["host"],
+  );
+
+/**
+ * Whether a browser sent a request from a page on another site, from its
+ * `Sec-Fetch-Site` and `Origin` headers and the host it was sent to: the site
+ * is neither `same-origin` nor `none`, or, without one, `Origin`'s host isn't
+ * `host`. A request with neither header isn't from a browser page.
+ */
+export const isCrossSite = (
+  site: string | undefined,
+  origin: string | undefined,
+  host: string | undefined,
+): boolean => {
   if (site !== undefined) return site !== "same-origin" && site !== "none";
-  const origin = request.headers["origin"];
   if (origin === undefined) return false;
   try {
-    return new URL(origin).host !== request.headers["host"];
+    return new URL(origin).host !== host;
   } catch {
     return true;
   }

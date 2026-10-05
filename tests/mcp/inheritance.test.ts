@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient, type MCPClient } from "./client.js";
+import { hosted } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 import {
   link,
@@ -131,7 +132,8 @@ function saveSummary(id: ID, text: string) {
   }
 }
 
-describe("summaries", () => {
+// Summaries are saved into the store's file, which a hosted store has none of.
+describe.skipIf(hosted)("summaries", () => {
   test("ancestors, edge entries, and list, tree and ready rows carry a summary while it is current, else null", async () => {
     const top = await plan(client, "summarized top plan", "approved", "Top plan context");
     const child = await task(client, "summarized child task", top.id);

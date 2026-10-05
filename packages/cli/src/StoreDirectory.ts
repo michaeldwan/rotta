@@ -1,5 +1,5 @@
 import { ConfigFile, Directory, projectNameError } from "@things/core";
-import { Identity, Store, StoreError } from "@things/server";
+import { Identity, makeStoreDirectory, Store, StoreError } from "@things/server";
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
@@ -266,8 +266,13 @@ export const layerStoreDirectory = (dir: string, options: { readonly warn?: Warn
         config: readConfig(dir),
         connection: (project) => RcMap.get(connections, project),
         database,
-        emptyDatabase: layerEmptyDatabase,
-        directory,
+        withEmptyDatabase: (effect) =>
+          Effect.scoped(
+            Effect.flatMap(Layer.build(layerEmptyDatabase).pipe(Effect.orDie), (empty) =>
+              Effect.provideContext(effect, empty),
+            ),
+          ),
+        directory: makeStoreDirectory(directory),
       });
     }),
   );

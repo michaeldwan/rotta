@@ -2,7 +2,7 @@
 // ids continuing the project's counter, skipping what a project already
 // holds, rolling back on failure, and dropping edges.
 import { digestFields } from "@things/core";
-import { layerApp } from "@things/server";
+import { layerApp, layerDashboardAssets } from "@things/server";
 import { Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { existsSync } from "node:fs";
@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, assert, describe, it } from "vitest";
-import { layerDashboardAssets } from "../src/dashboardAssets.ts";
 import { importProject, readSnapshot, selectThings } from "../src/importer.ts";
 import { layerPrimeText } from "../src/primeText.ts";
 import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";

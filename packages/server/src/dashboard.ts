@@ -20,12 +20,16 @@
 //   GET  /<project>/-/api/version          VersionResponse
 //   GET  /<project>/-/api/meta             Meta
 //
+// A host whose Meta says `changes: "socket"` answers /<project>/-/api/changes
+// itself, as a WebSocket that pushes each new VersionResponse; the app has
+// no such route.
+//
 // <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
 // project's alias redirects (307) to the same path under the project's own
 // name. A project with no database has no paths: the dashboard creates none. The
 // shapes are the core's (`@things/core/dashboard`). A failure answers
 // `{error, code, detail?}`, with the HTTP status the code implies.
-import { Caller, Directory, type IdCounter } from "@things/core";
+import { Caller, type IdCounter } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
@@ -47,6 +51,13 @@ export class DashboardAssets extends Context.Service<
     readonly read: (path: string) => Effect.Effect<Option.Option<Uint8Array>>;
   }
 >()("@things/server/DashboardAssets") {}
+
+/** `DashboardAssets` over a build's files, each one's bytes by its path in the build. */
+export const layerDashboardAssets = (files: ReadonlyMap<string, Uint8Array>) =>
+  Layer.succeed(
+    DashboardAssets,
+    DashboardAssets.of({ read: (path) => Effect.succeed(Option.fromNullishOr(files.get(path))) }),
+  );
 
 /** A refusal's HTTP status, from its code. */
 export const httpStatusFor = (code: string): number => {
@@ -161,6 +172,8 @@ const noRoute = (request: HttpServerRequest.HttpServerRequest, what: string) =>
  */
 export const addDashboard = (options: {
   readonly store?: { readonly path: string; readonly live: boolean } | undefined;
+  readonly dataVersion?: ((project: string) => Effect.Effect<number>) | undefined;
+  readonly changes?: Dashboard.Meta["changes"] | undefined;
 }) =>
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
@@ -169,15 +182,20 @@ export const addDashboard = (options: {
     const assets = yield* Effect.serviceOption(DashboardAssets);
     const storeInfo = options.store ?? { path: "", live: true };
 
-    // Each project's database, opened on its first request and kept. The
-    // watermark is a second connection that only reads `PRAGMA data_version`,
-    // so it sees every write, this API's included.
+    // Each project's database, opened on its first request and kept. Unless
+    // the host counts its own data version, the watermark is a second
+    // connection that only reads `PRAGMA data_version`, so it sees every
+    // write, this API's included.
     const connections = yield* RcMap.make({
       lookup: (project: string) =>
         Effect.gen(function* () {
           const database = yield* Layer.build(notifyingDatabase(store, project));
-          const watermark = yield* Layer.build(store.database(project));
-          return { database, watermark };
+          const version =
+            options.dataVersion?.(project) ??
+            Dashboard.dataVersion.pipe(
+              Effect.provideContext(yield* Layer.build(store.database(project))),
+            );
+          return { database, version };
         }).pipe(Effect.orDie),
       idleTimeToLive: Duration.infinity,
     });
@@ -270,12 +288,19 @@ export const addDashboard = (options: {
             );
           case "version":
             return Effect.gen(function* () {
-              const { watermark } = yield* RcMap.get(connections, project);
-              const version = yield* Dashboard.dataVersion.pipe(Effect.provideContext(watermark));
+              const version = yield* Effect.flatMap(
+                RcMap.get(connections, project),
+                (connection) => connection.version,
+              );
               return yield* json(Dashboard.VersionResponse)({ data_version: version });
             });
           case "meta":
-            return json(Dashboard.Meta)({ project, ...Dashboard.vocabulary, store: storeInfo });
+            return json(Dashboard.Meta)({
+              project,
+              ...Dashboard.vocabulary,
+              store: storeInfo,
+              changes: options.changes ?? "poll",
+            });
         }
       }
       if (first === "things" && id !== undefined && extra.length === 0) {
@@ -334,7 +359,7 @@ export const addDashboard = (options: {
       "/_/projects",
       Effect.gen(function* () {
         const databases = new Set(yield* registerDatabases(store));
-        const projects = yield* store.directory(Directory.listProjects);
+        const projects = yield* store.directory.listProjects;
         // A registration can outlive its database (a crash before the first
         // write's file, a file deleted by hand); listing it would link to a 404.
         return yield* json(Dashboard.ProjectsResponse)({
