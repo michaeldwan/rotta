@@ -26,14 +26,7 @@ export {
   type Harness,
   type Topic,
 } from "./prime.ts";
-export {
-  headerProject,
-  parseDashboardPath,
-  projectHeader,
-  projectNameClash,
-  projectNameError,
-  projectPath,
-} from "./project.ts";
+export { headerProject, parseDashboardPath, projectHeader, projectPath } from "./project.ts";
 export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { Store, StoreError } from "./Store.ts";

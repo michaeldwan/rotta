@@ -1,4 +1,4 @@
-import { IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
+import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
@@ -110,30 +110,61 @@ export const layerProjectDatabase = (
 ) =>
   Layer.unwrap(
     Effect.sync(() => {
-      // Checked before the client opens the file, which creates it.
-      const existed = existsSync(database);
       const migrate = makeMigrate(options.migrations ?? buildMigrations, {
-        beforeMigrating: () =>
-          existed
-            ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
-                Backup.create(database, backups, "premigrate", now),
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new Backup.BackupError({
-                      message: `back up ${database} before migrating it: ${cause.message}`,
-                      cause,
-                    }),
-                ),
-                Effect.asVoid,
-              )
-            : Effect.void,
+        beforeMigrating: premigrateBackup(database, backups),
       });
       return Layer.mergeAll(Layer.effectDiscard(migrate), IdCounter.layer).pipe(
         Layer.provideMerge(layerClient(database, options.minimumSqliteVersion)),
       );
     }),
   );
+
+/**
+ * The store's directory database (`Directory` in the core), opened with
+ * `layerClient`'s settings and migrated with the directory's migrations. Like
+ * a project's, a directory database that existed before this open and has
+ * migrations to run is first backed up, with reason `premigrate`, into
+ * `backups`.
+ */
+export const layerDirectoryDatabase = (
+  database: string,
+  backups: string,
+  options: {
+    readonly migrations?: Record<string, Effect.Effect<void, unknown, SqlClient>>;
+  } = {},
+) =>
+  Layer.unwrap(
+    Effect.sync(() => {
+      const migrate = Directory.makeMigrate(options.migrations ?? Directory.migrations, {
+        beforeMigrating: premigrateBackup(database, backups),
+      });
+      return Layer.effectDiscard(migrate).pipe(Layer.provideMerge(layerClient(database)));
+    }),
+  );
+
+/**
+ * The `beforeMigrating` that backs `database` up into `backups` with reason
+ * `premigrate` when it existed before this call: called before the client
+ * opens the file, which creates it.
+ */
+const premigrateBackup = (database: string, backups: string) => {
+  const existed = existsSync(database);
+  return () =>
+    existed
+      ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          Backup.create(database, backups, "premigrate", now),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new Backup.BackupError({
+                message: `back up ${database} before migrating it: ${cause.message}`,
+                cause,
+              }),
+          ),
+          Effect.asVoid,
+        )
+      : Effect.void;
+};
 
 /**
  * A new database in memory, migrated: what a project with no database reads

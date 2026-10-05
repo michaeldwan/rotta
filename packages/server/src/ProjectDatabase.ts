@@ -2,10 +2,9 @@
 // serves. A project's database is created by its first write, never by
 // connecting or reading: until then the server holds no database, reads run on
 // an empty one, and the first write creates the project's.
-import type { IdCounter } from "@things/core";
+import { Directory, type IdCounter } from "@things/core";
 import { Context, Effect, Layer, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
-import { projectNameClash } from "./project.ts";
 import { Store } from "./Store.ts";
 import { notifyingDatabase } from "./summaries.ts";
 
@@ -28,13 +27,20 @@ export class ProjectDatabase extends Context.Service<
     /**
      * Runs a write on the project's database. While the project has none, the
      * write runs first on an empty one, so a refused write creates nothing;
-     * when it succeeds there, the project's database is created and the write
-     * runs on it, and `created` says this write created the project. Running
-     * it twice is safe only because a write's effects are all in its database.
+     * when it succeeds there, the project is registered in the directory, its
+     * database is created (a database that fails to open unregisters it
+     * again) and the write runs on it, and `created` says this
+     * write created the project. Running it twice is safe only because a
+     * write's effects are all in its database. Fails with `NameTakenError`
+     * when the directory refuses the name: an alias, ignoring case, added
+     * since the request named it.
      */
     readonly write: <A, E>(
       effect: Effect.Effect<A, E, Database>,
-    ) => Effect.Effect<{ readonly result: A; readonly created: boolean }, E>;
+    ) => Effect.Effect<
+      { readonly result: A; readonly created: boolean },
+      E | Directory.NameTakenError
+    >;
   }
 >()("@things/server/ProjectDatabase") {}
 
@@ -72,28 +78,31 @@ export const layerProjectDatabase = (project: string) =>
       ).pipe(Effect.orDie);
 
       // The project's database, created unless another call got there first.
-      const create = opening
-        .withPermit(
-          Effect.gen(function* () {
-            if (database !== undefined) return { database, created: false };
-            // The request's header was checked for a name differing only in
-            // case from an existing project's, but another project may have
-            // been created since; on a case-insensitive filesystem opening
-            // this one would open that one's database.
-            const clash = projectNameClash(yield* store.projects, project);
-            if (clash !== undefined) {
-              return yield* Effect.die(
-                new Error(
-                  `project ${JSON.stringify(project)} differs only in case from the existing ${JSON.stringify(clash)}`,
-                ),
-              );
-            }
-            const created = !(yield* exists);
-            database = yield* open;
-            return { database, created };
-          }),
-        )
-        .pipe(Effect.orDie);
+      const create = opening.withPermit(
+        Effect.gen(function* () {
+          if (database !== undefined) return { database, created: false };
+          // The request's name was resolved when it came in, but an alias
+          // may have taken it since, so it now names the alias's project.
+          // Registering refuses that before the host creates a database
+          // under a name nothing would reach.
+          const { registered } = yield* store
+            .directory(Directory.registerProject(project))
+            .pipe(Effect.catchTag(["InvalidNameError", "SqlError"], Effect.die));
+          const created = !(yield* exists.pipe(Effect.orDie));
+          // When the database fails to open, the registration this write
+          // added is removed, so the directory doesn't list a project with no
+          // database. If removing it fails too, the project stays listed.
+          database = yield* open.pipe(
+            Effect.orDie,
+            Effect.onError(() =>
+              registered
+                ? store.directory(Directory.unregisterProject(project)).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
+          return { database, created };
+        }),
+      );
 
       const onEmpty = <A, E>(effect: Effect.Effect<A, E, Database>) =>
         Effect.scoped(

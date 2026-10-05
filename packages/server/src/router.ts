@@ -1,6 +1,8 @@
 // The HTTP app: `/mcp`, serving the project the request's `X-Things-Project`
-// header names (a request naming none gets a server offering only `prime`),
-// `/_/version`, `/_/status` (the version and each project's backups), and the
+// header names, by its own name when the header names one of its aliases (a
+// request naming none gets a server offering only `prime`),
+// `/_/version`, `/_/status` (the version and the backups of each project and
+// the directory), and the
 // dashboard (dashboard.ts): `/` lists the projects, `/<project>/` is a
 // project's dashboard and `/<project>/-/api` its API.
 // Runtime-agnostic: a host serves it with Node's HTTP server or as a Workers

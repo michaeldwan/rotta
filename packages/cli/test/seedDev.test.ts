@@ -80,6 +80,34 @@ describe("dev backup seeding", () => {
     );
   });
 
+  it("copies the directory's newest snapshot to directory.db, never taking it for a project's", async () => {
+    const { source, store } = await fixture();
+    await snapshot(source, "alpha");
+    await snapshot(source, "@directory", older, "old directory");
+    await snapshot(source, "@directory", newer, "directory");
+
+    const result = await seed(store, source);
+    assert.strictEqual(result.code, 0, result.stderr);
+    assert.deepStrictEqual(await readdir(join(store, "projects")), ["alpha.db"]);
+    assert.strictEqual(await readFile(join(store, "directory.db"), "utf8"), "directory");
+    assert.strictEqual((await stat(join(store, "directory.db"))).mode & 0o777, 0o600);
+    const marker = JSON.parse(await readFile(join(store, "seeded-from"), "utf8")) as {
+      snapshots: Array<Record<string, unknown>>;
+    };
+    assert.deepStrictEqual(
+      marker.snapshots.map((file) => file["project"] ?? file["directory"]),
+      ["alpha", true],
+    );
+  });
+
+  it("seeds no directory.db when the source has no directory snapshot", async () => {
+    const { source, store } = await fixture();
+    await snapshot(source, "alpha");
+    await snapshot(source, "@directory", "notes.txt", "not a backup");
+    assert.strictEqual((await seed(store, source)).code, 0);
+    assert.isFalse(existsSync(join(store, "directory.db")));
+  });
+
   it("leaves completed seeds and local edits alone; reset replaces the whole store rather than mixing projects", async () => {
     const { source, store } = await fixture();
     await snapshot(source, "old-project");

@@ -1,78 +1,67 @@
+import { Directory, projectNameError } from "@things/core";
 import { Effect } from "effect";
-import type { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { errorResponse } from "./guard.ts";
 import type { Store } from "./Store.ts";
-
-/** A path segment: letters, digits, `.`, `_` and `-`, other than `.` and `..`. */
-export const isSegment = (name: string): boolean =>
-  /^[A-Za-z0-9._-]+$/.test(name) && name !== "." && name !== "..";
-
-/** Segments no project name may contain: `_` and `-` are reserved for routes. */
-const reservedSegments = ["_", "-"];
-
-/**
- * Why `name` can't be a project, or `undefined` when it can: one or more
- * `/`-separated segments, each a path segment other than `_` and `-`.
- */
-export const projectNameError = (name: string): string | undefined =>
-  name.split("/").every((segment) => isSegment(segment) && !reservedSegments.includes(segment))
-    ? undefined
-    : `project ${JSON.stringify(name)} isn't usable as a project name (one or more '/'-separated segments of letters, digits, '.', '_' and '-'; no segment empty, '.', '..', '_' or '-')`;
-
-/**
- * The existing project `name` differs from only in case, or `undefined`. On a
- * case-insensitive filesystem such a name opens the existing project's
- * database as a second project.
- */
-export const projectNameClash = (
-  projects: ReadonlyArray<string>,
-  name: string,
-): string | undefined =>
-  projects.find((project) => project !== name && project.toLowerCase() === name.toLowerCase());
 
 /** The header an MCP request names its project in. */
 export const projectHeader = "x-things-project";
 
 /**
- * The project an MCP request names in its `X-Things-Project` header, or
- * `undefined` when it names none (no header, or an empty one); a project need
- * not exist yet. A name that isn't usable, or that differs only in case from
- * an existing project's, is answered with a 400; a store that can't be read,
- * with a 500.
+ * The project `name` names, through the store's directory: for a project's
+ * name or one of its aliases, ignoring case, the project's own name as
+ * registered; otherwise `name` as given, a project the directory doesn't have
+ * yet, which its first write creates. The CLI resolves a project argument by
+ * the same rule (`resolveProjectName` in its StoreDirectory). Read from the
+ * directory on every call, so an alias another process adds is seen at once.
+ */
+export const resolveProjectName = (store: Store["Service"], name: string) =>
+  store.directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name));
+
+/**
+ * Brings the store's directory into agreement with its project databases
+ * (`store.projects`, through `Directory.registerDatabases`), as the host does
+ * when it opens the store: a database that appeared since (another process
+ * created it) is registered, and one renamed since in another case renames
+ * its project, so it's listed and served like any other under its
+ * database's name. A name the directory refuses, one taken by an alias,
+ * stays unregistered and unlisted. Returns the projects with a database.
+ */
+export const registerDatabases = (store: Store["Service"]) =>
+  Effect.gen(function* () {
+    const databases = yield* store.projects;
+    yield* store.directory(Directory.registerDatabases(databases));
+    return databases;
+  });
+
+/** A directory read that failed for a reason other than a refusal: a 500. */
+const directoryFailed = (error: { readonly message: string }) =>
+  errorResponse(500, { error: error.message, code: "internal" });
+
+/**
+ * The project an MCP request names in its `X-Things-Project` header, by its
+ * own name (`resolveProjectName`: an alias, or a name in another case, names
+ * its project), or `undefined` when it names none (no header, or an empty
+ * one); a project need not exist yet. Registers the databases the directory
+ * lacks first (`registerDatabases`). A name that isn't usable is answered
+ * with a 400; a directory that can't be read, with a 500.
  */
 export const headerProject = (
   store: Store["Service"],
   request: HttpServerRequest.HttpServerRequest,
 ): Effect.Effect<string | undefined, HttpServerResponse.HttpServerResponse> =>
   Effect.gen(function* () {
-    const project = request.headers[projectHeader] ?? "";
-    if (project === "") return undefined;
-    const invalid = projectNameError(project);
+    const name = request.headers[projectHeader] ?? "";
+    if (name === "") return undefined;
+    const invalid = projectNameError(name);
     if (invalid !== undefined) {
       return yield* Effect.fail(
-        errorResponse(400, { error: invalid, code: "validation", detail: { project } }),
+        errorResponse(400, { error: invalid, code: "validation", detail: { project: name } }),
       );
     }
-    const projects = yield* listProjects(store);
-    const existing = projectNameClash(projects, project);
-    if (existing !== undefined) {
-      return yield* Effect.fail(
-        errorResponse(400, {
-          error: `project ${JSON.stringify(project)} differs only in case from the existing ${JSON.stringify(existing)}`,
-          code: "validation",
-          detail: { project, existing },
-        }),
-      );
-    }
-    return project;
+    yield* registerDatabases(store).pipe(Effect.mapError(directoryFailed));
+    return yield* resolveProjectName(store, name).pipe(Effect.mapError(directoryFailed));
   });
-
-const listProjects = (store: Store["Service"]) =>
-  store.projects.pipe(
-    Effect.catchTag("StoreError", (error) =>
-      Effect.fail(errorResponse(500, { error: error.message, code: "internal" })),
-    ),
-  );
 
 /**
  * A dashboard path split at its first `-` segment: the project is every
@@ -110,23 +99,53 @@ export const projectPath = (project: string): string =>
   `/${project.split("/").map(encodeURIComponent).join("/")}/`;
 
 /**
- * The existing project a dashboard path names (`parseDashboardPath`), with
- * the segments after its `-`, or the response to answer instead: 404 for a
- * name that isn't a project or a project with no database, 500 when the store
- * can't be read.
+ * The existing project a dashboard path names (`parseDashboardPath`), by its
+ * own name, with the segments after its `-`, once the databases the
+ * directory lacks are registered (`registerDatabases`), or the response to
+ * answer instead: a 307 to the same path and `search` under the project's own
+ * name for an alias or a name in another case, so a project's pages and API
+ * have one address; 404 for a name
+ * that is neither a project's nor an alias, or a project with no database;
+ * 500 when the store can't be read.
  */
 export const routeProject = (
   store: Store["Service"],
   pathname: string,
+  search = "",
 ): Effect.Effect<
   { readonly project: string; readonly rest: ReadonlyArray<string> | undefined },
   HttpServerResponse.HttpServerResponse
 > =>
   Effect.gen(function* () {
+    const databases = yield* registerDatabases(store).pipe(Effect.mapError(directoryFailed));
     const parsed = parseDashboardPath(pathname);
-    const projects = yield* listProjects(store);
-    if (parsed !== undefined && projects.includes(parsed.project)) return parsed;
+    if (parsed !== undefined) {
+      const project = yield* store
+        .directory(Directory.resolveProject(parsed.project))
+        .pipe(Effect.mapError(directoryFailed));
+      if (project !== undefined && project !== parsed.project) {
+        const segments = pathname.split("/").slice(1);
+        const dash = segments.indexOf("-");
+        const rest = dash < 0 ? "" : segments.slice(dash).join("/");
+        return yield* Effect.fail(
+          HttpServerResponse.redirect(`${projectPath(project)}${rest}${search}`, { status: 307 }),
+        );
+      }
+      if (project !== undefined) {
+        if (databases.includes(project)) return parsed;
+        return yield* Effect.fail(
+          errorResponse(404, {
+            error: `project ${project} has no database yet: its first write over MCP creates it`,
+            code: "not_found",
+            detail: { project },
+          }),
+        );
+      }
+    }
     const project = parsed?.project ?? pathname;
+    const projects = (yield* store
+      .directory(Directory.listProjects)
+      .pipe(Effect.mapError(directoryFailed))).map((listed) => listed.name);
     return yield* Effect.fail(
       errorResponse(404, {
         error:

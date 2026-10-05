@@ -2,7 +2,7 @@ import { Data, Effect, Layer } from "effect";
 import * as Migrator from "effect/sql/Migrator";
 import { SqlClient } from "effect/sql/SqlClient";
 import { migrations } from "./migrations/index.ts";
-import { dropViews, syncViews } from "./views.ts";
+import { dropViews, makeSyncViews, views, type ViewDefinition } from "./views.ts";
 
 /** Where Effect's `Migrator` records the migrations it has run (its default table). */
 const migrationsTable = "effect_sql_migrations";
@@ -87,15 +87,16 @@ export interface MigrateOptions<E, R> {
 }
 
 /**
- * `migrate` over a given set of migrations, keyed `<id>_<name>` as in
- * `./migrations/index.ts`. Exported for a host that runs something before the
- * migrations (`options.beforeMigrating`), and for tests that need a build with
- * more migrations than this one.
+ * Brings a database up to date with a set of migrations, keyed `<id>_<name>`
+ * as in `./migrations/index.ts`, and a set of views: what `migrate` does for a
+ * project's database, and the directory's `migrate` for the directory.
  */
-export const makeMigrate = <E = never, R = never>(
+export const makeDatabaseMigrate = <E = never, R = never>(
   record: Record<string, Effect.Effect<void, unknown, SqlClient>>,
+  definitions: ReadonlyArray<ViewDefinition>,
   options: MigrateOptions<E, R> = {},
 ) => {
+  const syncViews = makeSyncViews(definitions);
   const loader = Migrator.fromRecord(record);
   const runMigrations = Migrator.make({})({ loader, table: migrationsTable });
   return Effect.gen(function* () {
@@ -140,6 +141,17 @@ export const makeMigrate = <E = never, R = never>(
     return { applied, viewsRecreated };
   });
 };
+
+/**
+ * `migrate` over a given set of migrations, keyed `<id>_<name>` as in
+ * `./migrations/index.ts`. Exported for a host that runs something before the
+ * migrations (`options.beforeMigrating`), and for tests that need a build with
+ * more migrations than this one.
+ */
+export const makeMigrate = <E = never, R = never>(
+  record: Record<string, Effect.Effect<void, unknown, SqlClient>>,
+  options: MigrateOptions<E, R> = {},
+) => makeDatabaseMigrate(record, views, options);
 
 /**
  * Brings a project's database up to date: applies the migrations it hasn't

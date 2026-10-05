@@ -112,35 +112,43 @@ export const StatusWriteResponse = Schema.Struct({
 });
 export type StatusWriteResponse = typeof StatusWriteResponse.Type;
 
-/** GET /_/projects: every project the server serves, by name. */
+/** GET /_/projects: every project in the store's directory, by name, with its aliases by name. */
 export const ProjectsResponse = Schema.Struct({
-  projects: Schema.Array(Schema.Struct({ project: Schema.String })),
+  projects: Schema.Array(
+    Schema.Struct({ project: Schema.String, aliases: Schema.Array(Schema.String) }),
+  ),
 });
 export type ProjectsResponse = typeof ProjectsResponse.Type;
 
-/**
- * One project's periodic backups, as the server that takes them sees them.
- * A check backs the project up when a backup is due, then applies retention.
- */
-export const BackupStatus = Schema.Struct({
-  project: Schema.String,
-  /** When the server last checked the project's backups; left out before its first check. */
+const backupStateFields = {
+  /** When the server last checked the backups; left out before its first check. */
   checked_at: optional(Timestamp),
-  /** Why that check failed, or why the project's backups can't be read; left out when neither. */
+  /** Why that check failed, or why the backups can't be read; left out when neither. */
   error: optional(Schema.String),
-  /** When the newest backup of the project, of any reason, was taken; left out when it has none. */
+  /** When the newest backup, of any reason, was taken; left out when there is none. */
   newest_backup_at: optional(Timestamp),
   /**
    * The newest backup is older than twice the periodic interval, or there is
    * none after a check.
    */
   stale: Schema.Boolean,
-});
+};
+
+/**
+ * The periodic backups of one project, or of the store's directory,
+ * `directory.db`, which has `directory: true` in place of `project`, as the
+ * server that takes them sees them. A check backs the database up when a
+ * backup is due, then applies retention.
+ */
+export const BackupStatus = Schema.Union([
+  Schema.Struct({ project: Schema.String, ...backupStateFields }),
+  Schema.Struct({ directory: Schema.Literal(true), ...backupStateFields }),
+]);
 export type BackupStatus = typeof BackupStatus.Type;
 
 /**
- * GET /_/status: the server's version and each project's backups. A host that
- * takes no periodic backups lists none.
+ * GET /_/status: the server's version and the backups of each project, then
+ * of the directory. A host that takes no periodic backups lists none.
  */
 export const ServerStatus = Schema.Struct({
   version: Schema.String,

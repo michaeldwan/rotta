@@ -155,7 +155,9 @@ function Shell(props: { project: ProjectRef }) {
   const [backup, setBackup] = createSignal<BackupStatus | undefined>();
   function pollBackup() {
     fetchServerStatus()
-      .then((status) => setBackup(status.backups.find((b) => b.project === project)))
+      .then((status) =>
+        setBackup(status.backups.find((b) => "project" in b && b.project === project)),
+      )
       .catch(() => undefined);
   }
   const [showHelp, setShowHelp] = createSignal(false);

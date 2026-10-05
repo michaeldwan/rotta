@@ -106,7 +106,6 @@ describe("MCP routing and write guards", () => {
     ["the reserved name", "_"],
     ["a name with a space", "two words"],
     ["a name with an empty segment", "a//b"],
-    ["a name differing only in case from an existing project", "OTHER"],
   ])("%s is a 400 naming the rule and creates no project", async (_label, project) => {
     const before = await databases();
     const response = await post(

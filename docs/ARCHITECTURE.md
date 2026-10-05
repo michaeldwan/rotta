@@ -47,8 +47,10 @@ for branch code.
 ```text
 <store>/
   config.json
+  directory.db              # users, projects and aliases
   projects/<project>.db
   backups/<project>/things-<UTC time>-<reason>.db
+  backups/@directory/things-<UTC time>-<reason>.db
   server.lock
   summary-command/          # empty; the summary command's working directory
 ```
@@ -59,14 +61,45 @@ The same integer can name unrelated things in different projects.
 
 A project name has one or more `/`-separated segments of letters, digits,
 `.`, `_` and `-`. Empty segments, `.`, `..`, `_` and `-` are refused. Names
-that differ only in case from an existing project are refused too. Slashes
+are case-insensitive: every lookup ignores case, and a project keeps the case
+it was registered with for display and results. Slashes
 become `+` in database and backup paths: `scratch/demo` becomes
 `projects/scratch+demo.db` and `backups/scratch+demo/`. Routes retain slashes.
 `listProjects` discovers projects from database filenames; `config.json`
-doesn't declare them.
+doesn't declare them. A project's name in the directory is always its
+database's file name, case included, so its files are found by its name
+exactly. A file renamed in another case, or copied from a filesystem that
+kept a different case, renames its project to match
+(`Directory.registerDatabases`, through `Directory.renameProject`); the
+project keeps its aliases. A case-sensitive filesystem can hold several files
+whose names differ only in case: the one the project already has as its name
+is kept, else the first by name, and the rest are left out
+(`Directory.projectDatabases`), here and in `Store.projects`.
+
+The store's `directory.db` is the directory (Schema and migrations).
+`openDirectory` opens it and registers the store owner as a user and every
+project in `projects/` it doesn't have, so a store's first open registers all
+of them, and renames any project whose file's name changed case. A file
+whose name the directory refuses (one taken by an alias), or one of several
+whose names differ only in case other than the one kept, is left out and
+logged, and the store still opens. `layerStoreDirectory` keeps it open. A project's first
+write, or an import that creates it, registers it before creating its
+database, so a name the directory refuses gets no database; if the database
+then fails to open or the import fails, the registration is removed
+(`Directory.unregisterProject`). A database the directory lacks, such as one
+another process created while the server runs, is registered by the server's
+next request that names a project or lists them (`registerDatabases`), unless
+the directory refuses its name; a file renamed in another case meanwhile
+renames its project then. The server runs directory operations through
+`Store.directory`. Another process can open `directory.db` beside a running
+server: it's in WAL with the busy timeout, and nothing read from it is cached.
 
 MCP chooses a project with `X-Things-Project` at `/mcp`. No tool takes a project
-argument, and nothing is inferred from cwd, git or `.things.toml`.
+argument, and nothing is inferred from cwd, git or `.things.toml`. The server
+resolves the header through the directory on every request
+(`resolveProjectName`): an alias, or a name in another case, serves its
+project, and the MCP server, its instructions and `created_project` use the
+project's own name. A name the directory doesn't have is a new project.
 `THINGS_PROJECT` is an integration opt-in that the harness sends as that header,
 not a database scope field.
 
@@ -75,7 +108,10 @@ schema. Before its first write, `ProjectDatabase.write` checks the operation
 on an empty database; a refused operation creates no project. A successful
 write opens the project database, runs there, and adds `created_project` to
 the result. Existing databases are opened and migrated on access. The dashboard
-only serves existing projects and never creates them.
+only serves existing projects and never creates them. A first write registers
+the project in the directory before creating its database; if an alias has
+taken the name since the request resolved it, the write is refused with
+`validation`.
 
 The HTTP router keeps per-project MCP servers in an `RcMap`, releasing them
 after five idle minutes. Active requests keep their server alive. Dashboard
@@ -94,6 +130,17 @@ build. It refuses:
 - a recorded migration above the build's latest (`DatabaseTooNewError`);
 - an unknown ID or a different name for a known ID (`UnknownMigrationError`);
 - a missing known migration below one already recorded (`SkippedMigrationError`).
+
+The directory (`packages/core/src/directory/`) is a separate database of
+users, projects and project aliases, with its own migrations in
+`directory/migrations/` and the same checks through `Directory.migrate`. Its
+first migration is `0001_directory`, not `0001_init`, so each `migrate`
+refuses the other's database. Project names and aliases share one namespace,
+compared ignoring case: the columns are `COLLATE NOCASE`, and every lookup
+(`Directory.resolveProject`, `addAlias`'s project, `removeAlias`,
+`unregisterProject`) ignores case and returns names as registered.
+Registering a project in another case is a no-op that returns its name;
+`renameProject` changes only a project's case.
 
 The CLI host opens with foreign keys, WAL and a 5000 ms busy timeout. It
 refuses a SQLite older than 3.38.0, which builds in the JSON functions the
@@ -565,15 +612,19 @@ review rendered execution topics both with and without hooks.
 ## Dashboard and HTTP safety
 
 `packages/server/src/dashboard.ts` routes the SPA and typed JSON API. Project
-paths split at `/-/`, so a multi-segment project name is unambiguous.
+paths split at `/-/`, so a multi-segment project name is unambiguous. A path
+under an alias, or under the project's name in another case, answers 307 to
+the same path under the project's own name, so each project's pages and API
+have one address; 307 keeps a status write's
+method and body, and isn't cached as permanent, since an alias can be removed.
 
 | Method and route | Response |
 |---|---|
 | `GET /` | SPA project list |
-| `GET /_/projects` | existing project names |
+| `GET /_/projects` | the directory's projects that have a database, each with its aliases |
 | `GET /_/assets/*` | built frontend assets |
 | `GET /_/version` | server software version |
-| `GET /_/status` | software version and project backup health |
+| `GET /_/status` | software version and the backup health of each project, then of `directory.db` |
 | `GET /<project>/` | SPA project forest |
 | `GET /<project>/-/<id>` | SPA detail, or 301 from a resolvable imported alias |
 | `GET /<project>/-/api/forest` | whole project forest |
@@ -617,11 +668,18 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 - `serve [--dir <store>]` -- foreground daemon, no browser launch.
 - `backup create|list|prune [project] [--dir <store>]`.
 - `import <project> --scope <scope> ... [--dir <store>] <legacy-backup>`.
+- `alias <project> <alias>` and `unalias <alias> [--dir <store>]` -- add or
+  remove an alias in `directory.db` through `openDirectory`, beside a running
+  server if there is one.
 - `service install [--dir <store>]` and `service uninstall` -- the macOS
   LaunchAgent `dev.things.serve` (see below).
 - `--help`, `--version` and command-specific help.
 
-Backup/import results are JSON lines on stdout. Operational failures print
+The project arguments of `dash`, `backup` and `import` take an alias, or a
+name in any case: `resolveProjectName` resolves them through `directory.db`,
+when it exists, by the rule the server resolves `X-Things-Project` by. Backup,
+import and alias results are JSON lines on stdout, naming a project by its own
+name. Operational failures print
 messages on stderr and exit nonzero; parser/help output belongs to effect/cli.
 There's no graph-command CLI or CLI prime surface.
 
@@ -676,6 +734,10 @@ are `manual`, `periodic` and `premigrate`. Listing reads directories, not
 databases. Per-project commands use `backups/<project>/`; list and prune still
 find backups after the database is gone. Historical legacy backups stored as
 files directly under `backups/` are ignored, never pruned by TS project policy.
+The directory's backups are in `backups/@directory/`; no project's file name
+has an `@`, so they're never listed as a project's. Every command and the
+periodic check take in the directory when no project is named, and print its
+backups with `directory: true` in place of `project`.
 
 Manual create snapshots then applies retention. serve checks at start and
 every ten minutes: when the newest periodic snapshot is more than two hours
@@ -684,7 +746,10 @@ every snapshot younger than 24 hours, then the newest per UTC day while younger
 than 72 hours; delete the rest.
 
 A startup backup failure stops serve. A runtime failure is logged, retried on
-the next check and exposed through `/_/status`. A failed pre-migration backup
+the next check and exposed through `/_/status`, where the directory's entry has
+`directory: true` in place of `project`, and on the dashboard: a project's in
+its header and on the project list, the directory's on the project list. A
+failed pre-migration backup
 prevents that project from being migrated or served.
 
 For recovery, stop the server and any supervisor that would restart it. Choose

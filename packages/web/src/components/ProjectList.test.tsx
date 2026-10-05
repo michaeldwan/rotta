@@ -12,10 +12,10 @@ afterEach(() => {
 function stubFetch(status: ServerStatus | Error) {
   const projects: ProjectsResponse = {
     projects: [
-      { project: "failing" },
-      { project: "healthy" },
-      { project: "scratch/demo" },
-      { project: "stale" },
+      { project: "failing", aliases: [] },
+      { project: "healthy", aliases: ["fine", "ok"] },
+      { project: "scratch/demo", aliases: [] },
+      { project: "stale", aliases: [] },
     ],
   };
   const json = (body: unknown) =>
@@ -57,6 +57,37 @@ describe("ProjectList", () => {
     expect(pillOf("healthy")).toBeNull();
   });
 
+  it("marks directory.db above the list when its backup is failing, and not when it's healthy", async () => {
+    stubFetch({
+      version: "test",
+      backups: [
+        { project: "healthy", checked_at: checked, newest_backup_at: checked, stale: false },
+        {
+          directory: true,
+          checked_at: checked,
+          error: "periodic backup of directory.db: permission denied",
+          stale: false,
+        },
+      ],
+    });
+    const result = render(() => <ProjectList />);
+    await waitFor(() => expect(result.getAllByRole("status")).toHaveLength(1));
+    const pill = result.getByRole("status");
+    expect(pill.textContent).toBe("backup failing");
+    expect(pill.getAttribute("title")).toContain("periodic backup of directory.db");
+    expect(pill.closest("p")?.textContent).toContain("directory.db");
+    expect(pill.closest("li")).toBeNull();
+
+    cleanup();
+    stubFetch({
+      version: "test",
+      backups: [{ directory: true, checked_at: checked, newest_backup_at: checked, stale: false }],
+    });
+    const healthy = render(() => <ProjectList />);
+    await waitFor(() => expect(healthy.getByRole("link", { name: "healthy" })).toBeTruthy());
+    expect(healthy.queryByText("directory.db")).toBeNull();
+  });
+
   it("lists the projects unmarked when /_/status can't be read", async () => {
     stubFetch(new Error("offline"));
     const result = render(() => <ProjectList />);
@@ -77,5 +108,14 @@ describe("ProjectList", () => {
     expect(result.getByRole("link", { name: "scratch/demo" }).getAttribute("href")).toBe(
       "/scratch/demo/",
     );
+  });
+
+  it("shows each project's aliases after its name, outside its link", async () => {
+    stubFetch(new Error("offline"));
+    const result = render(() => <ProjectList />);
+    await waitFor(() => expect(result.getByRole("link", { name: "healthy" })).toBeTruthy());
+    const itemOf = (project: string) => result.getByRole("link", { name: project }).closest("li");
+    expect(itemOf("healthy")?.textContent).toContain("fine, ok");
+    expect(itemOf("failing")?.textContent).toBe("failing");
   });
 });

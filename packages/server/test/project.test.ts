@@ -1,59 +1,6 @@
-// Project names: one or more '/'-separated segments, the case-only clash, and
-// the dashboard paths a name is read from and written into.
+// The dashboard paths a project name is read from and written into.
 import { assert, describe, it } from "@effect/vitest";
-import {
-  parseDashboardPath,
-  projectNameClash,
-  projectNameError,
-  projectPath,
-} from "../src/index.ts";
-
-describe("projectNameError", () => {
-  for (const name of ["things", "Things-2", "a.b_c", "scratch/demo", "md/things/web", "a/.x/_b"]) {
-    it(`accepts ${JSON.stringify(name)}`, () => {
-      assert.isUndefined(projectNameError(name));
-    });
-  }
-
-  for (const name of [
-    "",
-    ".",
-    "..",
-    "_",
-    "-",
-    "a/",
-    "/a",
-    "a//b",
-    "a/./b",
-    "a/../b",
-    "a/_",
-    "-/b",
-    "a+b",
-    "a b",
-    "a\\b",
-    "a/b%2Fc",
-  ]) {
-    it(`refuses ${JSON.stringify(name)}`, () => {
-      assert.include(projectNameError(name), "isn't usable as a project name");
-    });
-  }
-});
-
-describe("projectNameClash", () => {
-  it("finds an existing name that differs only in case, across the whole name", () => {
-    assert.strictEqual(
-      projectNameClash(["scratch/Demo", "things"], "Scratch/demo"),
-      "scratch/Demo",
-    );
-    assert.strictEqual(projectNameClash(["things"], "THINGS"), "things");
-  });
-
-  it("finds no clash for the same name or a different one", () => {
-    assert.isUndefined(projectNameClash(["scratch/demo"], "scratch/demo"));
-    assert.isUndefined(projectNameClash(["scratch/demo"], "scratch/demo2"));
-    assert.isUndefined(projectNameClash(["scratch/demo"], "scratch"));
-  });
-});
+import { parseDashboardPath, projectPath } from "../src/index.ts";
 
 describe("parseDashboardPath", () => {
   const cases: ReadonlyArray<[string, ReturnType<typeof parseDashboardPath>]> = [

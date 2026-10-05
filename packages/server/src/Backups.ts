@@ -10,7 +10,7 @@ import type { StoreError } from "./Store.ts";
 export class Backups extends Context.Service<
   Backups,
   {
-    /** Each project's backup state now, sorted by project. */
+    /** Each project's backup state now, sorted by project, then the directory's. */
     readonly status: Effect.Effect<ReadonlyArray<BackupStatus>, StoreError>;
   }
 >()("@things/server/Backups") {}

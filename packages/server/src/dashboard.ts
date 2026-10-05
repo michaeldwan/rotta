@@ -3,7 +3,8 @@
 // segment of a name (project.ts), so neither can be read as one.
 //
 //   GET  /                                 the SPA: the project list
-//   GET  /_/projects                       ProjectsResponse
+//   GET  /_/projects                       ProjectsResponse: the directory's
+//                                          projects, with their aliases
 //   GET  /_/assets/*                       the SPA's built assets
 //   GET  /<project>/                       the SPA: the project's forest
 //   GET  /<project>/-/<id>                 the SPA, focused on a thing; an
@@ -20,17 +21,18 @@
 //   GET  /<project>/-/api/meta             Meta
 //
 // <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
-// project with no database has no paths: the dashboard creates none. The
+// project's alias redirects (307) to the same path under the project's own
+// name. A project with no database has no paths: the dashboard creates none. The
 // shapes are the core's (`@things/core/dashboard`). A failure answers
 // `{error, code, detail?}`, with the HTTP status the code implies.
-import { Caller, type IdCounter } from "@things/core";
+import { Caller, Directory, type IdCounter } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/http";
 import { errorResponse } from "./guard.ts";
 import { Identity } from "./Identity.ts";
-import { projectPath, routeProject } from "./project.ts";
+import { projectPath, registerDatabases, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
 import { notifyingDatabase } from "./summaries.ts";
 
@@ -309,7 +311,7 @@ export const addDashboard = (options: {
     const projectRoutes = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
         const url = new URL(request.url, "http://x");
-        const { project, rest = [] } = yield* routeProject(store, url.pathname);
+        const { project, rest = [] } = yield* routeProject(store, url.pathname, url.search);
         const [first, ...more] = rest;
         if (first === "api") return yield* api(project, request, more);
         if (request.method === "GET") {
@@ -331,9 +333,14 @@ export const addDashboard = (options: {
       "GET",
       "/_/projects",
       Effect.gen(function* () {
-        const projects = yield* store.projects;
+        const databases = new Set(yield* registerDatabases(store));
+        const projects = yield* store.directory(Directory.listProjects);
+        // A registration can outlive its database (a crash before the first
+        // write's file, a file deleted by hand); listing it would link to a 404.
         return yield* json(Dashboard.ProjectsResponse)({
-          projects: projects.map((project) => ({ project })),
+          projects: projects
+            .filter(({ name }) => databases.has(name))
+            .map(({ name, aliases }) => ({ project: name, aliases })),
         });
       }).pipe(Effect.catchCause(internal)),
     );

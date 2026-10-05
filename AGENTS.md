@@ -54,6 +54,8 @@ The installed `~/bin/things` serves the live store on port 7720 under the
 `dev.things.serve` LaunchAgent. The store defaults to `$THINGS_DIR`, else
 `~/.config/things`. One project is one database in `projects/`; backups are in
 `backups/<project>/`. A slash in a project name becomes `+` in both file paths.
+`directory.db` holds the store's users, projects and aliases; its backups are in
+`backups/@directory/`.
 
 The build fixes the CLI's environment (`packages/cli/src/environment.ts`),
 which picks the store without `--dir`. A release build, or one compiled with
@@ -84,10 +86,10 @@ under a second name.
 
 `mise run serve-dev` serves worktree source on `storage/dev`, port 7719, in the
 foreground. It seeds first with `mise run data:seed`: copy each project's newest
-TS backup snapshot from `$THINGS_DIR` or `~/.config/things` into the isolated dev
-store. It lists and copies backups without opening source databases, and copies
-neither config nor lockfiles. `seeded-from` records the source snapshots. A
-completed seed is left alone.
+TS backup snapshot, and the directory's newest, from `$THINGS_DIR` or
+`~/.config/things` into the isolated dev store. It lists and copies backups
+without opening source databases, and copies neither config nor lockfiles.
+`seeded-from` records the source snapshots. A completed seed is left alone.
 
 `mise run data:reset` replaces a marked seed with fresh snapshots, refusing while
 a server may serve it. An unmarked nonempty destination must be moved aside,
@@ -191,9 +193,10 @@ Use `tests/mcp/launcher.ts` to start/stop test servers, never a live or dev daem
 operations return `{items:[...]}`; prime returns text.
 
 Add migrations as next-numbered modules in `packages/core/src/schema/migrations/`
-and list them in `index.ts`. Never edit a shipped migration. Change derivations
-in `src/schema/views.ts`: migration drops views before pending schema changes,
-then `syncViews` recreates them if missing or different. Views are persistent
+and list them in `index.ts`; the directory's go in
+`packages/core/src/directory/migrations/`. Never edit a shipped migration.
+Change derivations in `src/schema/views.ts`: migration drops views before
+pending schema changes, then `syncViews` recreates them if missing or different. Views are persistent
 for DO SQLite compatibility. Keep compound SELECT chains within the tested
 five-term limit.
 

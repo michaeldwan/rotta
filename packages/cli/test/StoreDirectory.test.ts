@@ -1,10 +1,19 @@
 // A store directory's projects: names with '/' stored flat with '+', and
 // listed by their names; and the store each environment defaults to.
 import { assert, describe, it } from "@effect/vitest";
+import { Directory } from "@things/core";
 import { Store } from "@things/server";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, vi } from "vitest";
@@ -13,16 +22,38 @@ import {
   isLiveStore,
   layerStoreDirectory,
   listProjects,
+  openDirectory,
   paths,
   projectFileName,
   projectFromFileName,
   resolveDirectory,
+  resolveProjectName,
 } from "../src/StoreDirectory.ts";
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-store-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
+
+/**
+ * Whether the filesystem the temporary directories are on tells names apart
+ * by case, so it can hold two files whose names differ only in case.
+ */
+const caseSensitive = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "things-case-"));
+  try {
+    writeFileSync(join(dir, "probe"), "");
+    return !existsSync(join(dir, "PROBE"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+/** Renames a file to a name differing only in case, through a temporary name for a case-insensitive filesystem. */
+const renameCase = (from: string, to: string) => {
+  renameSync(from, `${from}.tmp`);
+  renameSync(`${from}.tmp`, to);
+};
 
 describe("project file names", () => {
   it("maps each '/' to '+' and back", () => {
@@ -84,19 +115,16 @@ describe("layerStoreDirectory", () => {
     Effect.gen(function* () {
       const dir = yield* tempDir;
       writeFileSync(join(dir, "config.json"), JSON.stringify({ owner: "tester" }));
-      const store = yield* Effect.provide(
-        Effect.gen(function* () {
-          return yield* Store;
-        }),
-        layerStoreDirectory(dir),
-      );
-      yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
-      yield* Layer.build(store.database("things")).pipe(Effect.scoped);
+      yield* Effect.gen(function* () {
+        const store = yield* Store;
+        yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
+        yield* Layer.build(store.database("things")).pipe(Effect.scoped);
 
-      assert.isTrue(existsSync(join(dir, "projects", "scratch+demo.db")));
-      assert.isTrue(existsSync(join(dir, "projects", "things.db")));
-      assert.notInclude(readdirSync(join(dir, "projects")), "scratch");
-      assert.deepStrictEqual(yield* store.projects, ["scratch/demo", "things"]);
+        assert.isTrue(existsSync(join(dir, "projects", "scratch+demo.db")));
+        assert.isTrue(existsSync(join(dir, "projects", "things.db")));
+        assert.notInclude(readdirSync(join(dir, "projects")), "scratch");
+        assert.deepStrictEqual(yield* store.projects, ["scratch/demo", "things"]);
+      }).pipe(Effect.provide(layerStoreDirectory(dir)));
     }).pipe(Effect.scoped),
   );
 
@@ -114,6 +142,242 @@ describe("layerStoreDirectory", () => {
         assert.notStrictEqual(yield* client("other"), first);
         assert.isTrue(existsSync(join(dir, "projects", "things.db")));
       }).pipe(Effect.provide(layerStoreDirectory(dir)));
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the store's directory", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** A store with `config.json` and an empty file for each project's database. */
+  const store = (files: ReadonlyArray<string>, config: unknown = { owner: "tester" }) =>
+    Effect.map(tempDir, (dir) => {
+      writeFileSync(join(dir, "config.json"), JSON.stringify(config));
+      mkdirSync(join(dir, "projects"));
+      for (const file of files) writeFileSync(join(dir, "projects", `${file}.db`), "");
+      return dir;
+    });
+
+  const users = Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const rows = yield* sql<{ readonly name: string }>`SELECT name FROM users ORDER BY name`;
+    return rows.map((row) => row.name);
+  });
+
+  /** Runs `use` with the store over `dir`, collecting what it warns. */
+  const withStore = <A, E>(dir: string, use: (store: Store["Service"]) => Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      const warnings: Array<string> = [];
+      const result = yield* Effect.gen(function* () {
+        return yield* use(yield* Store);
+      }).pipe(
+        Effect.provide(
+          layerStoreDirectory(dir, {
+            warn: (message) => Effect.sync(() => warnings.push(message)),
+          }),
+        ),
+      );
+      return { result, warnings };
+    });
+
+  it.effect("registers the owner and every project already in projects/ when it first opens", () =>
+    Effect.gen(function* () {
+      const dir = yield* store(["things", "scratch+demo"]);
+      const { result, warnings } = yield* withStore(dir, (store) =>
+        Effect.all({
+          projects: store.directory(Directory.listProjects),
+          users: store.directory(users),
+        }),
+      );
+      assert.isTrue(existsSync(join(dir, "directory.db")));
+      assert.deepStrictEqual(result, {
+        projects: [
+          { name: "scratch/demo", aliases: [] },
+          { name: "things", aliases: [] },
+        ],
+        users: ["tester"],
+      });
+      assert.deepStrictEqual(warnings, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("registers $USER when config.json names no owner, and keeps what it registered", () =>
+    Effect.gen(function* () {
+      const dir = yield* store(["things"], {});
+      vi.stubEnv("USER", "someone");
+      yield* withStore(dir, (store) => store.directory(Directory.addAlias("things", "t")));
+      vi.stubEnv("USER", "another");
+      const { result } = yield* withStore(dir, (store) =>
+        Effect.all({
+          projects: store.directory(Directory.listProjects),
+          users: store.directory(users),
+        }),
+      );
+      assert.deepStrictEqual(result, {
+        projects: [{ name: "things", aliases: ["t"] }],
+        users: ["another", "someone"],
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("creates a project's database without registering it", () =>
+    Effect.gen(function* () {
+      const dir = yield* store([]);
+      const { result } = yield* withStore(dir, (store) =>
+        Effect.gen(function* () {
+          yield* store.connection("alpha").pipe(Effect.scoped);
+          yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
+          return yield* store.directory(Directory.listProjects);
+        }),
+      );
+      // The server registers a project before its first write creates the
+      // database (serverProjectDatabase.test.ts).
+      assert.deepStrictEqual(result, []);
+      assert.isTrue(existsSync(join(dir, "projects", "alpha.db")));
+      assert.isTrue(existsSync(join(dir, "projects", "scratch+demo.db")));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("renames a project to its database's name when that differs only in case", () =>
+    Effect.gen(function* () {
+      const dir = yield* store(["Alpha"]);
+      yield* withStore(dir, (store) => store.directory(Directory.addAlias("Alpha", "beta")));
+      // Renamed by hand, or the store copied from another filesystem.
+      renameCase(join(dir, "projects", "Alpha.db"), join(dir, "projects", "alpha.db"));
+      // A database named like an alias is refused.
+      writeFileSync(join(dir, "projects", "beta.db"), "");
+
+      const { result, warnings } = yield* withStore(dir, (store) =>
+        Effect.all({
+          projects: store.directory(Directory.listProjects),
+          databases: store.projects,
+          alias: store.directory(Directory.resolveProject("BETA")),
+        }),
+      );
+      assert.deepStrictEqual(result, {
+        projects: [{ name: "alpha", aliases: ["beta"] }],
+        databases: ["alpha", "beta"],
+        alias: "alpha",
+      });
+      assert.lengthOf(warnings, 1);
+      assert.include(warnings[0], join(dir, "projects", "beta.db"));
+      assert.include(warnings[0], "an alias of project");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!caseSensitive)(
+    "leaves out the other databases whose names differ only in case, warning",
+    () =>
+      Effect.gen(function* () {
+        // Only a case-sensitive filesystem holds several; the core's shared
+        // directory cases cover which is kept on any.
+        const dir = yield* store(["alpha", "ALPHA", "Alpha"]);
+        const opened = yield* withStore(dir, (store) =>
+          Effect.all({
+            projects: store.directory(Directory.listProjects),
+            databases: store.projects,
+          }),
+        );
+        // The first by name registers the project.
+        assert.deepStrictEqual(opened.result, {
+          projects: [{ name: "ALPHA", aliases: [] }],
+          databases: ["ALPHA"],
+        });
+        assert.lengthOf(opened.warnings, 2);
+        for (const [index, file] of ["Alpha.db", "alpha.db"].entries()) {
+          assert.include(opened.warnings[index], `${join(dir, "projects", file)} is left out`);
+          assert.include(opened.warnings[index], join(dir, "projects", "ALPHA.db"));
+        }
+
+        const reopen = () =>
+          withStore(dir, (store) =>
+            Effect.all({
+              projects: store.directory(Directory.listProjects),
+              databases: store.projects,
+            }),
+          );
+        // Once ALPHA.db is gone, the first left by name is the project's,
+        // which takes its name.
+        rmSync(join(dir, "projects", "ALPHA.db"));
+        const renamed = yield* reopen();
+        assert.deepStrictEqual(renamed.result, {
+          projects: [{ name: "Alpha", aliases: [] }],
+          databases: ["Alpha"],
+        });
+        assert.lengthOf(renamed.warnings, 1);
+        // One that appears later is left out, though it's first by name: the
+        // project keeps the database it has.
+        writeFileSync(join(dir, "projects", "ALPHA.db"), "");
+        const kept = yield* reopen();
+        assert.deepStrictEqual(kept.result, renamed.result);
+        assert.lengthOf(kept.warnings, 2);
+        assert.include(kept.warnings[0], `${join(dir, "projects", "ALPHA.db")} is left out`);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("sees another connection's writes to the directory without reopening it", () =>
+    Effect.gen(function* () {
+      const dir = yield* store(["things"]);
+      const { result } = yield* withStore(dir, (store) =>
+        Effect.gen(function* () {
+          const before = yield* store.directory(Directory.resolveProject("t"));
+          // Another open of the directory, as a `things` command beside a
+          // running server makes, with its own connection.
+          yield* Effect.flatMap(openDirectory(dir), (other) =>
+            other(Directory.addAlias("things", "t")),
+          ).pipe(Effect.scoped);
+          const after = yield* store.directory(Directory.resolveProject("t"));
+          return { before, after };
+        }),
+      );
+      assert.deepStrictEqual(result, { before: undefined, after: "things" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("resolveProjectName", () => {
+  /** A store with an empty file for each project's database, and `alias` an alias of `things`. */
+  const store = (files: ReadonlyArray<string>, alias: string) =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      mkdirSync(join(dir, "projects"));
+      writeFileSync(join(dir, "projects", "things.db"), "");
+      yield* Effect.flatMap(
+        openDirectory(dir, () => Effect.void),
+        (directory) => directory(Directory.addAlias("things", alias)),
+      ).pipe(Effect.scoped);
+      for (const file of files) writeFileSync(join(dir, "projects", `${file}.db`), "");
+      return dir;
+    });
+
+  it.effect("resolves a project's name or alias, in any case, to the project's own name", () =>
+    Effect.gen(function* () {
+      const dir = yield* store([], "Foo");
+      for (const name of ["things", "THINGS", "Foo", "foo"]) {
+        assert.strictEqual(yield* resolveProjectName(dir, name), "things", name);
+      }
+      assert.strictEqual(yield* resolveProjectName(dir, "Nope"), "Nope");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes an alias over a database file of the same name", () =>
+    Effect.gen(function* () {
+      // foo.db's name is taken by the alias Foo, so the directory leaves it
+      // unregistered, and the name is the alias's, as the server resolves it.
+      const dir = yield* store(["foo"], "Foo");
+      assert.strictEqual(yield* resolveProjectName(dir, "foo"), "things");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a name back as given in a store without directory.db, creating none", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      mkdirSync(join(dir, "projects"));
+      writeFileSync(join(dir, "projects", "things.db"), "");
+      assert.strictEqual(yield* resolveProjectName(dir, "Things"), "Things");
+      assert.isFalse(existsSync(join(dir, "directory.db")));
     }).pipe(Effect.scoped),
   );
 });

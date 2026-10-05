@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { IdCounter, migrate, migrations, UnknownMigrationError } from "@things/core";
+import { Directory, IdCounter, migrate, migrations, UnknownMigrationError } from "@things/core";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { list } from "../src/backup.ts";
 import {
   DatabaseOpenError,
+  layerDirectoryDatabase,
   layerEmptyDatabase,
   layerProjectDatabase,
 } from "../src/ProjectDatabase.ts";
@@ -256,6 +257,52 @@ describe("layerProjectDatabase", () => {
         extra: false,
         titles: [],
       });
+    }),
+  );
+});
+
+describe("layerDirectoryDatabase", () => {
+  /** The directory's migrations plus a 2 that adds a table. */
+  const directoryWithExtra = {
+    ...Directory.migrations,
+    "0002_extra": Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`CREATE TABLE extra (id INTEGER PRIMARY KEY) STRICT`;
+    }),
+  };
+
+  const recorded = (path: string) => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      return db
+        .prepare("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id")
+        .all()
+        .map((row) => row["migration_id"]);
+    } finally {
+      db.close();
+    }
+  };
+
+  it.effect("creates the directory without a backup, and backs it up before migrating it", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const filename = join(dir, "directory.db");
+      const backups = join(dir, "backups", "@directory");
+
+      yield* Directory.registerProject("things").pipe(
+        Effect.provide(layerDirectoryDatabase(filename, backups)),
+      );
+      assert.isFalse(existsSync(backups));
+
+      yield* Layer.build(
+        layerDirectoryDatabase(filename, backups, { migrations: directoryWithExtra }),
+      ).pipe(Effect.scoped);
+
+      const files = yield* list(backups);
+      assert.lengthOf(files, 1);
+      assert.strictEqual(files[0]?.reason, "premigrate");
+      assert.deepStrictEqual(recorded(files[0]!.path), [1]);
+      assert.deepStrictEqual(recorded(filename), [1, 2]);
     }),
   );
 });

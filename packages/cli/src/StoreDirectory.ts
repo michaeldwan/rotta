@@ -1,26 +1,40 @@
-import { ConfigFile } from "@things/core";
-import { Identity, projectNameError, Store, StoreError } from "@things/server";
+import { ConfigFile, Directory, projectNameError } from "@things/core";
+import { Identity, Store, StoreError } from "@things/server";
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
+import type { SqlClient } from "effect/sql/SqlClient";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { layerEmptyDatabase, layerProjectDatabase } from "./ProjectDatabase.ts";
+import {
+  layerDirectoryDatabase,
+  layerEmptyDatabase,
+  layerProjectDatabase,
+} from "./ProjectDatabase.ts";
 import { developmentStore, environment, type Environment } from "./environment.ts";
 
 /**
  * A store directory:
  *
  *     config.json              owner, models, hooks, harness, summaries
+ *     directory.db             the directory: users, projects and aliases
  *     projects/<project>.db    one database per project
  *     backups/<project>/       the project's backups
+ *     backups/@directory/      the directory's backups
  *     server.lock              the running server's pid and port
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
- * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`.
+ * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`. The
+ * directory keeps a project's name the same as its database's, case
+ * included (`openDirectory`), so a project's files are found by its name
+ * exactly. No project's file name has an `@`, so the directory's backups are
+ * never taken for a project's.
  */
 export const paths = (dir: string) => ({
   dir,
   config: join(dir, "config.json"),
+  directory: join(dir, "directory.db"),
+  directoryBackups: join(dir, "backups", "@directory"),
   projects: join(dir, "projects"),
   database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
   backupsRoot: join(dir, "backups"),
@@ -124,9 +138,10 @@ export const resolveOwner = (config: ConfigFile): string =>
   config.owner ?? process.env["USER"] ?? userInfo().username;
 
 /**
- * The projects in the directory, by name and sorted: one for every
- * `projects/<project>.db` whose file name maps back to a usable project name.
- * A directory without `projects/` has none.
+ * The project databases in the store, by the project names their file names
+ * map to, sorted: one for every `projects/<project>.db` whose file name maps
+ * back to a usable project name. A store without `projects/` has none. On a
+ * case-sensitive filesystem two can differ only in case.
  */
 export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, StoreError> =>
   Effect.tryPromise({
@@ -146,8 +161,82 @@ export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, 
     ),
   );
 
-/** `Store` over a directory, creating its `projects/` directory if missing. */
-export const layerStoreDirectory = (dir: string) =>
+/** Reports a problem that doesn't stop the store opening: by default, a line on stderr. */
+export type Warn = (message: string) => Effect.Effect<void>;
+
+const warnOnStderr: Warn = (message) =>
+  Effect.sync(() => process.stderr.write(`things: ${message}\n`));
+
+/**
+ * Opens the store's directory, `directory.db`, for as long as the scope lasts,
+ * creating and migrating it as needed, and returns a function that runs a
+ * directory operation (`Directory` in the core) on it. Each open registers the
+ * store's owner (`resolveOwner`) as a user, and every project in `projects/`
+ * the directory doesn't have yet, so the first open of a store that predates
+ * the directory registers all of them. A database whose name differs only in
+ * case from a registered project's is that project's, renamed by hand or
+ * made on another filesystem: the project takes the database's name
+ * (`Directory.registerDatabases`). Left out and reported through `warn`,
+ * while the store still opens: a database named like an alias, which the
+ * directory refuses, and, of several databases whose names differ only in
+ * case, each but the one `Directory.projectDatabases` keeps.
+ *
+ * Another process may open the same directory at once (a `things` command
+ * beside a running server): its database is in WAL mode with a busy timeout,
+ * like a project's, and nothing read from it is cached, so each operation sees
+ * the other process's committed writes.
+ */
+export const openDirectory = (dir: string, warn: Warn = warnOnStderr) =>
+  Effect.gen(function* () {
+    const config = yield* readConfig(dir);
+    const context = yield* Layer.build(
+      layerDirectoryDatabase(paths(dir).directory, paths(dir).directoryBackups),
+    );
+    const run = <A, E>(operation: Effect.Effect<A, E, SqlClient>) =>
+      Effect.provideContext(operation, context);
+    yield* run(Directory.registerUser(resolveOwner(config)));
+    const { leftOut, refused } = yield* run(Directory.registerDatabases(yield* listProjects(dir)));
+    for (const { database, error } of refused) {
+      yield* warn(
+        `${paths(dir).database(database)} isn't registered in ${paths(dir).directory}: ${error.message}`,
+      );
+    }
+    for (const { database, kept } of leftOut) {
+      yield* warn(
+        `${paths(dir).database(database)} is left out: its name differs only in case from ${paths(dir).database(kept)}, project ${JSON.stringify(kept)}'s database`,
+      );
+    }
+    return run;
+  });
+
+/**
+ * The project `name` names, by the rule the server resolves the
+ * `X-Things-Project` header by (`resolveProjectName` in the server): for a
+ * project's name or one of its aliases in `directory.db`, ignoring case, the
+ * project's own name as registered; otherwise `name` as given. A name that
+ * isn't a usable project name is given back for the caller to refuse. Opens
+ * `directory.db` (`openDirectory`) only when it exists: a store without one
+ * has registered no names.
+ */
+export const resolveProjectName = (dir: string, name: string) =>
+  projectNameError(name) !== undefined || !existsSync(paths(dir).directory)
+    ? Effect.succeed(name)
+    : Effect.scoped(
+        Effect.flatMap(openDirectory(dir), (directory) =>
+          directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name)),
+        ),
+      );
+
+/**
+ * `Store` over a directory, creating its `projects/` directory if missing and
+ * opening its directory (`openDirectory`) for the layer's life. `projects`
+ * lists the databases in `projects/`, leaving out those
+ * `Directory.projectDatabases` does. Opening a project with no database
+ * creates it without registering it: the server registers a project before its first write
+ * creates its database (`layerProjectDatabase` in the server), which refuses
+ * a name the directory refuses as a typed MCP refusal.
+ */
+export const layerStoreDirectory = (dir: string, options: { readonly warn?: Warn } = {}) =>
   Layer.effect(
     Store,
     Effect.gen(function* () {
@@ -156,18 +245,29 @@ export const layerStoreDirectory = (dir: string) =>
         catch: (cause) =>
           new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
       });
+      const directory = yield* openDirectory(dir, options.warn);
       const database = (project: string) =>
         layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project));
       const connections = yield* RcMap.make({
         lookup: (project: string) => Layer.build(database(project)),
         idleTimeToLive: Duration.infinity,
       });
+      const projects = Effect.flatMap(listProjects(dir), (databases) =>
+        directory(Directory.projectDatabases(databases)).pipe(
+          Effect.map((kept) => kept.databases),
+          Effect.mapError(
+            (cause) =>
+              new StoreError({ message: `read ${paths(dir).directory}: ${String(cause)}`, cause }),
+          ),
+        ),
+      );
       return Store.of({
-        projects: listProjects(dir),
+        projects,
         config: readConfig(dir),
         connection: (project) => RcMap.get(connections, project),
         database,
         emptyDatabase: layerEmptyDatabase,
+        directory,
       });
     }),
   );

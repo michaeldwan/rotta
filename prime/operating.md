@@ -4,32 +4,44 @@ OPERATING — keep the local store recoverable
 `~/.config/things`. Every command below takes `--dir`. The directory holds:
 
 - `config.json`: `owner`, `models`, `hooks`, `harness`, `summaries`.
+- `directory.db`: the store's users, projects and project aliases. The store's first open
+  registers the projects already in `projects/`; a project's first write registers it.
 - `projects/<project>.db`: one SQLite database per project, a `/` in its name written as `+`,
   created by the project's first write over MCP.
-- `backups/<project>/`: the project's backups, named the same way.
+- `backups/<project>/`: the project's backups, named the same way; `backups/@directory/`:
+  `directory.db`'s.
 - `server.lock`: the running server's pid and port. A second `things serve` on the directory
   exits non-zero.
 
+ALIASES.
+
+`things alias <project> <alias>` gives a project another name it answers to wherever a project
+is named; `things unalias <alias>` removes one. Project names and aliases share one namespace
+and are case-insensitive: a name or alias in any case names the same project. Each prints one JSON line with `project`, by its own name, and `alias`, and can
+run while `things serve` does.
+
 BACKUPS.
 
-A backup is a self-contained snapshot of one project's database, named
+A backup is a self-contained snapshot of one project's database or `directory.db`, named
 `things-<UTC time>-<reason>.db`, with reason `manual`, `periodic`, or `premigrate`.
 
-- `things backup create [project]` snapshots the project, or every project, into
-  `backups/<project>/`, then applies retention. It prints one JSON line per backup with
-  `project`, `path`, `reason`, `created_at`, and `size`. It can run while `things serve` does.
+- `things backup create [project]` snapshots the project, or every project and
+  `directory.db`, then applies retention. It prints one JSON line per backup with
+  `project`, `path`, `reason`, `created_at`, and `size`; a `directory.db` backup has
+  `directory: true` in place of `project`. It can run while `things serve` does.
 - `things backup list [project]` prints one such line per backup, newest first within each
-  project. It opens no database, so it works when one is corrupt.
+  project. It opens no project database, so it works when one is corrupt.
 - `things backup prune [project]` applies retention and prints one such line per deleted
   backup.
 
 `things serve` takes the periodic backups: at start and every 10 minutes after, it backs up
-each project whose newest periodic backup is older than 2h, then applies retention. A failure
+each project, and `directory.db`, whose newest periodic backup is older than 2h, then applies
+retention. A failure
 at start stops the server; a failure while it runs is logged, retried at the next check, and
 shown on the dashboard.
 
-Opening a project database that existed and has migrations to run first backs it up with
-reason `premigrate`. If that backup fails, the database is not migrated or served.
+Opening a project database or `directory.db` that existed and has migrations to run first
+backs it up with reason `premigrate`. If that backup fails, the database is not migrated or served.
 
 Retention covers every backup: keep every backup from the last 24h, then the
 newest per UTC day until 3 days old; delete the rest.

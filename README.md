@@ -261,8 +261,11 @@ THINGS_PROJECT = "my-project"
 
 Project names have one or more `/`-separated segments containing letters,
 digits, `.`, `_` or `-`; no segment can be empty, `.`, `..`, `_` or `-`.
-Nothing is inferred from cwd or git. A project's first MCP write creates its
+They're case-insensitive: `Things` names the project `things`, which keeps the
+case of its database's file name. Nothing is inferred from cwd or git. A project's first MCP write creates its
 database and returns `created_project`. Connecting and reading create none.
+`THINGS_PROJECT` can also be one of a project's aliases, which reaches that
+project under its own name.
 
 Both integrations use `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`,
 and send `THINGS_PROJECT` as `X-Things-Project`:
@@ -356,11 +359,19 @@ that checkout's `storage/dev` instead, even with `THINGS_DIR` set.
 
 ```text
 config.json
+directory.db
 projects/<project>.db
 backups/<project>/things-<UTC time>-<reason>.db
+backups/@directory/things-<UTC time>-<reason>.db
 server.lock
 summary-command/
 ```
+
+`directory.db` holds the store's users, projects and project aliases. The
+store's first open registers every project already in `projects/`, and a
+project's first write registers it. A database added to `projects/` while
+the server runs is registered by its next request that names a project or
+lists them, and a database renamed in another case renames its project. The store owner is a user in it.
 
 A `/` in a project's name becomes `+` in database and backup paths. Routes use
 the name with its slashes:
@@ -368,6 +379,8 @@ the name with its slashes:
 - `/` -- project list; `/<project>/` -- dashboard.
 - `/<project>/-/<id>` -- thing detail, with imported-alias redirects.
 - `/<project>/-/api/` -- project API; `/_/` -- server routes.
+- `/<alias>/...`, or a project's name in another case -- redirects to the same
+  path under the project's own name.
 - `/mcp` -- MCP for the header-selected project.
 
 `things dash [project]` opens a project's dashboard on the server running on
@@ -375,15 +388,22 @@ the store, found through `server.lock`. The project defaults to
 `THINGS_PROJECT`; with neither, it opens the project list. `--print` prints the
 URL without opening it.
 
+`things alias <project> <alias>` gives a project another name it answers to
+wherever a project is named: the `X-Things-Project` header, dashboard paths and
+the CLI's project arguments. `things unalias <alias>` removes it. Project names
+and aliases share one namespace and are case-insensitive: an alias in any case
+names its project. Both write `directory.db`, so they can run while
+`things serve` does.
+
 Every write's user is the store owner: `config.json`'s `owner`, else `$USER`.
 Dashboard status writes record that user alone. The owner is provenance, not
 authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.
 
 The supported commands are `serve`, `service install|uninstall`, `dash`,
-`backup create|list|prune`, `import`, `--help` and `--version`. Agents use MCP
-for graph operations and prime; there are no CLI `new`, `ready`, `show`, `init`
-or `prime` commands.
+`backup create|list|prune`, `import`, `alias`, `unalias`, `--help` and
+`--version`. Agents use MCP for graph operations and prime; there are no CLI
+`new`, `ready`, `show`, `init` or `prime` commands.
 
 ## Development and scratch verification
 
@@ -392,10 +412,10 @@ Never test branch code against the live store or install it over the live
 backlog over MCP, but verify behavior on a dev or scratch store.
 
 `mise run serve-dev` seeds `storage/dev` from each project's newest TS backup
-snapshot, then serves source on port 7719. `mise run data:seed` is idempotent;
-`mise run data:reset` replaces a marked seed with fresh snapshots and refuses
-while it may be served. Seeding reads backup files, never source databases,
-and copies no config or lockfile. The optional arguments let both tasks use
+snapshot, and the directory's newest, then serves source on port 7719.
+`mise run data:seed` is idempotent; `mise run data:reset` replaces a marked
+seed with fresh snapshots and refuses while it may be served. Seeding reads
+backup files, never source databases, and copies no config or lockfile. The optional arguments let both tasks use
 scratch destinations and scratch backup sources -- see [AGENTS.md](AGENTS.md).
 
 For an empty scratch store, from a checkout:

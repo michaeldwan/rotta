@@ -1,9 +1,11 @@
-// A Worker with one SQLite-backed Durable Object class, the shape the
-// Cloudflare host will give each project. The tests drive it with
-// runInDurableObject; it has no behavior of its own.
+// A Worker with SQLite-backed Durable Object classes, the shapes the
+// Cloudflare host will give each project and the directory. The tests drive
+// them with runInDurableObject; they have no behavior of their own.
 import { DurableObject } from "cloudflare:workers";
 
 export class ProjectStore extends DurableObject {}
+
+export class DirectoryStore extends DurableObject {}
 
 export default {
   fetch: () => new Response(null, { status: 404 }),

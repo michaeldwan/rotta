@@ -5,7 +5,7 @@ import { projectPath } from "@things/server";
 import { Data, Effect, Schema } from "effect";
 import { spawn } from "node:child_process";
 import { liveServer } from "./lock.ts";
-import { paths } from "./StoreDirectory.ts";
+import { paths, resolveProjectName } from "./StoreDirectory.ts";
 
 /** A failure `dash` reports on stderr before exiting non-zero. */
 export class DashFailure extends Data.TaggedError("DashFailure")<{ readonly message: string }> {}
@@ -13,11 +13,13 @@ export class DashFailure extends Data.TaggedError("DashFailure")<{ readonly mess
 const decodeProjects = Schema.decodeUnknownEffect(Dashboard.ProjectsResponse);
 
 /**
- * The dashboard URL for `project` on the server running on `dir`: the
- * project's page, or the project list without a project. Fails when no server
- * runs on `dir` or it serves no such project. Opens no database.
+ * The dashboard URL for `name`, a project or one of its aliases, on the server
+ * running on `dir`: the project's page, by the project's own name, or the
+ * project list without a name. Fails when no server runs on `dir` or it serves
+ * no such project. Opens no project database; the name is resolved through
+ * `directory.db` (`resolveProjectName`).
  */
-export const dashboardUrl = (dir: string, project: string | undefined) =>
+export const dashboardUrl = (dir: string, name: string | undefined) =>
   Effect.gen(function* () {
     const server = yield* liveServer(paths(dir).lock);
     if (server === undefined) {
@@ -26,7 +28,8 @@ export const dashboardUrl = (dir: string, project: string | undefined) =>
       });
     }
     const origin = `http://127.0.0.1:${server.port}`;
-    if (project === undefined) return `${origin}/`;
+    if (name === undefined) return `${origin}/`;
+    const project = yield* resolveProjectName(dir, name);
     const { projects } = yield* Effect.tryPromise(() =>
       fetch(`${origin}/_/projects`, { signal: AbortSignal.timeout(2000) }).then((response) =>
         response.json(),

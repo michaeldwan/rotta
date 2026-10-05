@@ -1,13 +1,16 @@
+import { Directory } from "@things/core";
 import { layerApp } from "@things/server";
 import { Effect, Layer } from "effect";
+import type { SqlClient } from "effect/sql/SqlClient";
 import { HttpRouter } from "effect/http";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
 import { makeBackupMonitor } from "../src/backupStatus.ts";
 import { layerDashboardAssets } from "../src/dashboardAssets.ts";
 import { layerPrimeText } from "../src/primeText.ts";
+import { layerDirectoryDatabase } from "../src/ProjectDatabase.ts";
 import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
 
 // The dashboard's routes through the whole app, in process: a store directory
@@ -108,7 +111,13 @@ describe("/_/status", () => {
     assert.deepStrictEqual(await getJson("/_/status"), { version: "test", backups: [] });
   });
 
-  it("reports a failing backup, keeps MCP working, and clears it once a backup succeeds", async () => {
+  /**
+   * Runs `test` with the app serving `/_/status` from a backup monitor of the
+   * store, whose checks it runs itself.
+   */
+  const withMonitor = async (
+    test: (monitor: ReturnType<typeof makeBackupMonitor>) => Promise<void>,
+  ) => {
     const monitor = makeBackupMonitor(dir);
     const app = layerApp({ version: "test" }).pipe(
       Layer.provideMerge(
@@ -124,32 +133,84 @@ describe("/_/status", () => {
     const previous = handler;
     handler = (request) => web.handler(request);
     try {
+      await test(monitor);
+    } finally {
+      handler = previous;
+      await web.dispose();
+    }
+  };
+
+  /** Runs a check, `at`, while `backups` can't be written. */
+  const checkUnwritable = (
+    monitor: ReturnType<typeof makeBackupMonitor>,
+    backups: string,
+    at: number,
+  ) =>
+    chmod(backups, 0o500).then(() =>
+      Effect.runPromise(monitor.check(at)).finally(() => chmod(backups, 0o700)),
+    );
+
+  const hours = 60 * 60 * 1000;
+
+  it("reports a failing backup, keeps MCP working, and clears it once a backup succeeds", () =>
+    withMonitor(async (monitor) => {
       const start = Date.now();
       await Effect.runPromise(monitor.check(start));
-      const backups = join(dir, "backups", "things");
-      await chmod(backups, 0o500);
       // A later check, once a backup is due again, can't write it.
-      await Effect.runPromise(monitor.check(start + 3 * 60 * 60 * 1000)).finally(() =>
-        chmod(backups, 0o700),
-      );
+      await checkUnwritable(monitor, join(dir, "backups", "things"), start + 3 * hours);
 
       const failing = (await getJson("/_/status")).backups as Array<Json>;
-      assert.strictEqual(failing.length, 1);
       assert.strictEqual(failing[0]!.project, "things");
       assert.include(failing[0]!.error, "periodic backup of things");
       assert.isFalse(failing[0]!.stale);
       const note = await mcp("create", { title: "written while backups fail" });
       assert.isNumber(note.id);
 
-      await Effect.runPromise(monitor.check(start + 5 * 60 * 60 * 1000));
+      await Effect.runPromise(monitor.check(start + 5 * hours));
       const recovered = (await getJson("/_/status")).backups as Array<Json>;
       assert.isUndefined(recovered[0]!.error);
       assert.isFalse(recovered[0]!.stale);
-    } finally {
-      handler = previous;
-      await web.dispose();
-    }
-  });
+    }));
+
+  it("reports a failing backup of directory.db after the projects', and clears it once one succeeds", () =>
+    withMonitor(async (monitor) => {
+      // The first request opens the store's directory, creating directory.db.
+      await getJson("/_/projects");
+      const start = Date.now();
+      await Effect.runPromise(monitor.check(start));
+      await checkUnwritable(monitor, join(dir, "backups", "@directory"), start + 3 * hours);
+
+      const failing = (await getJson("/_/status")).backups as Array<Json>;
+      assert.strictEqual(failing.length, 2);
+      assert.strictEqual(failing[0]!.project, "things");
+      assert.isUndefined(failing[0]!.error);
+      assert.isTrue(failing[1]!.directory);
+      assert.notProperty(failing[1]!, "project");
+      assert.include(failing[1]!.error, "periodic backup of directory.db");
+      assert.isFalse(failing[1]!.stale);
+      assert.isString(failing[1]!.checked_at);
+      assert.isString(failing[1]!.newest_backup_at);
+
+      await Effect.runPromise(monitor.check(start + 5 * hours));
+      const recovered = (await getJson("/_/status")).backups as Array<Json>;
+      assert.isTrue(recovered[1]!.directory);
+      assert.isUndefined(recovered[1]!.error);
+      assert.isFalse(recovered[1]!.stale);
+    }));
+
+  it("reports directory.db stale once a check finds it has no backup", () =>
+    withMonitor(async (monitor) => {
+      await getJson("/_/projects");
+      const unchecked = (await getJson("/_/status")).backups as Array<Json>;
+      assert.deepStrictEqual(unchecked[1], { directory: true, stale: false });
+
+      await mkdir(join(dir, "backups"));
+      await checkUnwritable(monitor, join(dir, "backups"), Date.now());
+      const failing = (await getJson("/_/status")).backups as Array<Json>;
+      assert.isTrue(failing[1]!.directory);
+      assert.isTrue(failing[1]!.stale);
+      assert.include(failing[1]!.error, "periodic backup of directory.db");
+    }));
 });
 
 describe("the dashboard API", () => {
@@ -331,7 +392,11 @@ describe("the dashboard pages", () => {
     await writeFile(join(dir, "projects", "other.db"), "");
     await writeFile(join(dir, "projects", "scratch+demo.db"), "");
     assert.deepStrictEqual(await getJson("/_/projects"), {
-      projects: [{ project: "other" }, { project: "scratch/demo" }, { project: "things" }],
+      projects: [
+        { project: "other", aliases: [] },
+        { project: "scratch/demo", aliases: [] },
+        { project: "things", aliases: [] },
+      ],
     });
   });
 
@@ -339,11 +404,16 @@ describe("the dashboard pages", () => {
     for (const path of ["/typo", "/typo/", "/typo/-/1", "/typo/-/api/forest", "/typo/-/api/meta"]) {
       assert.strictEqual((await get(path)).status, 404, path);
     }
-    assert.deepStrictEqual(await getJson("/_/projects"), { projects: [{ project: "things" }] });
+    assert.deepStrictEqual(await getJson("/_/projects"), {
+      projects: [{ project: "things", aliases: [] }],
+    });
 
     await mcp("create", { title: "first" }, "fresh");
     assert.deepStrictEqual(await getJson("/_/projects"), {
-      projects: [{ project: "fresh" }, { project: "things" }],
+      projects: [
+        { project: "fresh", aliases: [] },
+        { project: "things", aliases: [] },
+      ],
     });
     const forest = await getJson("/fresh/-/api/forest");
     assert.include(JSON.stringify(forest), "first");
@@ -401,5 +471,133 @@ describe("the dashboard pages", () => {
     }
     assert.strictEqual((await getJson("/things/-/api/things/pj36", 400)).code, "ambiguous_prefix");
     assert.strictEqual((await getJson("/things/-/api/things/pj3633mw")).id, note.id);
+  });
+});
+
+describe("a project's aliases", () => {
+  // Writes the store's directory as another process would: through a
+  // connection of its own, after the server opened it on its first request.
+  const onDirectory = async (operation: Effect.Effect<unknown, unknown, SqlClient>) => {
+    await get("/_/projects");
+    await Effect.runPromise(
+      operation.pipe(
+        Effect.provide(
+          layerDirectoryDatabase(join(dir, "directory.db"), join(dir, "backups", "@directory")),
+        ),
+      ),
+    );
+  };
+  const addAlias = (project: string, alias: string) =>
+    onDirectory(Directory.addAlias(project, alias));
+
+  it("lists each project with its aliases at /_/projects", async () => {
+    await writeFile(join(dir, "projects", "other.db"), "");
+    await addAlias("things", "t");
+    await addAlias("things", "scratch/stuff");
+    assert.deepStrictEqual(await getJson("/_/projects"), {
+      projects: [
+        { project: "other", aliases: [] },
+        { project: "things", aliases: ["scratch/stuff", "t"] },
+      ],
+    });
+  });
+
+  it("redirects an alias's paths to the project's own, keeping the rest and the query", async () => {
+    await addAlias("things", "scratch/stuff");
+    for (const [path, location] of [
+      ["/scratch/stuff", "/things/"],
+      ["/scratch/stuff/", "/things/"],
+      ["/scratch/stuff/-/42?tag=x", "/things/-/42?tag=x"],
+      ["/scratch/stuff/-/api/forest", "/things/-/api/forest"],
+      ["/scratch/stuff/-/api/search?q=a%20b", "/things/-/api/search?q=a%20b"],
+    ] as const) {
+      const response = await get(path);
+      assert.strictEqual(response.status, 307, path);
+      assert.strictEqual(response.headers.get("location"), location, path);
+    }
+    // A status write is redirected too, keeping its method and body.
+    const write = await postStatus(1, { from: "open", to: "done" }, "scratch/stuff");
+    assert.strictEqual(write.status, 307);
+    assert.strictEqual(write.headers.get("location"), "/things/-/api/things/1/status");
+  });
+
+  it("redirects a project's name or alias in another case to the project's own", async () => {
+    await addAlias("things", "t");
+    for (const [path, location] of [
+      ["/THINGS/", "/things/"],
+      ["/Things/-/42?tag=x", "/things/-/42?tag=x"],
+      ["/T/", "/things/"],
+      ["/T/-/api/forest", "/things/-/api/forest"],
+    ] as const) {
+      const response = await get(path);
+      assert.strictEqual(response.status, 307, path);
+      assert.strictEqual(response.headers.get("location"), location, path);
+    }
+  });
+
+  it("renames a project whose database is renamed in another case while the server runs", async () => {
+    await addAlias("things", "t");
+    // Renamed by hand before the server opened it, through a temporary name,
+    // which a case-insensitive filesystem needs.
+    await rename(join(dir, "projects", "things.db"), join(dir, "projects", "tmp.db"));
+    await rename(join(dir, "projects", "tmp.db"), join(dir, "projects", "Things.db"));
+
+    assert.deepStrictEqual(await getJson("/_/projects"), {
+      projects: [{ project: "Things", aliases: ["t"] }],
+    });
+    for (const [path, location] of [
+      ["/things/", "/Things/"],
+      ["/t/-/api/meta", "/Things/-/api/meta"],
+    ] as const) {
+      const response = await get(path);
+      assert.strictEqual(response.status, 307, path);
+      assert.strictEqual(response.headers.get("location"), location, path);
+    }
+    assert.strictEqual((await getJson("/Things/-/api/meta")).project, "Things");
+
+    // MCP reaches it through its alias and its old name, creating nothing.
+    for (const name of ["t", "things"]) {
+      const created = await mcp("create", { title: `through ${name}` }, name);
+      assert.notProperty(created, "created_project");
+    }
+    const forest = JSON.stringify(await getJson("/Things/-/api/forest"));
+    assert.include(forest, "through t");
+    assert.include(forest, "through things");
+    const databases = (await readdir(join(dir, "projects"))).filter((name) => name.endsWith(".db"));
+    assert.deepStrictEqual(databases, ["Things.db"]);
+  });
+
+  it("lists and serves a database added while the server runs, unless the directory refuses its name", async () => {
+    await addAlias("things", "t");
+    // Another process creates two databases: one whose name is free, and one
+    // named like the alias in another case, which names the alias's project.
+    await writeFile(join(dir, "projects", "late.db"), "");
+    await writeFile(join(dir, "projects", "T.db"), "");
+    assert.deepStrictEqual(await getJson("/_/projects"), {
+      projects: [
+        { project: "late", aliases: [] },
+        { project: "things", aliases: ["t"] },
+      ],
+    });
+    assert.strictEqual((await getJson("/late/-/api/meta")).project, "late");
+    assert.strictEqual((await get("/late/")).status, 200);
+    const alias = await get("/T/-/api/forest");
+    assert.strictEqual(alias.status, 307);
+    assert.strictEqual(alias.headers.get("location"), "/things/-/api/forest");
+
+    // Deleted by hand, it stays registered but leaves the list.
+    await rm(join(dir, "projects", "late.db"));
+    assert.deepStrictEqual(await getJson("/_/projects"), {
+      projects: [{ project: "things", aliases: ["t"] }],
+    });
+  });
+
+  it("serves an alias's MCP requests as the project, by its own name", async () => {
+    await addAlias("things", "t");
+    const created = await mcp("create", { title: "through the alias" }, "t");
+    assert.notProperty(created, "created_project");
+    const forest = await getJson("/things/-/api/forest");
+    assert.include(JSON.stringify(forest), "through the alias");
+    assert.strictEqual((await getJson("/things/-/api/meta")).project, "things");
   });
 });

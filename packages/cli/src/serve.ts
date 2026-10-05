@@ -46,7 +46,9 @@ const backUp = (monitor: ReturnType<typeof makeBackupMonitor>) =>
       Effect.as(
         Effect.forEach(results, (result) =>
           "created" in result && result.created !== undefined
-            ? log(`backed up ${result.project} to ${result.created.path}`)
+            ? log(
+                `backed up ${"project" in result ? result.project : "directory.db"} to ${result.created.path}`,
+              )
             : Effect.void,
         ),
         failures(results),
@@ -60,10 +62,11 @@ const backUp = (monitor: ReturnType<typeof makeBackupMonitor>) =>
  * their config: a port held by anything else fails too, naming the port.
  *
  * When it starts, and every `backupCheckInterval` after, it backs up each
- * project whose newest periodic backup is more than two hours old, then
- * applies retention. A failure at start stops it; a failure while it runs is
- * logged and tried again at the next check, so the server keeps serving, and
- * `/_/status` reports it (backupStatus.ts), where the dashboard shows it.
+ * project, and the directory, whose newest periodic backup is more than two
+ * hours old, then applies retention. A failure at start stops it; a failure
+ * while it runs is logged and tried again at the next check, so the server
+ * keeps serving, and is reported at `/_/status` (backupStatus.ts), where
+ * the dashboard shows it.
  *
  * With `summaries.command` in `config.json` when it starts, it runs the
  * summary worker (@things/server's summaries.ts) with that command; without
@@ -99,7 +102,7 @@ export const serve = (options: { readonly dir: string; readonly version: string 
       Layer.provideMerge(summaries),
       Layer.provideMerge(
         Layer.mergeAll(
-          layerStoreDirectory(dir),
+          layerStoreDirectory(dir, { warn: log }),
           layerOwnerIdentity(dir),
           layerPrimeText,
           layerBuiltDashboard,

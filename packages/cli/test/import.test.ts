@@ -1,9 +1,11 @@
 // `things import`, run as a process on small Go-schema backups.
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { actorJson } from "@things/core";
+import { actorJson, Directory } from "@things/core";
+import { Effect } from "effect";
 import { assert, describe, it } from "vitest";
+import { openDirectory } from "../src/StoreDirectory.ts";
 import { runCli as run, tempDir as makeTempDir } from "./processes.ts";
 import { A, B, digest, edge, goId, writeSnapshot, type Row } from "./goSnapshot.ts";
 
@@ -564,13 +566,69 @@ describe("things import", () => {
     betaDb.close();
   });
 
-  it("refuses a project name that differs only in case from an existing project", async () => {
-    const path = await snapshot([{ id: goId("a"), scopes: [A], created_at: 1 }]);
+  it("imports into the project a name in another case names, under its database's name", async () => {
+    const path = await snapshot([
+      { id: goId("a"), scopes: [A], created_at: 1 },
+      { id: goId("b"), scopes: [B], created_at: 2 },
+    ]);
     const dir = await tempDir();
     assert.strictEqual((await run(["import", "--dir", dir, "--scope", A, "alpha", path])).code, 0);
-    const clash = await run(["import", "--dir", dir, "--scope", A, "Alpha", path]);
-    assert.strictEqual(clash.code, 1);
-    assert.include(clash.stderr, "differs only in case");
+    // Its file becomes Alpha.db, renamed by hand or copied from another
+    // filesystem, so the project takes that name. Through a temporary name,
+    // which a case-insensitive filesystem needs.
+    assert.deepStrictEqual(readdirSync(join(dir, "projects")), ["alpha.db"]);
+    renameSync(join(dir, "projects", "alpha.db"), join(dir, "projects", "tmp.db"));
+    renameSync(join(dir, "projects", "tmp.db"), join(dir, "projects", "Alpha.db"));
+
+    const other = await run(["import", "--dir", dir, "--scope", B, "ALPHA", path]);
+    assert.strictEqual(other.code, 0, other.stderr);
+    assert.deepInclude(lines(other.stdout)[0], {
+      project: "Alpha",
+      database: join(dir, "projects", "Alpha.db"),
+      created: false,
+      things: 1,
+    });
+    const databases = readdirSync(join(dir, "projects")).filter((name) => name.endsWith(".db"));
+    assert.deepStrictEqual(databases, ["Alpha.db"]);
+    const alpha = open(dir, "Alpha");
+    assert.deepStrictEqual(all(alpha, `SELECT count(*) AS n FROM things`), [{ n: 2 }]);
+    alpha.close();
+  });
+
+  it("registers a project it creates in directory.db, and imports into an alias's project", async () => {
+    const path = await snapshot([
+      { id: goId("a"), scopes: [A], created_at: 1 },
+      { id: goId("b"), scopes: [B], created_at: 2 },
+    ]);
+    const dir = await tempDir();
+    const imported = await run(["import", "--dir", dir, "--scope", A, "alpha", path]);
+    assert.strictEqual(imported.code, 0, imported.stderr);
+    const listed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const directory = yield* openDirectory(dir);
+        yield* directory(Directory.addAlias("alpha", "a"));
+        return yield* directory(Directory.listProjects);
+      }).pipe(Effect.scoped),
+    );
+    assert.deepStrictEqual(listed, [{ name: "alpha", aliases: ["a"] }]);
+
+    const throughAlias = await run(["import", "--dir", dir, "--scope", B, "a", path]);
+    assert.strictEqual(throughAlias.code, 0, throughAlias.stderr);
+    assert.deepInclude(lines(throughAlias.stdout)[0], {
+      project: "alpha",
+      created: false,
+      things: 1,
+    });
+    const alpha = open(dir, "alpha");
+    assert.deepStrictEqual(all(alpha, `SELECT count(*) AS n FROM things`), [{ n: 2 }]);
+    alpha.close();
+    assert.isFalse(existsSync(join(dir, "projects", "a.db")));
+
+    // A name that differs only in case from the alias is the alias.
+    const inCase = await run(["import", "--dir", dir, "--scope", A, "A", path]);
+    assert.strictEqual(inCase.code, 0, inCase.stderr);
+    assert.deepInclude(lines(inCase.stdout)[0], { project: "alpha", created: false, things: 0 });
+    assert.isFalse(existsSync(join(dir, "projects", "A.db")));
   });
 
   const refusals: ReadonlyArray<{
@@ -630,7 +688,7 @@ describe("things import", () => {
     assert.isFalse(existsSync(join(dir, "projects")));
   });
 
-  it("reports a failed write and leaves the project as it was", async () => {
+  it("reports a failed write and leaves the project as it was, unregistered", async () => {
     const path = await snapshot([
       { id: goId("a"), scopes: [A], created_at: 1 },
       { id: goId("b"), type: "epic", scopes: [A], created_at: 2 },
@@ -640,5 +698,11 @@ describe("things import", () => {
     assert.strictEqual(result.code, 1);
     assert.include(result.stderr, "CHECK constraint failed");
     assert.isFalse(existsSync(join(dir, "projects", "alpha.db")));
+    const listed = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(openDirectory(dir), (directory) => directory(Directory.listProjects)),
+      ),
+    );
+    assert.deepStrictEqual(listed, []);
   });
 });

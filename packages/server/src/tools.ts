@@ -6,7 +6,9 @@
 import {
   Caller,
   operations,
+  refusalOf,
   toRefusal,
+  ValidationError,
   tools,
   type IdCounter,
   type OperationError,
@@ -95,7 +97,8 @@ type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema
  * request's actor (`currentActor`), a read (or ready, whose only writes renew
  * claims) through `ProjectDatabase.read` and a write through
  * `ProjectDatabase.write`, whose result names the project in `created_project`
- * when the write created it.
+ * when the write created it. A first write the directory refuses the project's
+ * name for (taken since the request named it) is a validation refusal.
  */
 export const layerHandlers = ThingsToolkit.toLayer(
   Effect.gen(function* () {
@@ -113,8 +116,19 @@ export const layerHandlers = ThingsToolkit.toLayer(
             Effect.provideService(Caller, { actor }),
           );
           if (!createsProject(tools[name])) return database.read(operation);
-          return Effect.map(database.write(operation), ({ result, created }) =>
-            created ? { ...(result as object), created_project: database.project } : result,
+          return database.write(operation).pipe(
+            Effect.map(({ result, created }) =>
+              created ? { ...(result as object), created_project: database.project } : result,
+            ),
+            Effect.catchTag("NameTakenError", (error) =>
+              Effect.fail<ToolRefusal>(
+                refusalOf(
+                  new ValidationError({
+                    reason: `can't create project ${JSON.stringify(database.project)}: ${error.message}`,
+                  }),
+                ),
+              ),
+            ),
           );
         });
     }

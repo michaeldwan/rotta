@@ -65,8 +65,9 @@ export function fetchProjects(): Promise<ProjectsResponse> {
 // at most this.
 export const BACKUP_POLL_MS = 60_000;
 
-// fetchServerStatus reads /_/status: the server's version and each project's
-// periodic backups, for the backup warnings in the header and the project list.
+// fetchServerStatus reads /_/status: the server's version and the periodic
+// backups of each project and of directory.db, for the backup warnings in the
+// header and the project list.
 export function fetchServerStatus(): Promise<ServerStatus> {
   return getJSON<ServerStatus>("/_/status");
 }

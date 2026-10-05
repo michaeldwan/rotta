@@ -340,24 +340,29 @@ export const dropViews = Effect.gen(function* () {
 });
 
 /**
- * Makes the database's views exactly `views`. Does nothing when every stored
- * definition already matches, so an unchanged database is not written to.
- * Returns whether it recreated them.
+ * Makes the database's views exactly `definitions`. Does nothing when every
+ * stored definition already matches, so an unchanged database is not written
+ * to. Returns whether it recreated them.
  */
-export const syncViews = Effect.gen(function* () {
-  const sql = yield* SqlClient;
-  const stored = new Map((yield* storedViews).map((row) => [row.name, row.sql]));
-  const current = stored.size === views.length && views.every((v) => stored.get(v.name) === v.sql);
-  if (current) {
-    return false;
-  }
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* dropViews;
-      for (const definition of views) {
-        yield* sql.unsafe(definition.sql);
-      }
-    }),
-  );
-  return true;
-});
+export const makeSyncViews = (definitions: ReadonlyArray<ViewDefinition>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const stored = new Map((yield* storedViews).map((row) => [row.name, row.sql]));
+    const current =
+      stored.size === definitions.length && definitions.every((v) => stored.get(v.name) === v.sql);
+    if (current) {
+      return false;
+    }
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* dropViews;
+        for (const definition of definitions) {
+          yield* sql.unsafe(definition.sql);
+        }
+      }),
+    );
+    return true;
+  });
+
+/** Makes a project database's views exactly `views`; `makeSyncViews` says how. */
+export const syncViews = makeSyncViews(views);

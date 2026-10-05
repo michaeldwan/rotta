@@ -1,5 +1,6 @@
 // `things import <project> --scope <scope>… <backup>`: adds one project's
-// things from a Go store backup to the project's database.
+// things from a Go store backup to the project's database. `<project>` may be
+// one of the project's aliases.
 //
 // The Go store is one database whose rows carry scopes. The import reads a
 // backup of it (never the live things.db), takes the live things carrying any
@@ -15,15 +16,16 @@
 import {
   type ActorId,
   CLAIM_LEASE_MS,
+  Directory,
   IdCounter,
   legacyActor,
   mintClaimToken,
   oldIdProperty,
+  projectNameError,
   recordActor,
   refreshDigests,
   type ThingId,
 } from "@things/core";
-import { projectNameClash, projectNameError } from "@things/server";
 import { Clock, Data, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
@@ -31,7 +33,7 @@ import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { layerProjectDatabase } from "./ProjectDatabase.ts";
 import { rewriteProseIds, type IdLeftAlone, type RewrittenIds } from "./proseIds.ts";
-import { listProjects, paths } from "./StoreDirectory.ts";
+import { listProjects, openDirectory, paths, resolveProjectName } from "./StoreDirectory.ts";
 
 /** An import was refused or failed. The project is left as it was. */
 export class ImportError extends Data.TaggedError("ImportError")<{
@@ -895,11 +897,12 @@ export interface ImportResult {
 }
 
 /**
- * Adds the things `scopes` select from the backup at `snapshot` to `project`
- * in the store `dir`, creating and migrating the project's database if
- * missing. Reads the project's old ids, takes ids from its counter, and writes
- * every row in one transaction, so a failure leaves the project as it was (a
- * database the import created is removed again).
+ * Adds the things `scopes` select from the backup at `snapshot` to `project`,
+ * or the project it's an alias of, in the store `dir`, creating, registering
+ * and migrating the project's database if missing. Reads the project's old
+ * ids, takes ids from its counter, and writes every row in one transaction, so
+ * a failure leaves the project as it was (a database the import created is
+ * removed again, and unregistered).
  */
 export const importProject = (options: {
   readonly dir: string;
@@ -908,8 +911,8 @@ export const importProject = (options: {
   readonly snapshot: string;
 }) =>
   Effect.gen(function* () {
-    const { dir, project, scopes } = options;
-    const invalid = projectNameError(project);
+    const { dir, scopes } = options;
+    const invalid = projectNameError(options.project);
     if (invalid !== undefined) return yield* new ImportError({ message: invalid });
     if (scopes.length === 0) {
       return yield* new ImportError({ message: "import needs at least one --scope" });
@@ -917,22 +920,46 @@ export const importProject = (options: {
     const snapshot = yield* readSnapshot(options.snapshot);
     const selected = selectThings(snapshot, scopes);
 
+    // An alias, or a name in another case, names its project, so the things
+    // go there; the project line names it by its own name, its database's.
+    const project = yield* resolveProjectName(dir, options.project).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ImportError({
+            message: `look up ${options.project} in ${paths(dir).directory}: ${describeCause(cause)}`,
+            cause,
+          }),
+      ),
+    );
+    // The project's own file, by exact name: on a case-insensitive
+    // filesystem, asking whether `Alpha.db` exists finds `alpha.db`.
     const projects = yield* listProjects(dir).pipe(
       Effect.mapError((cause) => new ImportError({ message: cause.message, cause })),
     );
-    const clash = projectNameClash(projects, project);
-    if (clash !== undefined) {
-      return yield* new ImportError({
-        message: `project ${JSON.stringify(project)} differs only in case from the existing ${JSON.stringify(clash)}`,
-      });
-    }
     const database = paths(dir).database(project);
-    const created = !existsSync(database);
+    const created = !projects.includes(project);
     yield* Effect.try({
       try: () => mkdirSync(paths(dir).projects, { recursive: true }),
       catch: (cause) =>
         new ImportError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
     });
+    // A new project is registered in the directory before its database is
+    // created, as the server registers one, so a name the directory refuses
+    // (an alias, ignoring case) gets no database. A failed import removes the
+    // registration.
+    const onDirectory = <A, E>(operation: Effect.Effect<A, E, SqlClient>) =>
+      Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
+    const registered = created
+      ? (yield* onDirectory(Directory.registerProject(project)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ImportError({
+                message: `register ${project} in ${paths(dir).directory}: ${describeCause(cause)}`,
+                cause,
+              }),
+          ),
+        )).registered
+      : false;
 
     const write = Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -962,10 +989,17 @@ export const importProject = (options: {
           : new ImportError({ message: `import into ${database}: ${describeCause(cause)}`, cause }),
       ),
       Effect.onError(() =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (!created) return;
-          for (const suffix of ["", "-wal", "-shm"]) {
-            rmSync(`${database}${suffix}`, { force: true });
+          yield* Effect.sync(() => {
+            for (const suffix of ["", "-wal", "-shm"]) {
+              rmSync(`${database}${suffix}`, { force: true });
+            }
+          });
+          // After the files go, so opening the directory doesn't register
+          // the database again. If this fails, the project stays registered.
+          if (registered) {
+            yield* onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore);
           }
         }),
       ),

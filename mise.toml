@@ -199,7 +199,7 @@ exec node "$root/packages/cli/src/main.ts" serve
 """
 
 [tasks."data:seed"]
-description = "Copy each project's newest TS backup snapshot into storage/dev once. Optional arguments: <isolated dev store> <backup source store>."
+description = "Copy each project's newest TS backup snapshot, and the directory's, into storage/dev once. Optional arguments: <isolated dev store> <backup source store>."
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

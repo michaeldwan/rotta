@@ -5,6 +5,7 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { contentDigest } from "./contentDigest.ts";
+import * as Directory from "./directory/index.ts";
 import { IdCounter } from "./IdCounter.ts";
 import { actorJson } from "./model/actors.ts";
 import { makeMigrate, migrate } from "./schema/migrate.ts";
@@ -322,3 +323,255 @@ export const migrateLegacyWriters = Effect.gen(function* () {
   const [count] = yield* sql<{ readonly n: number }>`SELECT count(*) AS n FROM actors`;
   return { actors, count: count!.n };
 });
+
+// ---------------------------------------------------------------------------
+// The directory's operations, one step after another on a fresh directory
+// database, and what each returns or refuses. Shared with the workerd test, so
+// the directory behaves the same on Durable Object SQLite.
+
+/**
+ * A step's result: `{ ok: value }`, or `{ refused: tag, ...fields }` for a
+ * refusal, without its prose `reason`.
+ */
+const outcome = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.match(effect, {
+    onSuccess: (ok): unknown => ({ ok }),
+    onFailure: (error): unknown => {
+      const {
+        _tag,
+        reason: _reason,
+        ...fields
+      } = { ...error } as typeof error & {
+        reason?: string;
+      };
+      return { refused: _tag, ...fields };
+    },
+  });
+
+const directorySteps: ReadonlyArray<
+  readonly [step: string, run: Effect.Effect<unknown, { readonly _tag: string }, SqlClient>]
+> = [
+  ["migrate", Directory.migrate],
+  ["migrate again", Directory.migrate],
+
+  ["register user md", Directory.registerUser("md")],
+  ["register user md again", Directory.registerUser("md")],
+  ["register an empty user", Directory.registerUser("")],
+  [
+    "users",
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const rows = yield* sql<{ readonly name: string }>`SELECT name FROM users`;
+      return rows.map((row) => row.name);
+    }),
+  ],
+
+  ["register things", Directory.registerProject("things")],
+  ["register things again", Directory.registerProject("things")],
+  ["register scratch/demo", Directory.registerProject("scratch/demo")],
+  ["register Things, a project in another case", Directory.registerProject("Things")],
+  ["register an unusable name", Directory.registerProject("a b")],
+
+  ["alias things as t", Directory.addAlias("things", "t")],
+  ["alias t as TT", Directory.addAlias("t", "TT")],
+  ["alias things as t again", Directory.addAlias("things", "t")],
+  ["alias scratch/demo as T", Directory.addAlias("scratch/demo", "T")],
+  ["alias scratch/demo as things", Directory.addAlias("scratch/demo", "things")],
+  ["alias things as things", Directory.addAlias("things", "things")],
+  ["alias scratch/demo as demo", Directory.addAlias("scratch/demo", "demo")],
+  ["alias an unknown project", Directory.addAlias("nope", "x")],
+  ["alias Things, a project in another case", Directory.addAlias("Things", "x")],
+  ["alias DEMO, an alias in another case", Directory.addAlias("DEMO", "d")],
+  ["alias things as an unusable name", Directory.addAlias("things", "-")],
+  ["register t, an alias", Directory.registerProject("t")],
+  ["register DEMO, an alias in another case", Directory.registerProject("DEMO")],
+
+  ["resolve things", Directory.resolveProject("things")],
+  ["resolve t", Directory.resolveProject("t")],
+  ["resolve tt, an alias in another case", Directory.resolveProject("tt")],
+  ["resolve demo", Directory.resolveProject("demo")],
+  ["resolve T, an alias in another case", Directory.resolveProject("T")],
+  ["resolve THINGS, a project in another case", Directory.resolveProject("THINGS")],
+  ["resolve Scratch/Demo, a project in another case", Directory.resolveProject("Scratch/Demo")],
+  ["resolve nope", Directory.resolveProject("nope")],
+  ["list", Directory.listProjects],
+
+  ["unalias T, an alias in another case", Directory.removeAlias("T")],
+  ["unalias t again", Directory.removeAlias("t")],
+  ["unalias things, a project", Directory.removeAlias("things")],
+  ["resolve t after unalias", Directory.resolveProject("t")],
+  ["register t after unalias", Directory.registerProject("t")],
+  ["list after unalias", Directory.listProjects],
+
+  ["unregister tt, an alias", Directory.unregisterProject("tt")],
+  [
+    "unregister Scratch/Demo, a project in another case, with aliases",
+    Directory.unregisterProject("Scratch/Demo"),
+  ],
+  ["unregister scratch/demo again", Directory.unregisterProject("scratch/demo")],
+  ["resolve demo after unregister", Directory.resolveProject("demo")],
+  ["alias T as demo after unregister", Directory.addAlias("T", "demo")],
+  ["list after unregister", Directory.listProjects],
+
+  ["rename things to Things", Directory.renameProject("things", "Things")],
+  ["resolve tt after rename", Directory.resolveProject("tt")],
+  ["rename THINGS to other, more than case", Directory.renameProject("THINGS", "other")],
+  ["rename tt, an alias", Directory.renameProject("tt", "TT")],
+  [
+    "databases, several differing only in case",
+    Directory.projectDatabases(["things", "new", "THINGS", "Things", "NEW", "t"]),
+  ],
+  [
+    "register databases",
+    Effect.map(Directory.registerDatabases(["things", "Demo", "u", "U"]), (result) => ({
+      ...result,
+      refused: result.refused.map(({ database, error }) => ({ database, refused: error._tag })),
+    })),
+  ],
+  ["resolve tt after registering databases", Directory.resolveProject("tt")],
+  ["list after registering databases", Directory.listProjects],
+];
+
+/** Runs every directory step in order on a fresh database, and returns each one's outcome. */
+export const exerciseDirectory = Effect.gen(function* () {
+  const outcomes: Array<readonly [string, unknown]> = [];
+  for (const [step, run] of directorySteps) {
+    outcomes.push([step, yield* outcome(run)]);
+  }
+  return outcomes;
+});
+
+const taken = (name: string, taken: string, kind: "project" | "alias", project: string) => ({
+  refused: "NameTakenError",
+  name,
+  taken,
+  kind,
+  project,
+});
+
+/** Each directory step's expected outcome, in the shape `exerciseDirectory` returns. */
+export const expectedDirectory: ReadonlyArray<readonly [string, unknown]> = [
+  ["migrate", { ok: { applied: [[1, "directory"]], viewsRecreated: false } }],
+  ["migrate again", { ok: { applied: [], viewsRecreated: false } }],
+
+  ["register user md", { ok: { user: "md", registered: true } }],
+  ["register user md again", { ok: { user: "md", registered: false } }],
+  ["register an empty user", { refused: "InvalidNameError", kind: "user", name: "" }],
+  ["users", { ok: ["md"] }],
+
+  ["register things", { ok: { project: "things", registered: true } }],
+  ["register things again", { ok: { project: "things", registered: false } }],
+  ["register scratch/demo", { ok: { project: "scratch/demo", registered: true } }],
+  ["register Things, a project in another case", { ok: { project: "things", registered: false } }],
+  ["register an unusable name", { refused: "InvalidNameError", kind: "project", name: "a b" }],
+
+  ["alias things as t", { ok: { project: "things", alias: "t" } }],
+  ["alias t as TT", { ok: { project: "things", alias: "TT" } }],
+  ["alias things as t again", taken("t", "t", "alias", "things")],
+  ["alias scratch/demo as T", taken("T", "t", "alias", "things")],
+  ["alias scratch/demo as things", taken("things", "things", "project", "things")],
+  ["alias things as things", taken("things", "things", "project", "things")],
+  ["alias scratch/demo as demo", { ok: { project: "scratch/demo", alias: "demo" } }],
+  ["alias an unknown project", { refused: "ProjectNotFoundError", name: "nope" }],
+  ["alias Things, a project in another case", { ok: { project: "things", alias: "x" } }],
+  ["alias DEMO, an alias in another case", { ok: { project: "scratch/demo", alias: "d" } }],
+  ["alias things as an unusable name", { refused: "InvalidNameError", kind: "alias", name: "-" }],
+  ["register t, an alias", taken("t", "t", "alias", "things")],
+  ["register DEMO, an alias in another case", taken("DEMO", "demo", "alias", "scratch/demo")],
+
+  ["resolve things", { ok: "things" }],
+  ["resolve t", { ok: "things" }],
+  ["resolve tt, an alias in another case", { ok: "things" }],
+  ["resolve demo", { ok: "scratch/demo" }],
+  ["resolve T, an alias in another case", { ok: "things" }],
+  ["resolve THINGS, a project in another case", { ok: "things" }],
+  ["resolve Scratch/Demo, a project in another case", { ok: "scratch/demo" }],
+  ["resolve nope", { ok: undefined }],
+  [
+    "list",
+    {
+      ok: [
+        { name: "scratch/demo", aliases: ["d", "demo"] },
+        { name: "things", aliases: ["TT", "t", "x"] },
+      ],
+    },
+  ],
+
+  ["unalias T, an alias in another case", { ok: { project: "things", alias: "t" } }],
+  ["unalias t again", { refused: "AliasNotFoundError", alias: "t" }],
+  ["unalias things, a project", { refused: "AliasNotFoundError", alias: "things" }],
+  ["resolve t after unalias", { ok: undefined }],
+  ["register t after unalias", { ok: { project: "t", registered: true } }],
+  [
+    "list after unalias",
+    {
+      ok: [
+        { name: "scratch/demo", aliases: ["d", "demo"] },
+        { name: "t", aliases: [] },
+        { name: "things", aliases: ["TT", "x"] },
+      ],
+    },
+  ],
+
+  ["unregister tt, an alias", { refused: "ProjectNotFoundError", name: "tt" }],
+  [
+    "unregister Scratch/Demo, a project in another case, with aliases",
+    { ok: { project: "scratch/demo" } },
+  ],
+  ["unregister scratch/demo again", { refused: "ProjectNotFoundError", name: "scratch/demo" }],
+  ["resolve demo after unregister", { ok: undefined }],
+  ["alias T as demo after unregister", { ok: { project: "t", alias: "demo" } }],
+  [
+    "list after unregister",
+    {
+      ok: [
+        { name: "t", aliases: ["demo"] },
+        { name: "things", aliases: ["TT", "x"] },
+      ],
+    },
+  ],
+
+  ["rename things to Things", { ok: { from: "things", project: "Things" } }],
+  ["resolve tt after rename", { ok: "Things" }],
+  [
+    "rename THINGS to other, more than case",
+    { refused: "InvalidNameError", kind: "project", name: "other" },
+  ],
+  ["rename tt, an alias", { refused: "ProjectNotFoundError", name: "tt" }],
+  [
+    "databases, several differing only in case",
+    {
+      ok: {
+        // Things is a project's name exactly; of new and NEW, the first by name.
+        databases: ["NEW", "Things", "t"],
+        leftOut: [
+          { database: "THINGS", kept: "Things" },
+          { database: "new", kept: "NEW" },
+          { database: "things", kept: "Things" },
+        ],
+      },
+    },
+  ],
+  [
+    "register databases",
+    {
+      ok: {
+        databases: ["Demo", "U", "things"],
+        leftOut: [{ database: "u", kept: "U" }],
+        renamed: [{ from: "Things", project: "things" }],
+        refused: [{ database: "Demo", refused: "NameTakenError" }],
+      },
+    },
+  ],
+  ["resolve tt after registering databases", { ok: "things" }],
+  [
+    "list after registering databases",
+    {
+      ok: [
+        { name: "U", aliases: [] },
+        { name: "t", aliases: ["demo"] },
+        { name: "things", aliases: ["TT", "x"] },
+      ],
+    },
+  ],
+];

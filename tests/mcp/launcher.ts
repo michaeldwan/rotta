@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Actor, createClient } from "./client.js";
@@ -172,4 +173,38 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     else await rm(store, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Runs `write` on the store's `directory.db` as another process beside the
+ * server would (a `things alias`, say); the server reads the directory on
+ * every request, and registered the store's projects when it opened it.
+ */
+function writeDirectory(server: TestServer, write: (directory: DatabaseSync) => void): void {
+  const directory = new DatabaseSync(join(server.store, "directory.db"));
+  try {
+    directory.exec("PRAGMA busy_timeout = 5000");
+    write(directory);
+  } finally {
+    directory.close();
+  }
+}
+
+/** Gives `project` another name it answers to. */
+export function addAlias(server: TestServer, project: string, alias: string): void {
+  writeDirectory(server, (directory) => {
+    const added = directory
+      .prepare(
+        "INSERT INTO aliases (name, project_id, created_at) SELECT ?, id, ? FROM projects WHERE name = ?",
+      )
+      .run(alias, Date.now(), project);
+    if (added.changes !== 1) throw new Error(`no project ${project} in the directory`);
+  });
+}
+
+/** Removes an alias. */
+export function removeAlias(server: TestServer, alias: string): void {
+  writeDirectory(server, (directory) => {
+    directory.prepare("DELETE FROM aliases WHERE name = ?").run(alias);
+  });
 }

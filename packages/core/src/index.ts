@@ -1,6 +1,7 @@
 export { Actor, normalizeActor } from "./Actor.ts";
 export { Caller } from "./Caller.ts";
 export { contentDigest, digestFields } from "./contentDigest.ts";
+export * as Directory from "./directory/index.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
 export { actorJson, legacyActor, recordActor, type ActorId } from "./model/actors.ts";
@@ -45,6 +46,7 @@ export {
   type SummaryFailure,
 } from "./SummaryGenerator.ts";
 export { ConfigFile, Hooks, Models, Summaries, ThingsConfig } from "./ThingsConfig.ts";
+export { projectNameError } from "./projectName.ts";
 export { oldIdProperty, parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";
 export * as Outputs from "./tools/outputs.ts";

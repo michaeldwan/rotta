@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Copies TS backup snapshots without opening a source database or migrating it:
+// Copies TS backup snapshots, each project's newest and the directory's, without
+// opening a source database or migrating it:
 //
 //   node packages/cli/scripts/seed-dev.ts [--reset] <dev store> <backup source store>
 //
@@ -26,7 +27,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readLock } from "../src/lock.ts";
-import { listBackups } from "../src/storeBackups.ts";
+import { listBackups, type ProjectBackup } from "../src/storeBackups.ts";
 import { paths } from "../src/StoreDirectory.ts";
 
 const usage = "usage: seed-dev.ts [--reset] <dev store> <backup source store>";
@@ -105,10 +106,15 @@ const run = async () => {
   await assertStopped(store);
 
   const files = await Effect.runPromise(listBackups(backups, undefined));
-  const newest = new Map<string, (typeof files)[number]>();
-  for (const file of files) if (!newest.has(file.project)) newest.set(file.project, file);
+  const newest = new Map<string, ProjectBackup>();
+  for (const file of files) {
+    if ("project" in file && !newest.has(file.project)) newest.set(file.project, file);
+  }
   if (newest.size === 0)
     throw new Error(`no TS project backup snapshots in ${paths(backups).backupsRoot}`);
+  // The directory's newest snapshot, if the source has one, keeps its aliases.
+  // Without one, the dev store's first open registers its projects.
+  const directory = files.find((file) => "directory" in file);
 
   mkdirSync(dirname(store), { recursive: true });
   const staging = mkdtempSync(join(dirname(store), `.${basename(store)}-seed-`));
@@ -120,9 +126,14 @@ const run = async () => {
       copyFileSync(file.path, target, constants.COPYFILE_EXCL);
       chmodSync(target, 0o600);
     }
+    if (directory !== undefined) {
+      copyFileSync(directory.path, paths(staging).directory, constants.COPYFILE_EXCL);
+      chmodSync(paths(staging).directory, 0o600);
+    }
+    const snapshots = [...newest.values(), ...(directory === undefined ? [] : [directory])];
     writeFileSync(
       join(staging, "seeded-from"),
-      `${JSON.stringify({ format: "things-dev-seed", version: 2, source: backups, snapshots: [...newest.values()] }, null, 2)}\n`,
+      `${JSON.stringify({ format: "things-dev-seed", version: 2, source: backups, snapshots }, null, 2)}\n`,
       { mode: 0o600 },
     );
     // A failed copy doesn't discard a previous seed. Check the lock again
@@ -140,7 +151,7 @@ const run = async () => {
     rmSync(staging, { recursive: true, force: true });
   }
   process.stdout.write(
-    `seeded ${store} from ${newest.size} TS project backup snapshots in ${backups}\n`,
+    `seeded ${store} from ${newest.size} TS project backup snapshots${directory === undefined ? "" : " and the directory's newest"} in ${backups}\n`,
   );
 };
 

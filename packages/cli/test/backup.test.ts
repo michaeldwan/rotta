@@ -39,6 +39,10 @@ const tempDir = Effect.acquireRelease(
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
 
+/** The project a backup or periodic result is of, or `directory.db` for the directory's. */
+const of = (item: { readonly project: string } | { readonly directory: true }) =>
+  "project" in item ? item.project : "directory.db";
+
 /** A backup file with only a name's worth of meaning: list and prune never open it. */
 const place = (dir: string, time: number, reason: Reason) => {
   mkdirSync(dir, { recursive: true });
@@ -232,7 +236,7 @@ describe("periodic backups", () => {
       const results = yield* periodicBackups(dir, now);
       chmodSync(join(dir, "backups", "demo"), 0o700);
       const [demo, other] = results;
-      assert.strictEqual(demo?.project, "demo");
+      assert.strictEqual(demo && of(demo), "demo");
       assert.include(
         demo !== undefined && "error" in demo ? demo.error.message : "",
         "periodic backup of demo",
@@ -254,7 +258,7 @@ describe("backup status", () => {
   const demoStatus = (monitor: ReturnType<typeof makeBackupMonitor>, at: number) =>
     Effect.map(monitor.status(at), (all) => {
       assert.deepStrictEqual(
-        all.map((status) => status.project),
+        all.map((status) => ("project" in status ? status.project : "directory.db")),
         ["demo"],
       );
       return all[0]!;
@@ -340,7 +344,7 @@ describe("store backups", () => {
 
       assert.deepStrictEqual(yield* projectsWithBackups(dir), ["other", "things"]);
       assert.deepStrictEqual(
-        (yield* listBackups(dir, undefined)).map((file) => [file.project, file.path]),
+        (yield* listBackups(dir, undefined)).map((file) => [of(file), file.path]),
         [
           ["other", other],
           ["things", things],
@@ -348,7 +352,7 @@ describe("store backups", () => {
       );
       const deleted = yield* pruneBackups(dir, undefined, now);
       assert.deepStrictEqual(
-        deleted.map((file) => [file.project, file.path]),
+        deleted.map((file) => [of(file), file.path]),
         [["things", things]],
       );
       assert.isTrue(existsSync(topLevelBackup));
@@ -369,20 +373,20 @@ describe("store backups", () => {
 
       const created = yield* periodicBackups(dir, now);
       assert.strictEqual(created.length, 1);
-      assert.strictEqual(created[0]?.project, "scratch/demo");
+      assert.strictEqual(created[0] && of(created[0]), "scratch/demo");
       const backup =
         created[0] !== undefined && "created" in created[0] ? created[0].created : undefined;
       assert.strictEqual(backup?.path.startsWith(join(root, "scratch+demo") + "/"), true);
 
       assert.deepStrictEqual(yield* projectsWithBackups(dir), ["scratch/demo", "things"]);
       assert.deepStrictEqual(
-        (yield* listBackups(dir, "scratch/demo")).map((file) => [file.project, file.path]),
+        (yield* listBackups(dir, "scratch/demo")).map((file) => [of(file), file.path]),
         [["scratch/demo", backup?.path]],
       );
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, undefined)).map((file) => file.project),
-        ["scratch/demo", "things"],
-      );
+      assert.deepStrictEqual((yield* listBackups(dir, undefined)).map(of), [
+        "scratch/demo",
+        "things",
+      ]);
       assert.deepStrictEqual(
         (yield* listBackups(dir, "things")).map((file) => file.path),
         [things],

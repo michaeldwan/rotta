@@ -12,7 +12,10 @@ export default defineConfig({
         // The newest date the workerd bundled with pool-workers supports.
         compatibilityDate: "2026-08-15",
         compatibilityFlags: ["nodejs_compat"],
-        durableObjects: { PROJECT: { className: "ProjectStore", useSQLite: true } },
+        durableObjects: {
+          PROJECT: { className: "ProjectStore", useSQLite: true },
+          DIRECTORY: { className: "DirectoryStore", useSQLite: true },
+        },
       },
     }),
   ],
