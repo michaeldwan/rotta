@@ -3,8 +3,12 @@
 # Code runs it on each connection and sends the JSON object it prints as
 # request headers:
 #
-# - X-Things-Project: THINGS_PROJECT, when set. With no project header the
-#   server offers only `prime`, which says how to opt in.
+# - X-Things-Project: THINGS_PROJECT when set; else, in the session's
+#   directory, the `things.project` git config, else the repository name from
+#   the `origin` remote's URL. Claude Code runs the helper in the plugin's
+#   directory, so the session's directory is the working directory of its
+#   parent, the Claude Code process. With no project header the server offers
+#   only `prime`, which says how to opt in.
 # - X-Things-Host: THINGS_HOST when set; else `claude-code-remote` in a Claude
 #   Code remote session (CLAUDE_CODE_REMOTE or CLAUDE_CODE_REMOTE_SESSION_ID
 #   set), whose container hostname means nothing; else the hostname up to its
@@ -18,16 +22,15 @@
 # The helper can't see the model, so it sends no X-Things-Model.
 set -euo pipefail
 
-# Escapes a string for a JSON string literal: backslash, double quote, and
-# every control character.
+# Escapes a header value, printable ASCII, for a JSON string literal: backslash
+# and double quote.
 json_escape() {
-  local LC_ALL=C s="$1" out="" c i
+  local s="$1" out="" c i
   for ((i = 0; i < ${#s}; i++)); do
     c="${s:i:1}"
     case "$c" in
       '"') out+='\"' ;;
       '\') out+='\\' ;;
-      [[:cntrl:]]) out+="$(printf '\\u%04x' "'$c")" ;;
       *) out+="$c" ;;
     esac
   done
@@ -43,6 +46,53 @@ header_value() {
   v="${v%"${v##*[! ]}"}"
   printf '%s' "${v:0:200}"
 }
+
+# Whether the name is usable as a project, by the server's rule: one or more
+# `/`-separated segments of letters, digits, `.`, `_` and `-`, none of them
+# empty, `.`, `..`, `_` or `-`.
+usable_project() {
+  local LC_ALL=C rest="$1/" segment
+  while [ -n "$rest" ]; do
+    segment="${rest%%/*}"
+    rest="${rest#*/}"
+    [[ "$segment" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+    case "$segment" in . | .. | _ | -) return 1 ;; esac
+  done
+}
+
+# The working directory of a process: /proc on Linux, lsof elsewhere.
+cwd_of() {
+  if [ -d "/proc/$1/cwd" ]; then
+    readlink "/proc/$1/cwd" 2>/dev/null || true
+  else
+    lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1
+  fi
+}
+
+# The project a directory's repository names: its `things.project` git config,
+# else the last path segment of its `origin` URL without `.git`, as in
+# git@github.com:me/things.git or https://github.com/me/things. Empty outside
+# a repository or with neither.
+repo_project() {
+  local dir="$1" name url
+  [ -n "$dir" ] || return 0
+  name="$(git -C "$dir" config --get things.project 2>/dev/null || true)"
+  if [ -z "$name" ]; then
+    url="$(git -C "$dir" remote get-url origin 2>/dev/null || true)"
+    while [[ "$url" == */ ]]; do url="${url%/}"; done
+    url="${url%.git}"
+    name="${url##*[/:]}"
+  fi
+  printf '%s' "$name"
+}
+
+project="${THINGS_PROJECT:-}"
+if [ -z "$project" ]; then
+  project="$(repo_project "$(cwd_of "$PPID")")"
+fi
+# A name the server would refuse is no project, so the session gets the
+# no-project path rather than a failed connection.
+if ! usable_project "$project"; then project=""; fi
 
 remote=false
 case "$(printf '%s' "${CLAUDE_CODE_REMOTE:-}" | tr '[:upper:]' '[:lower:]')" in
@@ -72,7 +122,7 @@ add() {
     members+="${members:+, }\"$1\": \"$(json_escape "$2")\""
   fi
 }
-add X-Things-Project "${THINGS_PROJECT:-}"
+add X-Things-Project "$project"
 add X-Things-Host "$(header_value "$host")"
 add X-Things-Session "$(header_value "$session")"
 printf '{%s}\n' "$members"

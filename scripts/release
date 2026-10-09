@@ -6,8 +6,8 @@
 # The version is YYYY.M.N for the current month, N one more than the month's
 # highest release tag vYYYY.M.N, or 1 for its first. Suffixed tags, the
 # prereleases, don't count. It sets that version in packages/cli/package.json,
-# harness/claude-code/.claude-plugin/plugin.json and harness/pi/package.json,
-# commits them, tags the commit v<version> and pushes the commit and the tag to
+# harness/claude-code/.claude-plugin/plugin.json, harness/codex/.codex-plugin/plugin.json
+# and harness/pi/package.json, commits them, tags the commit v<version> and pushes the commit and the tag to
 # origin together. The tag starts .github/workflows/release.yml, which builds,
 # tests and publishes the release.
 #
@@ -42,7 +42,7 @@ done < <(git tag --list "v$year.$month.*")
 version="$year.$month.$((last + 1))"
 tag="v$version"
 
-files=(packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/pi/package.json)
+files=(packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/pi/package.json)
 # Rewrites only each file's top-level "version" line, keeping its formatting.
 # shellcheck disable=SC2016 # the ${...} are JavaScript's.
 node -e '

@@ -18,6 +18,7 @@ const tempDir = () => makeTempDir("things-release-");
 const versioned = [
   "packages/cli/package.json",
   "harness/claude-code/.claude-plugin/plugin.json",
+  "harness/codex/.codex-plugin/plugin.json",
   "harness/pi/package.json",
 ];
 

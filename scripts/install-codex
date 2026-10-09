@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Installs the Codex integration from a things checkout, in CODEX_HOME (default
+# ~/.codex):
+#
+# - the `things` MCP server at THINGS_MCP_URL (default
+#   http://127.0.0.1:7720/mcp), with harness/codex/scripts/project-header from
+#   the checkout as its headers helper, which names the session's project.
+# - the `things` plugin, with the things:plan, things:execute and things:triage
+#   skills, from the checkout as the `things` marketplace. Codex installs a
+#   plugin by copying it, so this adds it again to pick up changes.
+#
+# A `things` marketplace registered from anywhere else is removed first, which
+# uninstalls its plugin. Running it again changes nothing.
+# Usage: scripts/install-codex [<checkout>]
+set -euo pipefail
+
+repo="$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd -P)"
+url="${THINGS_MCP_URL:-http://127.0.0.1:7720/mcp}"
+helper="$repo/harness/codex/scripts/project-header"
+home="${CODEX_HOME:-$HOME/.codex}"
+
+if [ ! -x "$helper" ]; then
+  echo "install-codex: $repo isn't a things checkout: no $helper" >&2
+  exit 1
+fi
+if ! command -v codex >/dev/null; then
+  echo "install-codex: codex isn't on PATH" >&2
+  exit 1
+fi
+
+# The server, first, since codex won't run with an invalid server in its
+# config. `codex mcp add` can't set a headers helper, and `codex mcp remove`
+# drops every comment in the file, so edit it here, by line. The table takes
+# the place of the first `[mcp_servers.things]` table, and every other table
+# under it, such as `[mcp_servers.things.env]`, goes; the rest of the file stays
+# as it was. Codex then has to load the result, or the file is put back: that
+# catches a things server defined another way, and a line inside a multi-line
+# value that starts with `[` and so reads as a table header.
+config="$home/config.toml"
+mkdir -p "$home"
+backup="$(mktemp)"
+trap 'rm -f "$backup"' EXIT
+existed=false
+if [ -f "$config" ]; then cp "$config" "$backup" && existed=true; fi
+node - "$config" "$url" "$helper" <<'JS'
+const fs = require("node:fs");
+const [config, url, helper] = process.argv.slice(2);
+
+// A table header line, `[a.b]` or `[[a.b]]`; and one of the things server's
+// tables, its keys bare or quoted.
+const header = /^\s*\[/;
+const thingsHeader = /^\s*\[\s*(["']?)mcp_servers\1\s*\.\s*(["']?)things\2\s*[.\]]/;
+const blankOrComment = (line) => /^\s*(#.*)?$/.test(line);
+
+const lines = fs.existsSync(config) ? fs.readFileSync(config, "utf8").split("\n") : [];
+if (lines.at(-1) === "") lines.pop();
+
+// Keep every line outside the things tables, and the blank and comment lines
+// ending a run of things tables, which usually go with the table after it.
+// `at` is where the first things table was.
+const kept = [];
+let at = -1;
+let dropping = null;
+const endDropping = () => {
+  if (dropping === null) return;
+  let end = dropping.length;
+  while (end > 0 && blankOrComment(dropping[end - 1])) end--;
+  kept.push(...dropping.slice(end));
+  dropping = null;
+};
+for (const line of lines) {
+  if (thingsHeader.test(line)) {
+    if (at === -1) at = kept.length;
+    dropping ??= [];
+  } else if (header.test(line)) {
+    endDropping();
+  }
+  (dropping ?? kept).push(line);
+}
+endDropping();
+
+if (at === -1) {
+  while (kept.length > 0 && kept.at(-1).trim() === "") kept.pop();
+  if (kept.length > 0) kept.push("");
+  at = kept.length;
+}
+kept.splice(
+  at,
+  0,
+  "[mcp_servers.things]",
+  `url = ${JSON.stringify(url)}`,
+  `http_headers_helper = ${JSON.stringify(helper)}`,
+);
+fs.writeFileSync(config, kept.join("\n") + "\n", { mode: 0o600 });
+JS
+if ! error="$(codex mcp get things 2>&1 >/dev/null)"; then
+  if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
+  echo "install-codex: codex can't load $config with the things server written, so it's left as it was. If it defines the things server another way, such as an inline table under [mcp_servers], remove that and run this again. codex said:" >&2
+  printf '%s\n' "$error" >&2
+  exit 1
+fi
+
+# The plugin: re-point the `things` marketplace at this checkout, then install.
+# `codex plugin marketplace list` prints a header line, then each marketplace's
+# name and root.
+root="$(codex plugin marketplace list |
+  awk '$1 == "things" { sub(/^things[ \t]+/, ""); print }')"
+if [ -n "$root" ] && [ "$root" != "$repo" ]; then
+  codex plugin remove things@things >/dev/null 2>&1 || true
+  codex plugin marketplace remove things
+fi
+if [ "$root" != "$repo" ]; then
+  codex plugin marketplace add "$repo"
+fi
+codex plugin add things@things

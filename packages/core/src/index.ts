@@ -1,4 +1,4 @@
-export { Actor, normalizeActor } from "./Actor.ts";
+export { Actor, agentOfClient, normalizeActor } from "./Actor.ts";
 export { Caller } from "./Caller.ts";
 export { contentDigest, digestFields } from "./contentDigest.ts";
 export * as Directory from "./directory/index.ts";

@@ -4,6 +4,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import type * as JsonSchema from "effect/JsonSchema";
 import {
   type Actor,
+  agentOfClient,
   decodeToolInput,
   normalizeActor,
   Refusal,
@@ -49,25 +50,54 @@ export const actorHeaders = {
   model: "x-things-model",
 } as const;
 
+/** The tool-call `_meta` key Codex sends its turn's session id and model in. */
+const codexTurnMetadata = "x-codex-turn-metadata";
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+
+// The session and model a request's `_meta` carries in Codex's turn metadata,
+// `{"session_id": ..., "model": ..., ...}`, each undefined unless a string.
+const codexTurn = (metadata: unknown) => {
+  const turn = field(metadata, codexTurnMetadata);
+  const text = (key: string) => {
+    const value = field(turn, key);
+    return typeof value === "string" ? value : undefined;
+  };
+  return { session: text("session_id"), model: text("model") };
+};
+
+// The header's value, or `fallback` when the header is missing or blank.
+const headerOr = (value: string | undefined, fallback: string | undefined) =>
+  value !== undefined && value.trim() !== "" ? value : fallback;
+
 /**
  * Who an MCP request's writes are recorded as: the user its `Identity` gives,
- * the agent its `clientInfo` names, without the version, and the host,
- * session and model its `X-Things-Host`, `X-Things-Session` and
- * `X-Things-Model` headers carry. Each part is trimmed, and one that is
+ * the agent its `clientInfo` names, without the version (`codex` for
+ * `codex-mcp-client`), and the host, session and model its `X-Things-Host`,
+ * `X-Things-Session` and `X-Things-Model` headers carry. Codex can't send a
+ * session or model header, so without one the session and model come from the
+ * `session_id` and `model` of the request's `x-codex-turn-metadata` `_meta`,
+ * which Codex sends on each tool call. Each part is trimmed, and one that is
  * missing or blank is left out.
  */
 export const actorOf = (from: {
   readonly user: string | undefined;
   readonly clientInfo: McpSchema.Implementation | undefined;
   readonly headers: Headers.Headers;
-}): Actor =>
-  normalizeActor({
-    user: from.user,
-    host: from.headers[actorHeaders.host],
-    agent: from.clientInfo?.name,
-    model: from.headers[actorHeaders.model],
-    session: from.headers[actorHeaders.session],
-  }) ?? {};
+  readonly requestMetadata?: unknown;
+}): Actor => {
+  const turn = codexTurn(from.requestMetadata);
+  return (
+    normalizeActor({
+      user: from.user,
+      host: from.headers[actorHeaders.host],
+      agent: agentOfClient(from.clientInfo?.name),
+      model: headerOr(from.headers[actorHeaders.model], turn.model),
+      session: headerOr(from.headers[actorHeaders.session], turn.session),
+    }) ?? {}
+  );
+};
 
 /** The client making the current request, from `McpRequestContext`. */
 export const currentClient = Effect.map(
@@ -77,22 +107,27 @@ export const currentClient = Effect.map(
 
 /**
  * The actor of the MCP request being handled, from the HTTP request it came
- * in and the client its `McpRequestContext` names. Headers are read on every
- * request rather than kept from `initialize`: a harness sends the same ones
- * on each request of a connection, and a request of the stateless protocol
- * has no `initialize` to keep them from.
+ * in and the client and `_meta` its `McpRequestContext` holds. Headers are
+ * read on every request rather than kept from `initialize`: a harness sends
+ * the same ones on each request of a connection, and a request of the
+ * stateless protocol has no `initialize` to keep them from.
  */
 export const currentActor = (
   identity: Identity["Service"],
 ): Effect.Effect<Actor, never, McpSchema.McpRequestContext> =>
   Effect.gen(function* () {
-    const clientInfo = yield* currentClient;
+    const context = yield* McpSchema.McpRequestContext;
     const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
     if (Option.isNone(request)) {
       return yield* Effect.die(new Error("an MCP request was handled outside an HTTP request"));
     }
     const user = yield* identity.user(request.value);
-    return actorOf({ user, clientInfo, headers: request.value.headers });
+    return actorOf({
+      user,
+      clientInfo: context.clientInfo,
+      headers: request.value.headers,
+      requestMetadata: context.requestMetadata,
+    });
   });
 
 // ---------------------------------------------------------------------------

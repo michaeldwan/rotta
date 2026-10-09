@@ -33,8 +33,8 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run check` runs lint, test and the RPC worker check.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
-  `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`
-  and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
+  `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`,
+  `harness/codex/.codex-plugin/plugin.json` and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
   The tag starts `.github/workflows/release.yml`, which builds and tests each
   platform on its own runner and publishes the GitHub release; a suffixed tag
   publishes a prerelease.
@@ -74,8 +74,9 @@ files or WAL sidecars, are the source for dev copies.
 **No branch installs over the live installation.** `mise run binstall` refuses
 outside `main`; it replaces the shared `~/bin/things` with a fresh compile and
 restarts the LaunchAgent if loaded. `mise run dogfood` also updates the installed harness
-integrations. Don't use either to test a branch. Don't restart or replace the
-live server to inspect branch behavior. A bounded task can forbid these actions
+integrations, and `scripts/install-codex` alone rewrites `~/.codex/config.toml`
+unless `CODEX_HOME` names a scratch directory. Don't use any of them to test a
+branch. Don't restart or replace the live server to inspect branch behavior. A bounded task can forbid these actions
 on `main` too -- follow its boundaries.
 
 For scratch installation verification, `scripts/install-cli` takes an explicit
@@ -135,9 +136,11 @@ tooltip, from the project's `api/meta`. A built UI has no pill.
 
 The repo carries no MCP config. `mise.toml` sets `THINGS_PROJECT=things`; the
 Claude Code plugin and pi extension send it as `X-Things-Project` to
-`THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`. No project is inferred
-from cwd or git. No header means only `prime`; a pi session without
-`THINGS_PROJECT` registers no things integration. If tools are missing, check
+`THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`. Without it, they and the
+Codex helper fall back to the repo's `things.project` git config, then the
+`origin` repository name -- `things` here (README, "Project selection and
+integrations"). No header means only `prime`; a pi session without a project
+registers no things integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
 commands. The CLI has none.
 
@@ -155,9 +158,12 @@ THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
   claude --plugin-dir harness/claude-code
 THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
   pi -e ./harness/pi
+codex -c 'mcp_servers.things.url="http://127.0.0.1:7719/mcp"'
 ```
 
-Without the URL override, both use live. Limit shell tools when testing agents.
+Without the URL override, each uses live. Codex reads neither variable when it
+runs: its server URL is the one `scripts/install-codex` wrote, and it finds the
+project from git. Limit shell tools when testing agents.
 Check for extra MCP configurations pointing at live. `--strict-mcp-config`
 isn't a substitute -- it also drops Claude Code's plugin server. The worktree
 pi extension claims registration before an installed copy; only one registers.
@@ -180,8 +186,10 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
   the CLI serves from and a compiled things carries.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
-- `harness/claude-code/`, `harness/pi/` -- MCP-only integrations and procedure
-  entry points. Neither runs CLI agent commands or session-start hooks.
+- `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only
+  integrations and procedure entry points. None runs CLI agent commands or
+  session-start hooks. `scripts/install-codex` installs the Codex one, and
+  `.agents/plugins/marketplace.json` makes the repo root its marketplace.
 - `harness/pi-subagents/` -- independent pi RPC worker transport and viewer;
   no task policy, commits or worktree management.
 - `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.

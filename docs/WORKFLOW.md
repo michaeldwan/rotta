@@ -22,8 +22,8 @@ You work through agents now. The work you want done — "fix the pi extension", 
 
 One project is one SQLite database served by the local server. It can span
 several repos, but its graph can't cross into another project. The harness sends
-`THINGS_PROJECT` as the `X-Things-Project` header to `/mcp`; no project is inferred
-from cwd or git. Thing IDs are integers within the project, written `#42` in
+the project as the `X-Things-Project` header to `/mcp`: `THINGS_PROJECT`, else the
+repo's `things.project` git config, else its `origin` repository name. Thing IDs are integers within the project, written `#42` in
 prose and `42` in tool input. An imported thing's legacy ID is its `thing_oid`
 property, which `list`'s properties filter finds; the dashboard still resolves
 legacy IDs as aliases.

@@ -1,14 +1,16 @@
 /**
  * pi things extension
  *
- * A session opts in to things by setting `THINGS_PROJECT` to the project's
- * name. The extension then registers the `things` MCP server, at
- * `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`) with the project in
- * the `X-Things-Project` header, and adds the things procedures: the
- * `things-plan`, `things-execute` and `things-triage` skills, and the
- * `/things-plan`, `/things-execute` and `/things-triage` commands (prompt
- * templates). Each tells the model to load its procedure from the server's
- * `prime` tool. Without `THINGS_PROJECT` it registers nothing.
+ * A session's project is `THINGS_PROJECT` when set; else, in the session's
+ * directory, the `things.project` git config, else the repository name from
+ * the `origin` remote's URL. With a project, the extension registers the
+ * `things` MCP server, at `THINGS_MCP_URL` (default
+ * `http://127.0.0.1:7720/mcp`) with the project in the `X-Things-Project`
+ * header, and adds the things procedures: the `things-plan`, `things-execute`
+ * and `things-triage` skills, and the `/things-plan`, `/things-execute` and
+ * `/things-triage` commands (prompt templates). Each tells the model to load
+ * its procedure from the server's `prime` tool. Without a project it registers
+ * nothing.
  *
  * The server records who made each write from `X-Things-Host`, the machine
  * (`THINGS_HOST`, else the hostname up to its first dot), `X-Things-Session`,
@@ -32,6 +34,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { projectFor } from "./project.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -85,7 +88,6 @@ type ModelRef = { provider: string; id: string } | undefined;
 const owner = Symbol.for("things.pi.extension");
 
 export default function (pi: ExtensionAPI) {
-  if (!process.env.THINGS_PROJECT) return;
   const shared = globalThis as { [owner]?: string };
   shared[owner] ??= here;
   if (shared[owner] !== here) return;
@@ -93,10 +95,9 @@ export default function (pi: ExtensionAPI) {
   // Registering again reconnects the server, so only a change registers.
   let registered: string | undefined;
   const register = (ctx: ExtensionContext, model: ModelRef) => {
-    const headers: Record<string, string> = {
-      // Naming the variable passes its value through as written.
-      "X-Things-Project": "${THINGS_PROJECT}",
-    };
+    const project = headerValue(projectFor(ctx.cwd));
+    if (!project) return;
+    const headers: Record<string, string> = { "X-Things-Project": project };
     const parts = {
       "X-Things-Host": host(),
       "X-Things-Session": headerValue(ctx.sessionManager.getSessionId()),
@@ -119,5 +120,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => register(ctx, ctx.model));
   pi.on("model_select", (event, ctx) => register(ctx, event.model));
-  pi.on("resources_discover", () => ({ skillPaths: skillPaths(), promptPaths: promptPaths() }));
+  pi.on("resources_discover", (event) =>
+    projectFor(event.cwd) ? { skillPaths: skillPaths(), promptPaths: promptPaths() } : {},
+  );
 }

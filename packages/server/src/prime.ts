@@ -3,7 +3,7 @@
 // source in the repo's `prime/` directory, which a host loads and provides as
 // `PrimeText` (the Node host reads the files from source and builds them into
 // its bundle; a Workers host bundles them).
-import { Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
+import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
 import { Context, Result } from "effect";
 import Mustache from "mustache";
 
@@ -12,10 +12,10 @@ export const topics = Inputs.primeTopics;
 export type Topic = (typeof topics)[number];
 
 /**
- * The harnesses a topic can be tailored for, named as their MCP `clientInfo`
- * names them. Any other client renders the harness-neutral text.
+ * The harnesses a topic can be tailored for, named as `agentOfClient` names
+ * their MCP clients. Any other client renders the harness-neutral text.
  */
-export const harnesses = ["claude-code", "pi"] as const;
+export const harnesses = ["claude-code", "codex", "pi"] as const;
 export type Harness = (typeof harnesses)[number];
 
 /**
@@ -36,11 +36,14 @@ export interface PrimeError {
 export const isTopic = (topic: string): topic is Topic =>
   (topics as ReadonlyArray<string>).includes(topic);
 
+const isHarness = (name: string): name is Harness =>
+  (harnesses as ReadonlyArray<string>).includes(name);
+
 /** The harness a request renders for, from its `clientInfo` name. */
-export const harnessFor = (clientName: string | undefined): Harness | undefined =>
-  (harnesses as ReadonlyArray<string | undefined>).includes(clientName)
-    ? (clientName as Harness)
-    : undefined;
+export const harnessFor = (clientName: string | undefined): Harness | undefined => {
+  const agent = agentOfClient(clientName);
+  return agent !== undefined && isHarness(agent) ? agent : undefined;
+};
 
 const writer = new Mustache.Writer();
 // The output is plain text an agent reads; HTML escaping would mangle it.
@@ -169,7 +172,7 @@ export const resolveConfig = (config: ConfigFile, harness: Harness | undefined) 
 // harness prime doesn't know, or a model id spanning lines.
 const validateConfig = (config: ConfigFile): PrimeError | undefined => {
   const unknown = Object.keys(config.harness ?? {})
-    .filter((name) => harnessFor(name) === undefined)
+    .filter((name) => !isHarness(name))
     .toSorted();
   if (unknown.length > 0) {
     return {

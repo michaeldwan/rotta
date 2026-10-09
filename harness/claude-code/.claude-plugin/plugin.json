@@ -1,7 +1,7 @@
 {
   "name": "things",
   "version": "2026.10.1",
-  "description": "things task tracker integration for Claude Code: the things MCP server, with the project from THINGS_PROJECT, and /things:plan, /things:execute and /things:triage",
+  "description": "things task tracker integration for Claude Code: the things MCP server, with the project from THINGS_PROJECT, else the repo's things.project git config or origin name, and /things:plan, /things:execute and /things:triage",
   "author": { "name": "Michael Dwan" },
   "repository": "https://github.com/michaeldwan/things",
   "license": "MIT",

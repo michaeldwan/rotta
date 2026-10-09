@@ -131,13 +131,14 @@ database). Another process can open `directory.db` beside a running
 server: it's in WAL with the busy timeout, and nothing read from it is cached.
 
 MCP chooses a project with `X-Things-Project` at `/mcp`. No tool takes a project
-argument, and nothing is inferred from cwd, git or `.things.toml`. The server
+argument, and the server infers nothing from cwd, git or `.things.toml`. It
 resolves the header through the directory on every request
 (`resolveProjectName`): an alias, or a name in another case, serves its
 project, and the MCP server, its instructions and `created_project` use the
 project's own name. A name the directory doesn't have is a new project.
-`THINGS_PROJECT` is an integration opt-in that the harness sends as that header,
-not a database scope field.
+The integrations choose the header on the client: `THINGS_PROJECT`, else the
+session repository's `things.project` git config, else its `origin` repository
+name. None of these is a database scope field.
 
 Connecting to a new project holds no database. Reads run on an empty in-memory
 schema. Before its first write, `ProjectDatabase.write` checks the operation
@@ -479,9 +480,12 @@ none:
   `owner` else `$USER`; a host that identifies the person behind a request can
   read it from the request instead.
 - agent: `clientInfo.name` from `McpRequestContext`, without the version.
+  `agentOfClient` (core `Actor.ts`) names Codex's `codex-mcp-client` `codex`.
 - host, session and model: the `X-Things-Host`, `X-Things-Session` and
   `X-Things-Model` headers the harnesses send (README, Project selection and
-  integrations).
+  integrations). Without a session or model header, the session and model are
+  the `session_id` and `model` of the request's `_meta["x-codex-turn-metadata"]`,
+  which Codex sends on every tool call.
 
 `actorOf` trims each part and leaves out one that's missing or blank, so a
 request with none of them records no actor. No MCP-session identifier is
@@ -618,11 +622,15 @@ Project selection and integrations); its URL defaults to loopback 7720, overrida
 with `THINGS_MCP_URL`. Installed from GitHub, the plugin is a copy Claude Code
 replaces only when plugin.json's `version` changes, which `mise run release`
 sets; from a checkout's marketplace, Claude Code reads it in place. pi's extension
-under `harness/pi` registers the server, skills and prompt templates only with
-`THINGS_PROJECT` set, and loads in place. It registers the server on
+under `harness/pi` registers the server, skills and prompt templates only when the
+session has a project, and loads in place. It registers the server on
 `session_start` and again on a session or model change, since pi sets the
 host, session and model headers when it connects. A worktree copy claims registration
-before another copy. Neither runs CLI agent commands or session-start hooks.
+before another copy. Codex's server is an entry in `~/.codex/config.toml` that
+`scripts/install-codex` writes, with `harness/codex/scripts/project-header` as its
+headers helper; the plugin under `harness/codex` carries only skills, since Codex
+doesn't expand a plugin-relative path in a helper. None runs CLI agent commands or
+session-start hooks.
 
 `harness/pi-subagents` is separate worker transport. It runs real pi RPC
 processes, retains result evidence and offers controls; it doesn't own the
@@ -749,8 +757,8 @@ default.
 
 `mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`,
 then restarts `dev.things.serve` when loaded. `dogfood` also refreshes the
-Claude Code plugin and pi things extension. Neither task is a branch test. The
-installer compiles this machine's executable with `--production` and renames it over
+Claude Code plugin, the pi things extension and the Codex integration. Neither
+task is a branch test. The installer compiles this machine's executable with `--production` and renames it over
 `<bin>/things`. It accepts an explicit isolated bin path for scratch
 verification, and refuses a symlink or a `things` that isn't an earlier
 install. It doesn't install a supervisor or publish a package.
@@ -879,7 +887,7 @@ alike. It's provenance, not authentication.
 Model tiers are `small`, `standard` and `large`; hooks are `after_task` and
 `after_run`. Harness overrides merge per key over global values. An explicit
 empty string suppresses a global value. Unset models inherit the executor's
-session model; unset hooks render no step. Only `claude-code` and `pi` overrides
+session model; unset hooks render no step. Only `claude-code`, `codex` and `pi` overrides
 are accepted when execution topics validate config, and model IDs must fit on
 one line. Hook prompts render verbatim inside their named tags. Project checks
 remain mandatory regardless of hooks.

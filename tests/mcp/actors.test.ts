@@ -158,6 +158,79 @@ describe("an MCP write's actor", () => {
   });
 });
 
+describe("a Codex write's actor", () => {
+  // Codex connects as codex-mcp-client and can't send a session or model
+  // header; each tool call carries both in its x-codex-turn-metadata _meta.
+  const codex = { name: "codex-mcp-client", version: "actors-suite" };
+  const turnMetadata = (session: string) => ({
+    "x-codex-turn-metadata": {
+      session_id: session,
+      thread_id: session,
+      turn_id: "turn-1",
+      model: "gpt-5.5",
+    },
+  });
+
+  test("is agent codex, with the session and model from the tool call's turn metadata", async () => {
+    const send = (body: unknown, headers: Record<string, string> = {}) =>
+      post(server.url, body, {
+        ...projectHeaders(server.project),
+        "X-Things-Host": "laptop",
+        ...headers,
+      });
+    const initialized = await send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: codex },
+    });
+    expect(initialized.status).toBe(200);
+    await initialized.text();
+    const session = initialized.headers.get("Mcp-Session-Id")!;
+    const headers = { "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session };
+    const notified = await send({ jsonrpc: "2.0", method: "notifications/initialized" }, headers);
+    await notified.text();
+
+    const create = async (id: number, title: string, extra: Record<string, string> = {}) => {
+      const called = await send(
+        {
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: {
+            name: "create",
+            arguments: { title },
+            _meta: { callId: `call-${id}`, ...turnMetadata("codex-session") },
+          },
+        },
+        { ...headers, ...extra },
+      );
+      expect(called.status).toBe(200);
+      const call = (await called.json()) as { result: { content: { text: string }[] } };
+      return show((JSON.parse(call.result.content[0].text) as Thing).id);
+    };
+
+    expect((await create(2, "actors: codex")).created_by).toEqual({
+      user: testOwner,
+      host: "laptop",
+      agent: "codex",
+      model: "gpt-5.5",
+      session: "codex-session",
+    });
+    // A session or model header still comes first.
+    expect(
+      (await create(3, "actors: codex with headers", { "X-Things-Session": "from-header" }))
+        .created_by,
+    ).toEqual({
+      user: testOwner,
+      host: "laptop",
+      agent: "codex",
+      model: "gpt-5.5",
+      session: "from-header",
+    });
+  });
+});
+
 describe("the user part", () => {
   // A hosted write's user is the signed-in person's, never config.json's.
   test.skipIf(hosted)("is config.json's owner, else $USER", async () => {

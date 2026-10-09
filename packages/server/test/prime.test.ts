@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { ConfigFile } from "@things/core";
 import { Result } from "effect";
 import Mustache from "mustache";
-import { renderTopic, topics, type Harness } from "../src/index.ts";
+import { harnessFor, renderTopic, topics, type Harness } from "../src/index.ts";
 import { everyHarness, primeText } from "./primeText.ts";
 
 const render = (topic: string, harness: Harness | undefined, config: ConfigFile = {}): string => {
@@ -107,6 +107,16 @@ describe("topic rendering", () => {
       }
     });
   }
+});
+
+describe("harnessFor", () => {
+  it("names the harness of the client's agent, Codex's codex-mcp-client as codex", () => {
+    assert.strictEqual(harnessFor("claude-code"), "claude-code");
+    assert.strictEqual(harnessFor("codex-mcp-client"), "codex");
+    assert.strictEqual(harnessFor("pi"), "pi");
+    assert.strictEqual(harnessFor("unrecognized-client"), undefined);
+    assert.strictEqual(harnessFor(undefined), undefined);
+  });
 });
 
 describe("the executing topic", () => {
@@ -267,6 +277,11 @@ describe("a config prime can't render", () => {
     const refused = refusal("executing", { harness: { p1: {} } });
     assert.strictEqual(refused?.field, "config.harness");
     assert.include(refused?.message, 'unsupported harness override "p1"');
-    assert.include(refused?.message, "claude-code, pi");
+    assert.include(refused?.message, "claude-code, codex, pi");
+  });
+
+  it("includes an override named for Codex's client rather than its harness", () => {
+    const refused = refusal("executing", { harness: { "codex-mcp-client": {} } });
+    assert.include(refused?.message, 'unsupported harness override "codex-mcp-client"');
   });
 });

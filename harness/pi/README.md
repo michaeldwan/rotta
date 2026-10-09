@@ -1,19 +1,19 @@
 # pi-things
 
-A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/things) task tracker. A session opts in by setting `THINGS_PROJECT` to the things project's name, for example in the repo's `mise.toml`:
+A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/things) task tracker. A session's project is `THINGS_PROJECT` when set, for example in the repo's `mise.toml`:
 
 ```toml
 [env]
 THINGS_PROJECT = "my-project"
 ```
 
-pi inherits it from a shell with mise active. With `THINGS_PROJECT` set, the extension adds:
+Without it, the extension looks in the session's git repository: its `things.project` git config (`git config things.project my-project`), else the repository name from the `origin` remote's URL, such as `things` for `git@github.com:me/things.git`. pi inherits `THINGS_PROJECT` from a shell with mise active. With a project, the extension adds:
 
 - **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header and the writer's host, session and model (below), with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
 - **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
 - **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
 
-Each command and skill tells the model to load its procedure from the server's `prime` tool. Without `THINGS_PROJECT` the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
+Each command and skill tells the model to load its procedure from the server's `prime` tool. Without a project the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
 
 Besides the project, the server gets three headers that say who made each write:
 
@@ -23,7 +23,7 @@ Besides the project, the server gets three headers that say who made each write:
 
 Each value keeps printable ASCII only, up to 200 characters, and an empty one isn't sent. pi sets headers when it connects, so the extension registers the server once the session starts, then again when the session or model changes (`/new`, `/resume`, `/model`), which reconnects it.
 
-`index.ts` checks `THINGS_PROJECT` when it loads. It registers the server with `pi.registerMcpServer` from its `session_start` and `model_select` handlers, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
+`index.ts` works out the project from the session's directory, with `projectFor` in `project.ts`, when the session starts and when pi discovers resources. It registers the server with `pi.registerMcpServer` from its `session_start` and `model_select` handlers, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
 
 ## Install
 

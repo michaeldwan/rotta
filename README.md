@@ -251,36 +251,62 @@ replaces the old entry. The repo's root `package.json` points pi at
 
 ### Project selection and integrations
 
-Set `THINGS_PROJECT` in the environment the agent starts in. For example, in a
-repo's `mise.toml`:
+Each integration works out the session's project when it connects, in this
+order:
 
-```toml
-[env]
-THINGS_PROJECT = "my-project"
-```
+1. `THINGS_PROJECT` in the environment the agent starts in, for example from a
+   repo's `mise.toml`. Codex doesn't pass its environment to its headers
+   helper, so the Codex integration skips this.
+
+   ```toml
+   [env]
+   THINGS_PROJECT = "my-project"
+   ```
+
+2. The `things.project` git config of the session's repository, which every
+   worktree shares: `git config things.project my-project`.
+3. The repository name from the `origin` remote's URL: `things` for
+   `git@github.com:me/things.git` or `https://github.com/me/things`.
+
+A name a header can't carry as written -- printable ASCII without surrounding
+spaces, up to 200 characters -- names no project.
 
 Project names have one or more `/`-separated segments containing letters,
 digits, `.`, `_` or `-`; no segment can be empty, `.`, `..`, `_` or `-`.
 They're case-insensitive: `Things` names the project `things`, which keeps the
-case of its database's file name. Nothing is inferred from cwd or git. A project's first MCP write creates its
+case of its database's file name. A project's first MCP write creates its
 database and returns `created_project`. Connecting and reading create none.
 `THINGS_PROJECT` can also be one of a project's aliases, which reaches that
 project under its own name.
 
-Both integrations use `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`,
-and send `THINGS_PROJECT` as `X-Things-Project`:
+Each integration sends the project as `X-Things-Project`. Claude Code and pi
+connect to `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`:
 
 - **Claude Code:** the marketplace lists `harness/claude-code`. Its plugin adds
   the server and `/things:plan`, `/things:execute`, `/things:triage`. Tools are
   `mcp__plugin_things_things__<tool>`. Without a project header the server
-  offers only `prime`, explaining opt-in. A Claude Code-only repo can set the
-  project in `.claude/settings.json` `env`; set URL overrides in the shell.
+  offers only `prime`, explaining opt-in. Claude Code runs the plugin's
+  `headersHelper` in the plugin's directory, so the helper finds the session's
+  repository from the working directory of its parent, the Claude Code process.
+  A Claude Code-only repo can set the project in `.claude/settings.json` `env`;
+  set URL overrides in the shell.
 - **pi:** the extension registers `mcp__things__<tool>` and the matching skills
-  and prompt templates only when `THINGS_PROJECT` is set, with a `description`
+  and prompt templates only when the session has a project, with a `description`
   that pi's system prompt lists the server by. Keep default codemode exposure,
   which lets scripts read the server's instructions. A project-local `things`
   MCP config takes precedence; remove stale entries pointing at an old endpoint
   before using the extension's registration.
+- **Codex:** `scripts/install-codex [<checkout>]`, which `mise run dogfood`
+  runs, writes the `things` server into `~/.codex/config.toml` at
+  `THINGS_MCP_URL` as of installing, replacing any earlier one, with the
+  checkout's `harness/codex/scripts/project-header` as its
+  `http_headers_helper`, and installs the plugin in `harness/codex` for
+  the `things:plan`, `things:execute` and `things:triage` skills. Codex runs the
+  helper in the session's directory with a minimal environment, and its output
+  takes precedence over the server's other header settings. A trusted repo's
+  `.codex/config.toml` can point its `[mcp_servers.things]` at another server.
+  Codex installs a plugin by copying it, so run the script again after changing
+  the skills.
 
 Each also sends who's writing, as far as it can see it. Values keep printable
 ASCII only, up to 200 characters, and a header without a value isn't sent.
@@ -300,30 +326,36 @@ ASCII only, up to 200 characters, and a header without a value isn't sent.
   reconnects with the new value after `/model`. Claude Code's helper can't see
   the model, so the plugin doesn't send this header.
 
-Neither integration runs CLI agent commands or session-start hooks. Custom MCP
+Codex's helper can't see the session or model either, so it sends neither
+header. Codex sends both on every tool call instead, as `session_id` and
+`model` in the call's `_meta["x-codex-turn-metadata"]`, and the server records
+those when the headers are absent.
+
+No integration runs CLI agent commands or session-start hooks. Custom MCP
 clients need the URL and `X-Things-Project` header. The server supports
 2026-07-28 stateless requests and 2025-11-25 sessions. Each write records who
 made it as separate parts: the store owner as user, the `clientInfo` name
-without its version as agent, and host, session and model from the headers
-above. Reads return `created_by`, `updated_by` and a claim's `claimed_by` as
-objects of the parts that are set, like
-`{"user":"md","host":"laptop","agent":"pi","session":"…"}`. Claim ownership
-uses the opaque token returned by `claim`, not protocol-session identity.
+without its version as agent (`codex` for Codex's `codex-mcp-client`), and
+host, session and model from the headers above. Reads return `created_by`,
+`updated_by` and a claim's `claimed_by` as objects of the parts that are set,
+like `{"user":"md","host":"laptop","agent":"pi","session":"…"}`. Claim
+ownership uses the opaque token returned by `claim`, not protocol-session
+identity.
 
 ### Installing main from a checkout
 
 To run unreleased code from `main`, install from a checkout instead of a
-release. This needs mise, plus `claude` and `pi` on your PATH:
+release. This needs mise, plus `claude`, `pi` and `codex` on your PATH:
 
 ```console
 $ git clone https://github.com/michaeldwan/things && cd things
 $ mise install           # installs Node 24, pnpm and bun
-$ mise run dogfood       # installs `things` into ~/bin, plus both agent plugins
+$ mise run dogfood       # installs `things` into ~/bin, plus the agent plugins
 ```
 
-`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin
-and pi extension installs. It runs both, so with only one agent installed, run
-`mise run binstall` and that agent's install by hand. It updates user settings
+`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin,
+pi extension and Codex installs. It runs all three, so without one of the
+agents, run `mise run binstall` and the others' installs by hand. It updates user settings
 and the shared CLI/server, so use it only for an authorized install from
 `main`, never to verify a branch. The separate pi RPC worker package is
 described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
@@ -344,7 +376,9 @@ dogfood points the `things` marketplace at the checkout, replacing a GitHub
 one, and installs pi from `harness/pi` in place, so pi edits reach the next
 session or `/reload`. It leaves a release install of pi alone: run
 `pi remove git:github.com/michaeldwan/things` first, so only the checkout copy
-loads.
+loads. For Codex it runs `scripts/install-codex`, which writes the `things`
+server into `~/.codex/config.toml` with the checkout's headers helper and
+points Codex's `things` marketplace at the checkout.
 
 ## Serving and storage
 
@@ -518,7 +552,7 @@ summary command:
 Overrides merge per key. An absent tier uses the executor's session model;
 an empty harness value suppresses its global value. Absent or empty hooks
 render no step, but project checks still run. Supported harness keys are
-`claude-code` and `pi`. Execution-topic rendering refuses unsupported harness
+`claude-code`, `codex` and `pi`. Execution-topic rendering refuses unsupported harness
 overrides and multiline model IDs. Missing config means no overrides.
 
 `summaries.command` turns on summaries: `serve` runs it to summarize every

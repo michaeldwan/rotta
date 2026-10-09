@@ -38,6 +38,15 @@ export const normalizeActor = (actor: {
   return Object.keys(out).length === 0 ? undefined : out;
 };
 
+/**
+ * The agent an MCP client is, from its trimmed `clientInfo` name: `codex` for
+ * Codex, which connects as `codex-mcp-client`, else the name itself.
+ */
+export const agentOfClient = (name: string | undefined): string | undefined => {
+  const trimmed = name?.trim();
+  return trimmed === "codex-mcp-client" ? "codex" : trimmed;
+};
+
 /** An actor as one line for a message: its set parts, like `user md, agent claude-code`. */
 export const describeActor = (actor: Actor): string =>
   actorParts

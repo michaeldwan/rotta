@@ -5,6 +5,7 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
+import { agentOfClient } from "../src/Actor.ts";
 import { Caller } from "../src/Caller.ts";
 import { Thing } from "../src/dashboard/schema.ts";
 import { ClaimHeldError, toRefusal } from "../src/errors.ts";
@@ -40,6 +41,23 @@ describe("legacyActor", () => {
     ];
     for (const [value, actor] of cases) {
       assert.deepStrictEqual(legacyActor(value), actor, JSON.stringify(value));
+    }
+  });
+});
+
+describe("agentOfClient", () => {
+  it("names Codex's client codex and every other client by its trimmed name", () => {
+    const cases: ReadonlyArray<readonly [string | undefined, string | undefined]> = [
+      [undefined, undefined],
+      ["", ""],
+      ["codex-mcp-client", "codex"],
+      [" codex-mcp-client ", "codex"],
+      ["claude-code", "claude-code"],
+      ["pi", "pi"],
+      ["codex", "codex"],
+    ];
+    for (const [name, agent] of cases) {
+      assert.strictEqual(agentOfClient(name), agent, JSON.stringify(name));
     }
   });
 });

@@ -261,7 +261,7 @@ exec node "$root/packages/cli/scripts/seed-dev.ts" --reset "$@"
 """
 
 [tasks.dogfood]
-description = "Install the compiled CLI, and the Claude Code plugin and pi extension in place from this checkout"
+description = "Install the compiled CLI, the Claude Code plugin and pi extension in place, and the Codex integration, from this checkout"
 depends = ["binstall"]
 run = """
 #!/usr/bin/env bash
@@ -302,4 +302,7 @@ installed="$(pi list)"
 if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then
   pi install "$repo/harness/pi"
 fi
+
+# Codex: the things server with this checkout's headers helper, and the plugin.
+scripts/install-codex "$repo"
 """

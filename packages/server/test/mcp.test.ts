@@ -52,4 +52,45 @@ describe("actorOf", () => {
       { user: "md", session: "s-2" },
     );
   });
+
+  it("records Codex as agent codex, with the session and model from its turn metadata", () => {
+    const codex = { name: "codex-mcp-client", version: "0.160.1" };
+    const requestMetadata = {
+      callId: "call-1",
+      "x-codex-turn-metadata": {
+        session_id: "codex-session",
+        thread_id: "codex-session",
+        turn_id: "turn-1",
+        model: "gpt-5.5",
+      },
+    };
+    assert.deepStrictEqual(actorOf({ ...none, clientInfo: codex, requestMetadata }), {
+      agent: "codex",
+      model: "gpt-5.5",
+      session: "codex-session",
+    });
+    // A header still wins over the metadata; a blank one doesn't.
+    assert.deepStrictEqual(
+      actorOf({
+        ...none,
+        clientInfo: codex,
+        headers: Headers.fromInput({ "X-Things-Session": "s-1", "X-Things-Model": " " }),
+        requestMetadata,
+      }),
+      { agent: "codex", model: "gpt-5.5", session: "s-1" },
+    );
+    // Metadata of another shape is ignored.
+    for (const metadata of [
+      undefined,
+      {},
+      { "x-codex-turn-metadata": "codex-session" },
+      { "x-codex-turn-metadata": { session_id: 7, model: null } },
+    ]) {
+      assert.deepStrictEqual(
+        actorOf({ ...none, clientInfo: codex, requestMetadata: metadata }),
+        { agent: "codex" },
+        JSON.stringify(metadata),
+      );
+    }
+  });
 });
