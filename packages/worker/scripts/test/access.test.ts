@@ -85,7 +85,9 @@ const scratch = (
 const writes = (requests: ReadonlyArray<FakeRequest>) =>
   requests.filter((request) => request.method !== "GET");
 
-describe.concurrent("applying a deployment's Access settings", () => {
+// Each script starts several cf processes in parallel; keep these tests serial
+// so CLI startup doesn't exhaust the CI runner's CPUs and hit test timeouts.
+describe("applying a deployment's Access settings", () => {
   it("plans the identity provider, policy and application on a dry run, changing nothing", async ({
     expect,
     onTestFinished,

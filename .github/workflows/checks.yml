@@ -27,7 +27,8 @@ jobs:
         run: mise run lint
 
       - name: Run tests
-        run: mise run test
+        # Each suite parallelizes its tests; overlapping suites overload the runner.
+        run: mise run --jobs 1 test
 
       - name: Check formatting
         run: mise run fmt-check
