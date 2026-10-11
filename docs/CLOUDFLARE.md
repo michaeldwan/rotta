@@ -1,0 +1,238 @@
+# Run things on Cloudflare
+
+A hosted things is one Cloudflare Worker serving the dashboard and the MCP
+endpoint, with one database per project. People sign in with GitHub, and only
+the people you list get in.
+
+## What's involved
+
+You need a Cloudflare account, a GitHub account, and this repository checked
+out with [mise](https://mise.jdx.dev) installed.
+
+1. [Pick the hostname](#1-pick-the-hostname) the server will live at.
+2. [Create a GitHub OAuth app](#2-create-a-github-oauth-app) for that hostname.
+   It gives you a client ID and a client secret.
+3. [Fill in four settings](#3-fill-in-four-settings): the Worker's name, the
+   hostname, the client ID and the people allowed in.
+4. [Set two secrets](#4-set-two-secrets) on the Worker: the GitHub client
+   secret and a random key for cookies.
+5. [Deploy](#5-deploy).
+
+After that, [connect](#connect) a browser and your agents, and see
+[running it](#running-it) for adding people and updating.
+
+Deploying and setting secrets change the Cloudflare account cf is signed in to.
+
+## Set up
+
+Start in the repository root:
+
+```sh
+mise install
+pnpm exec cf auth login
+```
+
+Sign in to the Cloudflare account that will run the server.
+
+### 1. Pick the hostname
+
+Either works:
+
+- **workers.dev:** `<worker-name>.<account-subdomain>.workers.dev`. The first
+  part is the Worker name you'll choose in step 3; the subdomain is your
+  account's, shown on the Workers & Pages page of the Cloudflare dashboard.
+- **A domain on your Cloudflare account**, such as `things.example.com`. The
+  deploy adds it to the Worker and turns the workers.dev address off.
+
+Pick it first: the GitHub app in the next step is tied to it.
+
+### 2. Create a GitHub OAuth app
+
+In GitHub, go to **Settings → Developer settings → OAuth Apps** and create an
+[OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+(not a GitHub App) with:
+
+- **Homepage URL:** `https://<hostname>/`
+- **Authorization callback URL:** `https://<hostname>/_/auth/github/callback`
+
+Keep the **Client ID** for step 3. Generate a **client secret** and keep it for
+step 4; GitHub shows it once.
+
+### 3. Fill in four settings
+
+```sh
+cp .env.cloudflare.example .env.cloudflare
+```
+
+Edit `.env.cloudflare`, which git ignores:
+
+```dotenv
+THINGS_WORKER_NAME=things
+THINGS_DOMAIN=things.<account-subdomain>.workers.dev
+GITHUB_CLIENT_ID=<client ID from step 2>
+PEOPLE='[{"name":"ann","email":"ann@example.com"}]'
+```
+
+- `THINGS_WORKER_NAME` names the Worker in your account. The Worker owns the
+  data, so never change the name of one that's in use: a new name is a new,
+  empty server.
+- `THINGS_DOMAIN` is the hostname from step 1, without `https://`.
+- `PEOPLE` lists who may sign in. `email` must be a verified address on that
+  person's GitHub account. `name` is the author name things records on their
+  changes; see [people and names](#people-and-names) before choosing it.
+
+The file takes only these four keys, and all four are required. A value set in
+the shell overrides the file. Secrets don't go here.
+
+Check the settings and the build without touching your account:
+
+```sh
+mise run worker-deploy -- --dry-run
+```
+
+### 4. Set two secrets
+
+A secret can only be set on a Worker that exists. For a new Worker, create an
+empty one first:
+
+```sh
+mise run worker-deploy -- --bootstrap
+```
+
+It has no public address and holds no data; it exists so step 4 has something
+to set secrets on. It refuses to run if the Worker already exists, so skip it
+when updating an existing server.
+
+Then set the secrets. cf prompts for each value:
+
+```sh
+pnpm exec cf workers secrets update GITHUB_CLIENT_SECRET --worker <worker-name>
+pnpm exec cf workers secrets update COOKIE_SECRET --worker <worker-name>
+```
+
+- `GITHUB_CLIENT_SECRET` is the client secret from step 2.
+- `COOKIE_SECRET` signs sign-in cookies. Generate one with `openssl rand -hex 32`
+  and paste it.
+
+Paste at the prompt rather than passing a value with `--text`, which leaves it
+in your shell history. Both secrets stay set across deploys.
+
+### 5. Deploy
+
+```sh
+mise run worker-deploy
+```
+
+This builds the dashboard and deploys the Worker from this checkout. The first
+deploy also creates the storage the sign-in server needs. Open
+`https://<hostname>/` and sign in.
+
+## Connect
+
+- **Dashboard:** open `https://<hostname>/`, or `https://<hostname>/<project>/`
+  for one project, and sign in with GitHub. The session lasts 30 days from its
+  last use.
+- **Claude Code and pi:** install the things integration as the
+  [README](../README.md#project-selection-and-integrations) describes, then
+  start the agent with:
+
+  ```sh
+  export THINGS_PROJECT="my-project"
+  export THINGS_MCP_URL="https://<hostname>/mcp"
+  ```
+
+  The agent opens a browser to sign in with GitHub. After that it renews its
+  own access, and asks again after 30 days without use. A project is created
+  by its first write.
+
+- **Moving a project from a local things:** load one of its backup snapshots
+  into a hosted project that has no things yet:
+
+  ```sh
+  mise run worker-import -- /path/to/backups/<project>/<snapshot>.db https://<hostname> <project>
+  ```
+
+  It opens a browser to sign in, on the machine you run it from, each time.
+  Use a snapshot from `backups/`, never a database in `projects/`. An import
+  can't be undone.
+
+`https://<hostname>/_/me` shows who the server thinks you are.
+
+## Running it
+
+- **Add or remove a person:** edit `PEOPLE` and run `mise run worker-deploy`.
+  The list is checked on every request, so a removed person loses access at
+  once, including agents already signed in.
+- **Update:** check out the version you want and run `mise run worker-deploy`.
+- **Someone can't sign in:** the page says "You're not one of this server's
+  people" and lists the addresses GitHub verified for them. Add one of those to
+  `PEOPLE`, or have them verify the listed address on GitHub.
+- **Change the hostname:** update `THINGS_DOMAIN`, both URLs in the GitHub
+  OAuth app, and each agent's `THINGS_MCP_URL`, then deploy. Everyone signs in
+  again.
+- **Replace the GitHub client secret:** generate a new one in the OAuth app and
+  run the `GITHUB_CLIENT_SECRET` command from step 4.
+- **Replace `COOKIE_SECRET`:** run its command from step 4. Every dashboard
+  session ends; agents stay signed in.
+- **Summaries** run on Workers AI in your Cloudflare account.
+
+## How sign-in works
+
+GitHub proves who someone is. `PEOPLE` decides whether they get in. A GitHub
+OAuth app can't restrict who signs in through it, so the Worker checks: after
+GitHub sign-in it reads the account's verified email addresses and looks for
+one in `PEOPLE`, ignoring case. It keeps no GitHub token.
+
+### People and names
+
+Everyone in `PEOPLE` can read and write every project on the server. To keep
+groups apart, run a server per group.
+
+A person's `name` is permanent in practice. things stores the name, not the
+email or the GitHub account, as the author of each change. Renaming someone
+leaves their earlier changes under the old name, and giving a removed person's
+name to someone else gives them that history. If you import projects from a
+local things, use the name that server recorded -- its `owner` setting, or your
+login name -- so the history lines up.
+
+### Agents
+
+The Worker is its own sign-in server for agents. An agent registers itself,
+opens a browser at the Worker, the Worker sends the browser through GitHub, and
+then sends it back to the agent with a code the agent trades for a token. Access
+tokens last an hour and renew themselves.
+
+There are two callbacks in that path. GitHub returns to the Worker at
+`/_/auth/github/callback`, the URL fixed in your OAuth app. The Worker then
+returns to the address the agent registered.
+
+The Worker accepts only agents whose address is on your own computer
+(`localhost`, `127.0.0.1` or `::1`), which is what Claude Code, pi and the
+importer use. Anyone on the internet can register an agent, and GitHub
+re-approves your OAuth app without asking, so an agent with an address on
+someone else's server could otherwise collect a token from a person who only
+clicked a link. Refusing those is why sign-in has no "allow this app?" page.
+Two consequences:
+
+- A hosted client, such as a web app or a connector that runs on someone
+  else's servers, can't sign in.
+- A program already running on your computer as you could get a token without
+  a prompt. It can already read the tokens your agents store.
+
+## Local development
+
+`mise run worker-dev` serves the Worker on `http://127.0.0.1:8787` with local
+state and no sign-in. Put the person every request is treated as in
+`packages/worker/.dev.vars`:
+
+```dotenv
+DEV_EMAIL=you@example.com
+PEOPLE={"you@example.com":"you"}
+```
+
+Here `PEOPLE` is an object of names by email, not the deployment's list. Leave
+`GITHUB_CLIENT_ID` unset; a deployed Worker never honors `DEV_EMAIL`.
+`.env.cloudflare` isn't read. `THINGS_DEV_AI=1 mise run worker-dev` turns on
+summaries, which run on the Cloudflare account cf is signed in to.
+
+`worker-import` needs no sign-in against a loopback server.

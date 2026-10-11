@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-const cfBin = fileURLToPath(new URL("../node_modules/.bin/cf", import.meta.url));
+const cfBin = fileURLToPath(new URL("../../../node_modules/.bin/cf", import.meta.url));
 const execFileAsync = promisify(execFile);
 
 /**

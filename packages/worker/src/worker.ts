@@ -1,7 +1,6 @@
-// The hosted things Worker: identifies every request by its Cloudflare Access
-// token (auth.ts) and hands it to the project it names, that project's
-// Durable Object, which serves the same app the local server does. Anyone
-// signed in reaches every project: Access's Allow policy decides who that is.
+// The hosted things Worker: GitHub sign-in identifies the people in PEOPLE.
+// OAuth bearer tokens protect MCP and import; a signed session cookie protects
+// the dashboard and WebSocket. Every person can reach every project.
 // A request names a project by its name or an alias, ignoring case, as
 // locally: the Worker resolves it through the Directory object to the
 // project's own name, the name of the object that serves it.
@@ -28,7 +27,21 @@ import {
 import { exports } from "cloudflare:workers";
 import { Effect } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
-import { accessEmail, devEmail, personName } from "./auth.ts";
+import OAuthProvider, {
+  insufficientScope,
+  type OAuthHelpers,
+  type OAuthResourceContext,
+} from "@cloudflare/workers-oauth-provider";
+import {
+  authRoute,
+  browserSignIn,
+  devEmail,
+  isLocalCallback,
+  personName,
+  renewSession,
+  sessionEmail,
+  thirtyDays,
+} from "./auth.ts";
 import { directory, hostedDirectory, isRefused } from "./Directory.ts";
 import type { Env } from "./env.ts";
 import type { Snapshot } from "./snapshot.ts";
@@ -37,7 +50,7 @@ import { failure, json, userHeader, version } from "./app.ts";
 export { Directory } from "./Directory.ts";
 export { Project } from "./Project.ts";
 
-/** Who sent a request: their name, and the email Access signed them in with. */
+/** Who sent a request: their name and verified GitHub email. */
 interface Caller {
   readonly user: string;
   readonly email: string;
@@ -47,11 +60,7 @@ interface Caller {
 // first request in each asks the Directory object to register them.
 const registered = new Set<string>();
 
-const identify = async (request: Request, env: Env): Promise<Caller | Response> => {
-  const email = (await accessEmail(request, env)) ?? devEmail(request, env);
-  if (email === undefined) {
-    return failure(401, "unauthorized", "sign in through Cloudflare Access");
-  }
+const identify = async (email: string, env: Env): Promise<Caller | Response> => {
   const user = personName(email, env);
   if (user === undefined) {
     return failure(403, "forbidden", `${email} isn't one of this server's people`);
@@ -102,12 +111,10 @@ const handOn = (request: Request, headers: Record<string, string>) => {
 const forward = (request: Request, project: string) =>
   exports.Project.getByName(project).fetch(request);
 
-const handle = async (request: Request, env: Env): Promise<Response> => {
+const handle = async (request: Request, env: Env, email: string): Promise<Response> => {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path === "/_/health") return json({ ok: true, version });
-
-  const caller = await identify(request, env);
+  const caller = await identify(email, env);
   if (caller instanceof Response) return caller;
   const { user } = caller;
   // The app's own routes check their writes; these are the Worker's.
@@ -157,13 +164,76 @@ const handle = async (request: Request, env: Env): Promise<Response> => {
   return forward(signedIn, project);
 };
 
+const browser = async (request: Request, env: Env): Promise<Response> => {
+  const email = await sessionEmail(request, env);
+  if (email === undefined) {
+    if (request.method === "GET" && request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return browserSignIn(request, env);
+    return failure(401, "unauthorized", "sign in through GitHub");
+  }
+  const response = await handle(request, env, email);
+  const renewed = new Response(response.body, response);
+  if (personName(email, env) !== undefined)
+    await renewSession(request, env, renewed.headers, email);
+  return renewed;
+};
+
 export default {
-  fetch: async (request, env) => {
+  fetch: async (request, env, ctx) => {
     try {
-      return await handle(request, env);
+      const url = new URL(request.url);
+      if (url.pathname === "/_/health") return json({ ok: true, version });
+      const local = devEmail(request, env);
+      if (local !== undefined) return handle(request, env, local);
+      const origin = env.OAUTH_ORIGIN || url.origin;
+      const provider = new OAuthProvider<Env & { OAUTH_PROVIDER?: OAuthHelpers }>({
+        // The origin covers both /mcp and /_/import without moving either route.
+        resourceMetadata: { resource: origin, authorization_servers: [origin] },
+        apiRoute: ["/mcp", "/_/import"],
+        apiHandler: {
+          fetch: (req, bindings, context) => {
+            const { auth, props } = context as OAuthResourceContext<{ email?: unknown }>;
+            if (!auth.scope.includes("things")) return insufficientScope(auth, ["things"]);
+            return typeof props?.email === "string"
+              ? handle(req, bindings, props.email)
+              : failure(401, "unauthorized", "no verified email in this grant");
+          },
+        },
+        defaultHandler: {
+          fetch: async (req, bindings) => {
+            if (bindings.OAUTH_PROVIDER === undefined)
+              throw new Error("OAuth helpers weren't initialized");
+            return (
+              (await authRoute(req, bindings, bindings.OAUTH_PROVIDER)) ?? browser(req, bindings)
+            );
+          },
+        },
+        authorizeEndpoint: "/authorize",
+        tokenEndpoint: "/oauth/token",
+        clientRegistrationEndpoint: "/oauth/register",
+        // /authorize makes the same check; it also covers clients named by a metadata URL.
+        clientRegistrationCallback: ({ clientMetadata }) => {
+          const callbacks = clientMetadata["redirect_uris"];
+          if (Array.isArray(callbacks) && callbacks.every(isLocalCallback)) return;
+          return {
+            code: "invalid_redirect_uri",
+            description: "This server signs in only apps on the user's own computer",
+          };
+        },
+        clientIdMetadataDocumentEnabled: true,
+        scopesSupported: ["things", "offline_access"],
+        requiredScopes: ["things"],
+        refreshTokenIdleTTL: thirtyDays,
+      });
+      // Offer path-specific MCP discovery too; its canonical audience is the origin.
+      const discovery =
+        url.pathname === "/.well-known/oauth-protected-resource/mcp"
+          ? new Request(new URL("/.well-known/oauth-protected-resource", origin), request)
+          : request;
+      return await provider.fetch(discovery, env, ctx);
     } catch (error) {
       console.error(error);
-      return failure(500, "internal", error instanceof Error ? error.message : String(error));
+      return failure(500, "internal", "request failed");
     }
   },
 } satisfies ExportedHandler<Env>;

@@ -2,7 +2,7 @@
 // startServer runs packages/worker under `cf dev` (workerd, in a fresh
 // directory of its own from packages/worker/scripts/devProject.ts, for its
 // local state and variables, and on a free port) instead of the Node CLI.
-// With no Access in front, every request reaches it on loopback as DEV_EMAIL,
+// Without a deployed GitHub client ID, loopback requests use DEV_EMAIL,
 // the test user's email in its PEOPLE. The projects that exist from the start,
 // an empty database each locally, are created by importing an empty snapshot
 // into each. Tests that read or write the store's files have no hosted
@@ -18,7 +18,7 @@ import { promisify } from "node:util";
 export const hosted = process.env["THINGS_TEST_HOST"] === "workers";
 
 const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
-const cf = join(worker, "node_modules", ".bin", "cf");
+const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
 
 /** The test user every hosted request is authenticated as. */
 export const hostedUser = "suite";

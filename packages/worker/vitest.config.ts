@@ -4,23 +4,17 @@
 // tests/workerd, this runs vitest 4, which @cloudflare/vitest-pool-workers
 // supports.
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
-import { generateKeyPairSync } from "node:crypto";
 import { defineConfig } from "vitest/config";
-import config, { summaryModel } from "./cloudflare.config.ts";
-
-// A signing key standing in for Cloudflare Access's: the Worker trusts its
-// public half (ACCESS_JWKS), and the tests sign tokens with the private half.
-const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const kid = "test-key";
+import config, { summaryModel } from "../../cloudflare.config.ts";
 
 // The pool's own wrangler doesn't read cloudflare.config.ts, so its Worker is
-// described to Miniflare here from that file, as `cf dev` evaluates it (no
-// mode): its entrypoint, compatibility, text bindings and Durable Objects.
+// described to Miniflare here from that file in explicit test mode: its
+// entrypoint, compatibility, text bindings and Durable Objects.
 // Each Durable Object class is bound under its own name too, for tests that
 // reach one directly (`env.Project`). Workers AI runs only on a Cloudflare
 // account, so AI is bound to a stand-in (test/aiStub.js) that answers without
 // a model, and SUMMARY_MODEL names the model a deployment asks.
-const worker = config.worker({ mode: undefined, isPreview: false }) as {
+const worker = config.worker({ mode: "test", isPreview: false }) as {
   readonly entrypoint: string;
   readonly compatibilityDate: string;
   readonly compatibilityFlags: Array<string>;
@@ -49,25 +43,26 @@ export default defineConfig({
           },
         ],
         serviceBindings: { AI: "ai-stub" },
+        kvNamespaces: ["OAUTH_KV"],
         bindings: {
           ...Object.fromEntries(
             Object.entries(worker.env)
               .filter(([, binding]) => binding.type === "text")
               .map(([name, binding]) => [name, binding.value!]),
           ),
-          ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
-          ACCESS_AUD: "test-aud",
-          ACCESS_JWKS: JSON.stringify({ keys: [{ ...publicKey.export({ format: "jwk" }), kid }] }),
+          GITHUB_CLIENT_ID: "test-github-client",
+          OAUTH_ORIGIN: "https://things.example",
+          GITHUB_CLIENT_SECRET: "test-github-secret",
+          COOKIE_SECRET: "test-cookie-secret-at-least-32-characters",
           PEOPLE: JSON.stringify({
             "md@example.com": "md",
             "ann@example.com": "ann",
             "imp@example.com": "imp",
           }),
           SUMMARY_MODEL: summaryModel,
-          TEST_ACCESS_KEY: JSON.stringify({ ...privateKey.export({ format: "jwk" }), kid }),
         },
       },
     }),
   ],
-  test: { include: ["test/**/*.test.ts"] },
+  test: { include: ["test/**/*.test.ts"], setupFiles: ["test/github.ts"] },
 });

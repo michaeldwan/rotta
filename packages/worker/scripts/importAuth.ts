@@ -1,0 +1,233 @@
+// Browser sign-in for worker-import. The MCP SDK owns discovery, registration,
+// PKCE and token exchange; this script owns the one-run loopback callback.
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import {
+  discoverAuthorizationServerMetadata,
+  discoverOAuthProtectedResourceMetadata,
+  exchangeAuthorization,
+  registerClient,
+  startAuthorization,
+} from "@modelcontextprotocol/sdk/client/auth.js";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { isLoopbackHost } from "@things/server";
+
+export interface SignInOptions {
+  fetchFn?: FetchLike;
+  openBrowser?: (url: URL) => Promise<void>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const secureUrl = (value: string | URL): URL => {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+    throw new Error(`${url} isn't a safe https URL; import only over https`);
+  }
+  return url;
+};
+
+const openBrowser = async (url: URL): Promise<void> => {
+  process.stderr.write(`Sign in to import: ${url}\n`);
+  const [command, args]: [string, string[]] =
+    process.platform === "darwin"
+      ? ["open", [url.href]]
+      : process.platform === "win32"
+        ? ["rundll32", ["url.dll,FileProtocolHandler", url.href]]
+        : ["xdg-open", [url.href]];
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", resolve);
+    });
+    child.unref();
+  } catch {
+    process.stderr.write("Couldn't open a browser; visit the sign-in URL above.\n");
+  }
+};
+
+const callback = async (
+  state: string,
+  issuer: string,
+  requireIssuer: boolean,
+  signal: AbortSignal,
+) => {
+  signal.throwIfAborted();
+  const code = Promise.withResolvers<string>();
+  // Discovery or browser launch can fail before the caller awaits the callback.
+  void code.promise.catch(() => {});
+  const abort = () => code.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  let redirectUri: string;
+  let completed = false;
+  const server = createServer((request, response) => {
+    let url: URL;
+    try {
+      url = new URL(request.url ?? "/", redirectUri);
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    if (
+      url.origin !== new URL(redirectUri).origin ||
+      url.pathname !== "/callback" ||
+      request.headers.host !== new URL(redirectUri).host
+    ) {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET" }).end();
+      return;
+    }
+    if (completed) {
+      response.writeHead(409).end("Sign-in callback already received.");
+      return;
+    }
+    completed = true;
+    const params = url.searchParams;
+    let error: Error | undefined;
+    if (params.getAll("state").length !== 1 || params.get("state") !== state) {
+      error = new Error("sign-in callback state didn't match");
+    } else if (
+      (requireIssuer || params.has("iss")) &&
+      (params.getAll("iss").length !== 1 || params.get("iss") !== issuer)
+    ) {
+      error = new Error("sign-in callback issuer didn't match");
+    } else if (params.has("error")) {
+      error = new Error(`sign-in refused: ${params.get("error")}`);
+    } else if (params.getAll("code").length !== 1 || !params.get("code")) {
+      error = new Error("sign-in callback didn't include an authorization code");
+    }
+    response.writeHead(error ? 400 : 200, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    });
+    // Never echo codes, tokens or server-supplied error text to the browser.
+    response.end(
+      error ? "Sign-in failed. Check the terminal." : "Sign-in received. Return to the terminal.",
+    );
+    if (error) code.reject(error);
+    else code.resolve(params.get("code")!);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("no callback address");
+    redirectUri = `http://127.0.0.1:${address.port}/callback`;
+    signal.throwIfAborted();
+  } catch (error) {
+    signal.removeEventListener("abort", abort);
+    server.close();
+    throw error;
+  }
+  return {
+    redirectUri,
+    code: code.promise,
+    close: async () => {
+      signal.removeEventListener("abort", abort);
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+};
+
+/** Loopback development needs no auth; remote imports use the Worker's OAuth server. */
+export const credentials = async (
+  origin: string,
+  options: SignInOptions = {},
+): Promise<Record<string, string>> => {
+  const url = new URL(origin);
+  if (isLoopbackHost(url.host)) return {};
+  secureUrl(url);
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(options.timeoutMs ?? 300_000),
+    ...(options.signal ? [options.signal] : []),
+  ]);
+  const fetchFn: FetchLike = (input, init) => {
+    secureUrl(input);
+    return (options.fetchFn ?? fetch)(input, { ...init, signal, redirect: "manual" });
+  };
+  const resource = await discoverOAuthProtectedResourceMetadata(origin, {}, fetchFn);
+  // The Worker uses its origin for both /mcp and /_/import. Keep the string:
+  // URL.href would add a slash, which is a different OAuth audience.
+  if (resource.resource !== url.origin) throw new Error("OAuth resource isn't the server origin");
+  const issuer = resource.authorization_servers?.[0];
+  if (!issuer) throw new Error("OAuth resource metadata didn't name an authorization server");
+  secureUrl(issuer);
+  const metadata = await discoverAuthorizationServerMetadata(issuer, { fetchFn });
+  if (!metadata) throw new Error("authorization server metadata wasn't found");
+  if (new URL(metadata.issuer).href !== new URL(issuer).href) {
+    throw new Error("authorization server metadata issuer didn't match");
+  }
+  secureUrl(metadata.authorization_endpoint);
+  if (!metadata.token_endpoint) throw new Error("authorization server has no token endpoint");
+  secureUrl(metadata.token_endpoint);
+  if (!metadata.registration_endpoint)
+    throw new Error("authorization server has no dynamic client registration");
+  secureUrl(metadata.registration_endpoint);
+  if (!metadata.code_challenge_methods_supported?.includes("S256")) {
+    throw new Error("authorization server doesn't support PKCE S256");
+  }
+  if (metadata.scopes_supported && !metadata.scopes_supported.includes("things")) {
+    throw new Error("authorization server doesn't support the things scope");
+  }
+  const state = randomBytes(32).toString("base64url");
+  const receiver = await callback(
+    state,
+    metadata.issuer,
+    "authorization_response_iss_parameter_supported" in metadata &&
+      metadata.authorization_response_iss_parameter_supported === true,
+    signal,
+  );
+  try {
+    const clientInformation = await registerClient(issuer, {
+      metadata,
+      clientMetadata: {
+        client_name: "things worker-import",
+        redirect_uris: [receiver.redirectUri],
+        grant_types: ["authorization_code"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        scope: "things",
+      },
+      scope: "things",
+      fetchFn,
+    });
+    const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
+      metadata,
+      clientInformation,
+      redirectUrl: receiver.redirectUri,
+      state,
+      scope: "things",
+      resource: resource.resource,
+    });
+    await (options.openBrowser ?? openBrowser)(authorizationUrl);
+    const tokens = await exchangeAuthorization(issuer, {
+      metadata,
+      clientInformation,
+      authorizationCode: await receiver.code,
+      codeVerifier,
+      redirectUri: receiver.redirectUri,
+      resource: resource.resource,
+      fetchFn,
+    });
+    if (!tokens.access_token || tokens.token_type.toLowerCase() !== "bearer") {
+      throw new Error("authorization server didn't return a bearer access token");
+    }
+    if (tokens.scope !== undefined && !tokens.scope.split(/\s+/).includes("things")) {
+      throw new Error("sign-in didn't grant the things scope");
+    }
+    return { authorization: `Bearer ${tokens.access_token}` };
+  } finally {
+    await receiver.close();
+  }
+};

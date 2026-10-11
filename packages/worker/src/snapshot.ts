@@ -3,6 +3,8 @@
 // loads. Derived views aren't data and aren't sent. A BLOB travels as
 // `{"$base64": "…"}`, since JSON has no bytes.
 
+import type { SqlStorageValue } from "@cloudflare/workers-types";
+
 /** The project tables, in an order that inserts every row after the rows it references. */
 export const snapshotTables = [
   "counters",

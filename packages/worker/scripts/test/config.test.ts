@@ -1,87 +1,96 @@
-// cloudflare.config.ts as cf evaluates it: with no mode for `cf dev`, and
-// with a deployment's name for `cf deploy --mode <name>`.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { join } from "node:path";
-import config, { summaryModel } from "../../cloudflare.config.ts";
-
-const deployments = fileURLToPath(new URL("../../deployments", import.meta.url));
+// Evaluate the explicit modes cf forwards to Wrangler.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import config, { summaryModel } from "../../../../cloudflare.config.ts";
+import localConfig from "../../cloudflare.config.ts";
 
 const worker = (mode: string | undefined) =>
   config.worker({ mode, isPreview: false }) as {
-    readonly name: string;
-    readonly domains: ReadonlyArray<string>;
-    readonly workersDev: boolean;
-    readonly env: Record<string, { readonly type: string; readonly value?: string }>;
+    name: string;
+    domains: string[];
+    workersDev: boolean;
+    entrypoint: string;
+    compatibilityFlags?: string[];
+    exports?: Record<string, unknown>;
+    env: Record<string, { type: string; value?: string }>;
   };
+beforeEach(() => {
+  vi.stubEnv("THINGS_WORKER_NAME", "things-example");
+  vi.stubEnv("THINGS_DOMAIN", "things.example.com");
+  vi.stubEnv("GITHUB_CLIENT_ID", "Iv23liExampleClientId");
+  vi.stubEnv("PEOPLE", JSON.stringify([{ name: "ann", email: "Ann@Example.com" }]));
+});
+afterEach(() => vi.unstubAllEnvs());
 
 describe("the Worker's config", () => {
-  it("serves local development with no Access and no people", () => {
-    const local = worker(undefined);
-    expect(local.name).toBe("things");
-    expect(local.domains).toEqual([]);
-    expect(local.env["ACCESS_TEAM_DOMAIN"]!.value).toBe("");
-    expect(local.env["ACCESS_AUD"]!.value).toBe("");
-    expect(JSON.parse(local.env["PEOPLE"]!.value!)).toEqual({});
+  it("isolates dev and test from deployment variables, bootstrap switches and secrets", () => {
+    vi.stubEnv("THINGS_WORKER_BOOTSTRAP", "1");
+    vi.stubEnv("THINGS_DEV_AI", "1");
+    for (const mode of ["dev", "test"]) {
+      const local = worker(mode);
+      expect(local.name).toBe("things");
+      expect(local.domains).toEqual([]);
+      expect(local.workersDev).toBe(false);
+      expect(local.env["GITHUB_CLIENT_ID"]!.value).toBe("");
+      expect(local.env["OAUTH_ORIGIN"]!.value).toBe("");
+      expect(JSON.parse(local.env["PEOPLE"]!.value!)).toEqual({});
+      expect(local.env["OAUTH_KV"]).toMatchObject({ type: "kv" });
+      expect(local.env).not.toHaveProperty("GITHUB_CLIENT_SECRET");
+      expect(local.env).not.toHaveProperty("COOKIE_SECRET");
+      expect(local.env).not.toHaveProperty("AI");
+    }
+    // Invalid hosted inputs can't even trigger validation in local modes.
+    vi.stubEnv("PEOPLE", "not JSON");
+    expect(worker("test").name).toBe("things");
   });
 
-  it("deploys a deployment from its settings file", () => {
-    const example = worker("example");
+  it("deploys validated root inputs without changing data bindings", () => {
+    const example = worker("deploy");
     expect(example.name).toBe("things-example");
     expect(example.domains).toEqual(["things.example.com"]);
-    expect(example.env["ACCESS_TEAM_DOMAIN"]!.value).toBe("example.cloudflareaccess.com");
-    expect(example.env["ACCESS_AUD"]!.value).toBe(
-      "the-application-aud-tag-mise-run-worker-access-prints",
-    );
-    expect(JSON.parse(example.env["PEOPLE"]!.value!)).toEqual({
-      "ann@example.com": "ann",
-      "bob@example.com": "bob",
+    expect(example.env["GITHUB_CLIENT_ID"]!.value).toBe("Iv23liExampleClientId");
+    expect(example.env["OAUTH_ORIGIN"]!.value).toBe("https://things.example.com");
+    expect(example.env["GITHUB_CLIENT_SECRET"]).toMatchObject({ type: "secret" });
+    expect(example.env["COOKIE_SECRET"]).toMatchObject({ type: "secret" });
+    expect(example.compatibilityFlags).toContain("global_fetch_strictly_public");
+    expect(example.exports).toEqual({
+      Project: { type: "durable-object", storage: "sqlite" },
+      Directory: { type: "durable-object", storage: "sqlite" },
     });
+    expect(JSON.parse(example.env["PEOPLE"]!.value!)).toEqual({ "ann@example.com": "ann" });
+    expect(example.env["AI"]).toMatchObject({ type: "ai" });
+    expect(example.env["SUMMARY_MODEL"]!.value).toBe(summaryModel);
+    expect(example.entrypoint).toMatch(/\/packages\/worker\/src\/worker.ts$/);
   });
 
-  it("serves a workers.dev deployment on its workers.dev URL, not a custom domain", ({
-    onTestFinished,
-  }) => {
-    const file = join(deployments, "test-workers-dev.json");
-    const example = JSON.parse(readFileSync(join(deployments, "example.json"), "utf8"));
-    writeFileSync(
-      file,
-      JSON.stringify({
-        ...example,
-        name: "test-workers-dev",
-        domain: "test-workers-dev.team.workers.dev",
-      }),
-    );
-    onTestFinished(() => rmSync(file));
-    const deployed = worker("test-workers-dev");
-    expect(deployed.domains).toEqual([]);
-    expect(deployed.workersDev).toBe(true);
-    expect(worker("example").workersDev).toBe(false);
-    expect(worker(undefined).workersDev).toBe(false);
+  it("routes workers.dev without creating a custom domain", () => {
+    vi.stubEnv("THINGS_DOMAIN", "things-example.team.workers.dev");
+    expect(worker("deploy").domains).toEqual([]);
+    expect(worker("deploy").workersDev).toBe(true);
   });
 
-  it("refuses a deployment it has no settings file for", () => {
-    expect(() => worker("no-such-deployment")).toThrow("no-such-deployment.json");
-    expect(() => worker("../example")).toThrow("name a file in packages/worker/deployments");
+  it("bootstraps only a route-free placeholder with no bindings or app code", () => {
+    const bootstrap = worker("bootstrap");
+    expect(bootstrap.entrypoint).toMatch(/\/packages\/worker\/src\/bootstrap.ts$/);
+    expect(bootstrap.workersDev).toBe(false);
+    expect(bootstrap.domains).toEqual([]);
+    expect(bootstrap.env).toEqual({});
+    expect(bootstrap).not.toHaveProperty("exports");
   });
 
-  describe("Workers AI, which runs only on an account", () => {
-    afterEach(() => vi.unstubAllEnvs());
+  it("has no silent deploy defaults, including direct root cf deploy", () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "");
+    for (const mode of ["deploy", "bootstrap"]) {
+      expect(() => worker(mode)).toThrow("GITHUB_CLIENT_ID");
+    }
+    expect(() => worker(undefined)).toThrow("explicit --mode");
+    expect(() => worker("example")).toThrow("Unsupported Worker mode");
+  });
 
-    it("is bound in a deployment, with the summary model", () => {
-      const example = worker("example");
-      expect(example.env["AI"]).toMatchObject({ type: "ai" });
-      expect(example.env["SUMMARY_MODEL"]!.value).toBe(summaryModel);
-    });
-
-    it("is bound under cf dev only with THINGS_DEV_AI=1", () => {
-      vi.stubEnv("THINGS_DEV_AI", "");
-      expect(worker(undefined).env["AI"]).toBeUndefined();
-      expect(worker(undefined).env["SUMMARY_MODEL"]).toBeUndefined();
-      vi.stubEnv("THINGS_DEV_AI", "1");
-      expect(worker(undefined).env["AI"]).toMatchObject({ type: "ai" });
-      expect(worker(undefined).env["SUMMARY_MODEL"]!.value).toBe(summaryModel);
-    });
+  it("enables dev AI only by explicit opt-in, never by deployment inputs", () => {
+    vi.stubEnv("THINGS_DEV_AI", "");
+    expect(localConfig.worker().env).not.toHaveProperty("AI");
+    vi.stubEnv("THINGS_DEV_AI", "1");
+    expect(localConfig.worker().env).toHaveProperty("AI", { type: "ai" });
+    expect(worker("test").env).not.toHaveProperty("AI");
   });
 });

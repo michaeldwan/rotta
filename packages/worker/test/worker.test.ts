@@ -10,7 +10,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { devEmail } from "../src/auth.ts";
 import {
-  accessToken,
   changesOf,
   listed,
   onDirectory,
@@ -30,49 +29,14 @@ beforeAll(async () => {
 });
 
 describe("authentication", () => {
-  it("answers health without credentials, and nothing else", async () => {
+  it("answers health without credentials and redirects signed-out browsers", async () => {
     expect((await request("GET", "/_/health", undefined)).status).toBe(200);
-    expect((await request("GET", "/_/projects", undefined)).status).toBe(401);
-    expect((await request("GET", "/", undefined)).status).toBe(401);
-    expect((await request("GET", "/things/", undefined)).status).toBe(401);
-    // A bearer token is no way in.
-    const bearer = await SELF.fetch(`${origin}/_/projects`, {
-      headers: { authorization: "Bearer things_anything" },
-    });
-    expect(bearer.status).toBe(401);
-  });
-
-  it("accepts an Access token only when it is signed, current, for this application and team", async () => {
-    expect((await request("GET", "/_/me", md)).status).toBe(200);
-    const send = async (token: string) =>
-      (await SELF.fetch(`${origin}/_/me`, { headers: { "cf-access-jwt-assertion": token } }))
-        .status;
-    expect(await send(await accessToken("md@example.com", { aud: ["another-app"] }))).toBe(401);
-    expect(
-      await send(
-        await accessToken("md@example.com", { iss: "https://other.cloudflareaccess.com" }),
-      ),
-    ).toBe(401);
-    expect(
-      await send(await accessToken("md@example.com", { exp: Math.floor(Date.now() / 1000) - 5 })),
-    ).toBe(401);
-    const { privateKey } = (await crypto.subtle.generateKey(
-      {
-        name: "RSASSA-PKCS1-v1_5",
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256",
-      },
-      true,
-      ["sign", "verify"],
-    )) as CryptoKeyPair;
-    const forged = {
-      ...((await crypto.subtle.exportKey("jwk", privateKey)) as JsonWebKey),
-      kid: "test-key",
-    };
-    expect(await send(await accessToken("md@example.com", {}, forged))).toBe(401);
-    const [head, body] = (await accessToken("md@example.com")).split(".");
-    expect(await send(`${head}.${body}.`)).toBe(401);
+    for (const path of ["/", "/_/projects", "/things/"]) {
+      const response = await request("GET", path, undefined);
+      expect(response.status).toBe(302);
+      expect(new URL(response.headers.get("location")!).origin).toBe("https://github.com");
+    }
+    expect((await SELF.fetch(`${origin}/mcp`)).status).toBe(401);
   });
 
   it("names a signed-in person by their email, ignoring case, and registers them once", async () => {
@@ -88,25 +52,15 @@ describe("authentication", () => {
     expect((await users()).filter((name) => name === "ann")).toEqual(["ann"]);
   });
 
-  it("refuses a signed-in person who isn't one of the deployment's people", async () => {
-    const response = await request("GET", "/_/me", { browser: "stranger@example.com" });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ code: "forbidden" });
-  });
-
-  it("takes DEV_EMAIL for a loopback request only while Access isn't configured", () => {
+  it("takes DEV_EMAIL on loopback only without a deployed GitHub client ID", () => {
     const local = { DEV_EMAIL: "dev@example.com" };
-    const at = (url: string) => new Request(url);
-    expect(devEmail(at("http://127.0.0.1:8787/mcp"), local)).toBe("dev@example.com");
-    expect(devEmail(at("http://localhost:8787/"), local)).toBe("dev@example.com");
-    expect(devEmail(at("https://things.example.com/mcp"), local)).toBeUndefined();
+    expect(devEmail(new Request("http://127.0.0.1:8787/mcp"), local)).toBe("dev@example.com");
+    expect(devEmail(new Request("http://localhost:8787/"), local)).toBe("dev@example.com");
+    expect(devEmail(new Request("https://things.example/mcp"), local)).toBeUndefined();
     expect(
-      devEmail(at("http://127.0.0.1:8787/mcp"), { ...local, ACCESS_AUD: "aud" }),
-    ).toBeUndefined();
-    expect(
-      devEmail(at("http://127.0.0.1:8787/mcp"), {
+      devEmail(new Request("http://127.0.0.1:8787/mcp"), {
         ...local,
-        ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+        GITHUB_CLIENT_ID: "deployed",
       }),
     ).toBeUndefined();
   });
@@ -156,10 +110,7 @@ describe("projects", () => {
     expect(await listed(md)).toContainEqual({ project: "things", aliases: ["t"] });
 
     const redirect = async (path: string) => {
-      const response = await SELF.fetch(`${origin}${path}`, {
-        redirect: "manual",
-        headers: { "cf-access-jwt-assertion": await accessToken(md.browser) },
-      });
+      const response = await request("GET", path, md);
       return { status: response.status, location: response.headers.get("location") };
     };
     expect(await redirect("/t/-/api/meta?x=y")).toEqual({

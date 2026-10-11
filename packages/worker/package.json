@@ -7,6 +7,7 @@
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "~1.2.1",
     "@effect/sql-sqlite-do": "catalog:",
     "@things/core": "workspace:*",
     "@things/server": "workspace:*",
@@ -16,8 +17,8 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.22.0",
     "@cloudflare/workers-types": "^5.20260930.2",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "@types/node": "^26.6.3",
-    "cf": "1.0.0-beta.12",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
     "wrangler": "4.147.0"

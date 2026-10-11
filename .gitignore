@@ -32,6 +32,7 @@ session-*.md
 /packages/worker/.dev.vars
 .cloudflare/
 
-# A hosted deployment's settings are its own; only the example is in source.
+# Public deployment settings are local. Keep retired ignored JSON files ignored.
+/.env.cloudflare
 /packages/worker/deployments/*
-!/packages/worker/deployments/example.json
+/.wrangler/

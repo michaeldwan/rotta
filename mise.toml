@@ -141,19 +141,13 @@ depends = ["web-build"]
 run = "./scripts/worker-demo"
 
 [tasks."worker-deploy"]
-description = "Deploy the Cloudflare Worker for packages/worker/deployments/<name>.json (cf deploy --mode <name>): mise run worker-deploy -- <name> [--dry-run]. Needs cf's login to the account, and the file's teamDomain and aud, which worker-access prints"
+description = "Deploy from root .env.cloudflare or shell env: mise run worker-deploy [-- --dry-run|--bootstrap]. For a new Worker, --bootstrap creates a guarded 503 placeholder before setting secrets. cf provisions OAuth KV and preserves secrets; --dry-run only builds"
 depends = ["web-build"]
-dir = "packages/worker"
-run = "pnpm exec cf deploy --mode"
+run = "node packages/worker/scripts/deploy.ts"
 
 [tasks."worker-import"]
-description = "Load a project from a backup snapshot into a hosted things: mise run worker-import -- <snapshot.db> <server> <project>. Signs in through Cloudflare Access with cloudflared, in a browser when it has no current token; a loopback server (cf dev) needs none"
-tools = { cloudflared = "2026.7.3" }
+description = "Load a project from a backup snapshot into a hosted things: mise run worker-import -- <snapshot.db> <server> <project>. Signs in through the Worker in a browser with OAuth; a loopback server (cf dev) needs none"
 run = "node packages/worker/scripts/import.ts"
-
-[tasks."worker-access"]
-description = "Apply a deployment's settings file (packages/worker/deployments/<name>.json) to Cloudflare Access with cf: the GitHub identity provider, the Allow policy and the application with Managed OAuth. A dry run unless --apply. Needs cf's login to the account, and THINGS_GITHUB_CLIENT_SECRET when the identity provider is created or its client ID changes"
-run = "node packages/worker/scripts/access.ts"
 
 [tasks.test]
 description = "Run all tests: the TS packages, the workerd tests, the Worker, the web frontend, and the MCP suite against both hosts"
@@ -166,15 +160,15 @@ run = "pnpm --recursive run typecheck"
 [tasks.lint]
 description = "Lint (oxlint) and typecheck the TS workspace"
 depends = ["typecheck"]
-run = "pnpm exec oxlint --deny-warnings packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxlint --deny-warnings cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
-run = "pnpm exec oxfmt packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt-check]
 description = "Check the TS workspace's formatting (oxfmt) without writing changes"
-run = "pnpm exec oxfmt --check packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt --check cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"

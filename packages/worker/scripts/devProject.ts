@@ -4,20 +4,16 @@
 //
 //   node packages/worker/scripts/devProject.ts <dir> [--inspector-port <port>] [NAME=value ...]
 //
-// `cf dev` passes wrangler only --port, --host, --mode and --local, and
-// wrangler keeps the Worker's local state in .wrangler/state and reads its
-// variables from .dev.vars, both beside cloudflare.config.ts. So a server that
-// needs its own (each test file's in tests/mcp/hosted.ts, worker-demo's) runs
-// in a directory like this one: its cloudflare.config.ts and wrangler.config.ts
-// are packages/worker's, its src/ and node_modules/ link to packages/worker's,
-// and its .dev.vars holds the given variables, which replace the config's
-// values of the same names. `cf dev --port <port>` run in <dir> serves it.
+// Wrangler reads .dev.vars and keeps local state beside the scratch config.
+// The wrapper always selects test mode, regardless of inherited deployment or
+// AI variables. Entrypoints are absolute; dependencies link to this workspace.
 // <dir> is created when missing, and these files replace any already there.
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const worker = fileURLToPath(new URL("..", import.meta.url));
+const repository = fileURLToPath(new URL("../../..", import.meta.url));
 
 /** A `.dev.vars` line, the value quoted so dotenv reads it back unchanged. */
 const devVar = (name: string, value: string) => {
@@ -63,7 +59,7 @@ await writeFile(
 );
 await writeFile(
   join(root, "cloudflare.config.ts"),
-  `export { default } from ${JSON.stringify(join(worker, "cloudflare.config.ts"))};\n`,
+  `import config from ${JSON.stringify(join(repository, "cloudflare.config.ts"))};\nexport default { worker: () => config.worker({ mode: "test", isPreview: false }) };\n`,
 );
 // The build runs in packages/worker, where its command's script is.
 await writeFile(

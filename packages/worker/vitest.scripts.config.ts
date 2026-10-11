@@ -1,5 +1,5 @@
 // The Node scripts' tests (scripts/test), on Node rather than in workerd:
-// they run scripts/access.ts and the cf CLI as processes.
+// they exercise import sign-in and run the cf CLI as processes.
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({

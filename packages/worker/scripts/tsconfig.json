@@ -4,11 +4,12 @@
     "types": ["node"]
   },
   "include": [
-    "access.ts",
-    "cf.ts",
-    "settings.ts",
+    "*.ts",
     "test",
+    "../../../cloudflare.config.ts",
+    "../../../wrangler.config.ts",
     "../cloudflare.config.ts",
+    "../wrangler.config.ts",
     "../vitest.scripts.config.ts"
   ]
 }

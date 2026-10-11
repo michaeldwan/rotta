@@ -86,13 +86,13 @@ Never run its `service` commands against the real launchd domain. The installer
 refuses an unrelated `things` or a symlink; it doesn't preserve another binary
 under a second name.
 
-**Access settings change a real Cloudflare account.** `mise run worker-access`
-reads the account cf is signed in to, and with `--apply` writes it. Ask md
-before running it against his account; test it with its fake API
-(`packages/worker/scripts/test`), never a real account. Likewise
-`mise run worker-deploy` deploys to that account (`-- <name> --dry-run` only
-builds), and `mise run worker-import` writes a deployed server's project
-unless its server is on loopback.
+**Deployment and secrets change a real Cloudflare account.** Ask md before
+running `mise run worker-deploy` (including `--bootstrap`) or `cf workers
+secrets update` against his account. `worker-deploy -- --dry-run` and `--bootstrap --dry-run` only
+build and touch no account; the bootstrap refusal is tested with a fake
+command runner in `packages/worker/scripts/test`, never a real account.
+`mise run worker-import` writes a deployed server's project unless its server
+is on loopback.
 
 ## Development loops
 
@@ -195,10 +195,22 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 - `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
 - `packages/worker/` (`@things/worker`) -- the Cloudflare host: a
   Worker, a SQLite Durable Object per project serving `@things/server`, and a
-  Directory object running the core directory. Cloudflare Access is its only
-  source of identity.
-  It's declared in `cloudflare.config.ts` and served by `cf` (a pinned dev
-  dependency). `mise run worker-dev` serves it with `cf dev`; `mise run worker-demo`
+  Directory object running the core directory. GitHub sign-in matches verified
+  emails against PEOPLE. OAuth bearer tokens protect MCP and import; signed,
+  sliding 30-day cookies protect the dashboard and WebSocket. DEV_EMAIL only
+  works on loopback without a deployed GitHub client ID.
+  It's declared in root `cloudflare.config.ts`, with four required public inputs
+  from root `.env.cloudflare` or shell env: `THINGS_WORKER_NAME`, `THINGS_DOMAIN`,
+  `GITHUB_CLIENT_ID`, and `PEOPLE` as `[{name,email}]`. Shell values win, including
+  blanks, which fail validation. Never read a user's env file into agent output;
+  secrets belong only in Cloudflare bindings. Keep retired ignored deployment
+  JSON untouched; setup is in `docs/CLOUDFLARE.md`.
+  Root `cf` and Wrangler are pinned dev dependencies. `worker-deploy` takes no
+  name argument and selects deploy/bootstrap modes. Local development uses the
+  package wrapper and `.dev.vars`; test wrappers force test mode. Neither loads
+  `.env.cloudflare`, hosted identity or secrets. Only explicit `THINGS_DEV_AI=1`
+  in worker-dev enables account-backed AI; tests ignore it.
+  `mise run worker-dev` serves it with `cf dev`; `mise run worker-demo`
   serves it on `storage/worker-demo` with a copy of the things project's newest
   backup. Both use local state only.
 - `tests/workerd/` -- the core on Durable Object SQLite, as backend test

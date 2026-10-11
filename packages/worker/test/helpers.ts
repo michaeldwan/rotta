@@ -1,6 +1,5 @@
 // Requests to the Worker as the tests send them: through its own fetch handler
-// (SELF), as from Cloudflare's edge, signed in through a test-signed Access
-// token.
+// (SELF), signed in through the stubbed GitHub flow.
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { migrations } from "@things/core";
 import { runInDurableObject, SELF } from "cloudflare:test";
@@ -10,48 +9,20 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import { expect } from "vitest";
 import type { Snapshot } from "../src/snapshot.ts";
 
-export const origin = "https://things.example";
+import { signIn, origin } from "./signIn.ts";
+export { origin } from "./signIn.ts";
 
-export const base64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-export const encode = (value: unknown) =>
-  base64url(new TextEncoder().encode(JSON.stringify(value)));
-
-/** An Access token for `email`, signed with the test key unless `key` replaces it. */
-export const accessToken = async (
-  email: string,
-  claims: Record<string, unknown> = {},
-  key: JsonWebKey & { kid?: string } = JSON.parse(env.TEST_ACCESS_KEY),
-) => {
-  const now = Math.floor(Date.now() / 1000);
-  const head = encode({ alg: "RS256", kid: key.kid ?? "test-key", typ: "JWT" });
-  const body = encode({
-    aud: ["test-aud"],
-    iss: "https://team.cloudflareaccess.com",
-    email,
-    iat: now,
-    exp: now + 600,
-    ...claims,
-  });
-  const signer = await crypto.subtle.importKey(
-    "jwk",
-    key,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    signer,
-    new TextEncoder().encode(`${head}.${body}`),
-  );
-  return `${head}.${body}.${base64url(new Uint8Array(signature))}`;
+const credentials = new Map<string, Awaited<ReturnType<typeof signIn>>>();
+const signedIn = async (email: string) => {
+  let auth = credentials.get(email);
+  if (auth === undefined) {
+    auth = await signIn(email);
+    credentials.set(email, auth);
+  }
+  return auth;
 };
 
-/** Whom a request is signed in as: an Access token for `browser`, or none. */
+/** Whom a request signs in as through GitHub, or none. */
 export type Auth = { readonly browser: string } | undefined;
 
 export const request = async (
@@ -61,10 +32,20 @@ export const request = async (
   body?: unknown,
   headers: Record<string, string> = {},
 ) => {
+  const login = auth === undefined ? undefined : await signedIn(auth.browser);
   const authorization: Record<string, string> =
-    auth === undefined ? {} : { "cf-access-jwt-assertion": await accessToken(auth.browser) };
+    login === undefined
+      ? {}
+      : path === "/mcp" || path === "/_/import"
+        ? { authorization: `Bearer ${login.access_token}` }
+        : {
+            cookie: [...login.browser.cookies]
+              .map(([name, value]) => `${name}=${value}`)
+              .join("; "),
+          };
   return SELF.fetch(`${origin}${path}`, {
     method,
+    redirect: "manual",
     headers: {
       ...authorization,
       ...(body === undefined ? {} : { "content-type": "application/json" }),

@@ -13,15 +13,11 @@ declare global {
 }
 
 export interface Env {
-  /** Cloudflare Access's team domain, `<team>.cloudflareaccess.com`. */
-  readonly ACCESS_TEAM_DOMAIN?: string;
-  /** The Access application's AUD tag, which its tokens must carry. */
-  readonly ACCESS_AUD?: string;
-  /**
-   * The Access signing keys as a JWKS, in place of fetching the team's: for
-   * tests, which sign their own tokens.
-   */
-  readonly ACCESS_JWKS?: string;
+  readonly GITHUB_CLIENT_ID?: string;
+  readonly OAUTH_ORIGIN?: string;
+  readonly OAUTH_KV: KVNamespace;
+  readonly GITHUB_CLIENT_SECRET: string;
+  readonly COOKIE_SECRET: string;
   /** Local development only: whose a loopback request without credentials is. */
   readonly DEV_EMAIL?: string;
   /**

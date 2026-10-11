@@ -13,7 +13,11 @@ declare namespace Cloudflare {
       >;
     };
     readonly SUMMARY_MODEL: string;
-    /** The private half of the test Access signing key, as a JWK with its `kid`. */
-    readonly TEST_ACCESS_KEY: string;
+    readonly GITHUB_CLIENT_ID: string;
+    readonly OAUTH_ORIGIN: string;
+    readonly OAUTH_KV: KVNamespace;
+    readonly GITHUB_CLIENT_SECRET: string;
+    readonly COOKIE_SECRET: string;
+    readonly PEOPLE: string;
   }
 }
