@@ -145,10 +145,6 @@ description = "Deploy from root .env.cloudflare or shell env: mise run worker-de
 depends = ["web-build"]
 run = "node packages/worker/scripts/deploy.ts"
 
-[tasks."worker-import"]
-description = "Load a project from a backup snapshot into a hosted things: mise run worker-import -- <snapshot.db> <server> <project>. Signs in through the Worker in a browser with OAuth; a loopback server (cf dev) needs none"
-run = "node packages/worker/scripts/import.ts"
-
 [tasks.test]
 description = "Run all tests: the TS packages, the workerd tests, the Worker, the web frontend, and the MCP suite against both hosts"
 depends = ["test:packages", "test:workerd", "test:worker", "web-test", "test:mcp", "test:mcp:hosted"]

@@ -58,7 +58,8 @@ The installed `~/bin/things` serves the live store on port 7720 under the
 `~/.config/things`. One project is one database in `projects/`; backups are in
 `backups/<project>/`. A slash in a project name becomes `+` in both file paths.
 `directory.db` holds the store's users, projects and aliases; its backups are in
-`backups/@directory/`.
+`backups/@directory/`. `backups/@hosted/<project>/` holds the hosted rows a
+`things push --replace` replaced.
 
 The build fixes the CLI's environment (`packages/cli/src/environment.ts`),
 which picks the store without `--dir`. A release build, or one compiled with
@@ -91,8 +92,13 @@ running `mise run worker-deploy` (including `--bootstrap`) or `cf workers
 secrets update` against his account. `worker-deploy -- --dry-run` and `--bootstrap --dry-run` only
 build and touch no account; the bootstrap refusal is tested with a fake
 command runner in `packages/worker/scripts/test`, never a real account.
-`mise run worker-import` writes a deployed server's project unless its server
-is on loopback.
+
+**`things push` and `things pull` write a real project.** A push creates a
+project on the server it names, or with `--replace` replaces one. A pull
+creates a local project, or with `--replace` replaces one's rows. Neither
+command runs against the live store or a deployed server without md's go.
+Verify them with `--dir` on a scratch store and a Worker under `cf dev` on
+loopback, which needs no sign-in.
 
 ## Development loops
 
@@ -176,11 +182,15 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 - `packages/core/` -- runtime-agnostic Effect operations, tool input/output
   schemas, the model, migrations and derived SQL views. Host services provide
   `SqlClient`, `Clock`, `IdCounter`, `Caller` and configuration where needed.
+  `src/snapshot.ts` reads a project's rows and loads them into another
+  database, for `things push`, `things pull` and the Worker's export and
+  import.
 - `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- CLI host using `@effect/sql-sqlite-node` over `node:sqlite`
   (`@effect/sql-sqlite-bun` under bun): store directories, serve, backups,
-  legacy import and compiling.
+  legacy import, push and pull (`src/transfer.ts`, with browser sign-in in
+  `src/signIn.ts`) and compiling.
 - `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
   `dist/assets.js`, the `@things/web/assets` module of the built files, which
   the CLI serves from and a compiled things carries.
@@ -196,7 +206,8 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 - `packages/worker/` (`@things/worker`) -- the Cloudflare host: a
   Worker, a SQLite Durable Object per project serving `@things/server`, and a
   Directory object running the core directory. GitHub sign-in matches verified
-  emails against PEOPLE. OAuth bearer tokens protect MCP and import; signed,
+  emails against PEOPLE. OAuth bearer tokens protect MCP, `GET /_/export` and
+  `POST /_/import`, which copy a whole project out and in; signed,
   sliding 30-day cookies protect the dashboard and WebSocket. DEV_EMAIL only
   works on loopback without a deployed GitHub client ID.
   It's declared in root `cloudflare.config.ts`, with four required public inputs
@@ -212,7 +223,8 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
   in worker-dev enables account-backed AI; tests ignore it.
   `mise run worker-dev` serves it with `cf dev`; `mise run worker-demo`
   serves it on `storage/worker-demo` with a copy of the things project's newest
-  backup. Both use local state only.
+  backup, loaded by `things push --snapshot` from source. Both use local state
+  only.
 - `tests/workerd/` -- the core on Durable Object SQLite, as backend test
   support.
 
@@ -220,7 +232,8 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 
 Core behavior belongs in `packages/core/test/`, directly against the operation
 or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,
-and CLI process coverage in `packages/cli/test/` for serve, backup or import.
+and CLI process coverage in `packages/cli/test/` for serve, backup, import,
+push or pull.
 Shared core cases run on Node SQLite and workerd; use `@things/core/testing` for
 the common frontier fixture. IDs are opaque results in integration tests --
 pass them back rather than pinning their format. Don't snapshot error prose or

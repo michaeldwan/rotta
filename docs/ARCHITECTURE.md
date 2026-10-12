@@ -36,8 +36,9 @@ the agent.
   the deployment's people. A non-person gets a 403 page listing GitHub's
   verified addresses, with no session or grant. The Worker registers a person
   as a directory user on their first authenticated request. OAuth bearer
-  tokens protect `/mcp` and `/_/import`; a signed `__Host-things-session`
-  cookie protects the dashboard and its WebSocket. Sessions last 30 days and
+  tokens protect `/mcp`, `/_/export` and `/_/import`; a signed
+  `__Host-things-session` cookie protects the dashboard and its WebSocket.
+  Sessions last 30 days and
   slide on each authenticated request. MCP grants expire after 30 days idle,
   extended on refresh. It resolves the project the request names through the `Directory`
   object and hands it to that project's SQLite Durable Object (`Project`,
@@ -57,12 +58,9 @@ the agent.
   Without it nothing is summarized. Anyone signed in reaches every project. A project is created by its first write as
   locally; until then it reads as empty, its reads running on its storage
   migrated in a transaction that is rolled back (`Store.withEmptyDatabase`).
-  `scripts/import.ts` (`mise run worker-import`) creates one from a local
-  backup snapshot the same way. It discovers the Worker\'s OAuth metadata,
-  registers a public client, and opens a browser for sign-in with PKCE and a
-  temporary loopback callback. The import carries a bearer token with the
-  `things` scope and the server origin as its resource. Tokens aren\'t cached;
-  each remote import signs in again. Loopback `cf dev` imports need no sign-in.
+  `POST /_/import` creates one from a snapshot the same way, and
+  `GET /_/export` answers a project's rows as one; `things push` and
+  `things pull` are their clients (see Copying a project between stores).
   The Worker reaches both objects through `ctx.exports`. The MCP suite runs
   against it under `cf dev` with `THINGS_TEST_HOST=workers`
   (`mise run test:mcp:hosted`); tests that read or write a store's files are
@@ -94,6 +92,8 @@ for branch code.
   projects/<project>.db
   backups/<project>/things-<UTC time>-<reason>.db
   backups/@directory/things-<UTC time>-<reason>.db
+  backups/@hosted/<hosted project>/things-<UTC time>-replaced.db
+                            # hosted rows a push --replace replaced
   server.lock
   summary-command/          # empty; the summary command's working directory
 ```
@@ -126,10 +126,16 @@ of them, and renames any project whose file's name changed case. A file
 whose name the directory refuses (one taken by an alias), or one of several
 whose names differ only in case other than the one kept, is left out and
 logged, and the store still opens. `layerStoreDirectory` keeps it open. A project's first
-write, or an import that creates it, registers it before creating its
-database, so a name the directory refuses gets no database; if the database
-then fails to open or the import fails, the registration is removed
-(`Directory.unregisterProject`). A database the directory lacks, such as one
+write, or an import or pull that creates it (`writeProject`), registers it
+before creating its database, so a name the directory refuses gets no
+database; if the database then fails to open, or the import or pull fails,
+the registration is removed (`Directory.unregisterProject`). An import or
+pull builds a new project's database in memory, writes it to a temporary
+file in `projects/` whose name doesn't end in `.db`, and hard-links it to
+the project's path, so the database is there only once it is complete and
+the link fails if a server's first write created one meanwhile. Neither ever
+removes a file at a project's path. A database the
+directory lacks, such as one
 another process created while the server runs, is registered by the server's
 next request that names a project or lists them (`registerDatabases`), unless
 the directory refuses its name; a file renamed in another case meanwhile
@@ -726,6 +732,10 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 - `serve [--dir <store>]` -- foreground daemon, no browser launch.
 - `backup create|list|prune [project] [--dir <store>]`.
 - `import <project> --scope <scope> ... [--dir <store>] <legacy-backup>`.
+- `push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
+  [--dir <store>]` and `pull <project> <server> [--as <name>] [--replace]
+  [--dir <store>]` -- copy a whole project to or from a hosted server (see
+  Copying a project between stores).
 - `alias <project> <alias>` and `unalias <alias> [--dir <store>]` -- add or
   remove an alias in `directory.db` through `openDirectory`, beside a running
   server if there is one.
@@ -733,11 +743,13 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
   LaunchAgent `dev.things.serve` (see below).
 - `--help`, `--version` and command-specific help.
 
-The project arguments of `dash`, `backup` and `import` take an alias, or a
-name in any case: `resolveProjectName` resolves them through `directory.db`,
-when it exists, by the rule the server resolves `X-Things-Project` by. Backup,
-import and alias results are JSON lines on stdout, naming a project by its own
-name. Operational failures print
+The project arguments of `dash`, `backup`, `import` and `push` take an alias,
+or a name in any case: `resolveProjectName` resolves them through
+`directory.db`, when it exists, by the rule the server resolves
+`X-Things-Project` by. Pull resolves its destination the same way, and the
+server resolves the hosted project it names. Backup, import, push, pull and
+alias results are JSON lines on stdout, naming a project by its own name.
+Operational failures print
 messages on stderr and exit nonzero; parser/help output belongs to effect/cli.
 There's no graph-command CLI or CLI prime surface.
 
@@ -788,7 +800,9 @@ launchctl calls recorded.
 
 `backup.ts` uses `VACUUM INTO` through a read-only source connection to make
 self-contained consistent snapshots while a server writes. Filename reasons
-are `manual`, `periodic` and `premigrate`. Listing reads directories, not
+are `manual`, `periodic`, `premigrate` and `prepull`: `things push` takes a
+`manual` one to send, and `things pull --replace` a `prepull` one of the rows
+it replaces. Listing reads directories, not
 databases. Per-project commands use `backups/<project>/`; list and prune still
 find backups after the database is gone. Historical legacy backups stored as
 files directly under `backups/` are ignored, never pruned by TS project policy.
@@ -796,12 +810,18 @@ The directory's backups are in `backups/@directory/`; no project's file name
 has an `@`, so they're never listed as a project's. Every command and the
 periodic check take in the directory when no project is named, and print its
 backups with `directory: true` in place of `project`.
+`backups/@hosted/<hosted project>/` holds the hosted rows each
+`things push --replace` replaced, one project database per replace, named
+`things-<UTC time>-replaced.db`. No backup command lists or prunes them.
 
 Manual create snapshots then applies retention. serve checks at start and
 every ten minutes: when the newest periodic snapshot is more than two hours
-old or absent, it takes one, then prunes. All reasons share retention: keep
-every snapshot younger than 24 hours, then the newest per UTC day while younger
-than 72 hours; delete the rest.
+old or absent, it takes one, then prunes. Every reason but `prepull` shares
+retention: keep every snapshot younger than 24 hours, then the newest per UTC
+day while younger than 72 hours; delete the rest. Retention never deletes what
+a replace saved: a `prepull` backup takes no part in it, neither deleted nor
+the one kept for its day, and nothing prunes `backups/@hosted/`. Both stay
+until someone deletes them.
 
 A startup backup failure stops serve. A runtime failure is logged, retried on
 the next check and exposed through `/_/status`, where the directory's entry has
@@ -811,7 +831,9 @@ failed pre-migration backup
 prevents that project from being migrated or served.
 
 For recovery, stop the server and any supervisor that would restart it. Choose
-a snapshot, replace only that project's database, remove its old `-wal` and
+a snapshot, keeping in mind that a `prepull` one holds the rows a pull
+replaced, not the rows the project had after it. Replace only that project's
+database, remove its old `-wal` and
 `-shm` sidecars, then restart the authorized build. Sidecars belong to the old
 database and mustn't accompany a replacement. There's no restore command;
 exercise recovery on a scratch copy before changing real data.
@@ -842,6 +864,88 @@ destination database if it fails. It can run beside serve on the destination.
 Use an isolated destination for verification; never rename a live database to
 get around the snapshot-only boundary.
 
+## Copying a project between stores
+
+`things push` and `things pull` (`packages/cli/src/transfer.ts`) copy a whole
+project between a local store and a hosted server. Every project row moves as
+it is, ids kept, and nothing is merged. Aliases are the directory's, so they
+stay behind. The copy takes the source project's own name unless `--as` names
+it.
+
+`packages/core/src/snapshot.ts` holds the reading and loading, for every host.
+`readSnapshot` reads a project database into a `Snapshot`: the migrations the
+database has run, each project table's rows, and SQLite's comment and stamp
+sequences, so a copy never reuses a deleted row's id. `loadSnapshot` makes a migrated
+database's rows the snapshot's in one transaction. `snapshotState` is a
+SHA-256 over a snapshot's migrations, sequences and rows. All three run on
+node:sqlite, bun:sqlite and Durable Object SQLite. A load is refused, writing
+nothing, when the database has things and the load names no state to replace,
+when the snapshot was taken at other migrations or has a table that isn't a
+project's, and when its rows don't load or leave no usable id counter.
+
+The Worker answers two routes from it, each through the project's `Project`
+object (`exportSnapshot`, `importSnapshot`):
+
+| Method and route | Response |
+|---|---|
+| `GET /_/export?project=<name>` | `{project, state, snapshot}`: the project's own name, its rows and their state |
+| `POST /_/import` | takes `{project, snapshot, replace?}`, creates the project when it's new and answers `{project, imported}`, the row count per table |
+
+One Workers RPC call carries the whole snapshot, so a project that serializes
+to more than the RPC limit, 32 MiB, answers 413. So does an import whose
+`Content-Length` is over 64 MiB, twice that, before its body is read. A refusal is
+`{error, code, detail?}`; the header of `packages/worker/src/worker.ts` lists
+each route's codes.
+
+Push sends a `manual` backup it takes with `createBackups`, or the file
+`--snapshot` names, read through a read-only connection. It never opens or
+migrates the local project. A `--snapshot` file whose SQLite header says WAL
+mode is refused as a live database: a project database is in WAL from the
+first time a server or a command opens it, and `VACUUM INTO` writes a backup
+in rollback-journal mode. A project database that pull or import has just
+created, and nothing has opened, is still in rollback-journal mode and is
+accepted like a backup: nothing is writing it. Pull loads
+the export through `writeProject`: into a project's database in place, on a
+connection of its own, so it works while serve has the database open, or
+into a new database that is put in place complete.
+
+A destination that has things is refused unless `--replace`. A replace saves
+the destination's rows, then names the state of the rows it saved, and the
+load replaces the rows only if the destination is still in that state. So a
+write that lands between the save and the replace refuses the run, and the
+save holds exactly the rows that were replaced.
+
+- `push --replace` exports the hosted project and writes its rows as a
+  project database under `backups/@hosted/<hosted project>/` (`saveHosted`).
+  It reads the file back and compares its state with the export's before it
+  sends the import. `push --snapshot <file> --replace` sends the file back.
+- `pull --replace` backs the local project up with reason `prepull`
+  (`saveProject`) and loads with that backup's state.
+
+A save that itself fails or is interrupted removes its file
+(`removingUnlessSaved`). After that `settlingSave` settles the file for both
+commands, from how the replace says it left the destination's rows:
+unchanged, because it was refused or never began, and the file is removed;
+or unknown, because the request or the load failed, timed out, was
+interrupted, or the server answered 200 with a body that isn't an import's
+result, and the file is kept and the message says where it is.
+
+Both ends must have run the same migrations. The refusal names the end that
+is behind and what brings it up to date.
+
+A server off loopback must be https. `signIn.ts` discovers the Worker's OAuth
+metadata, registers a public client, and opens a browser for sign-in with
+PKCE and a temporary loopback callback. Each request carries a bearer token
+with the `things` scope and the server origin as its resource. No token is
+stored, so every run signs in again. A loopback server (`cf dev`) needs no
+sign-in. A request the server doesn't answer within ten minutes is given up
+on, and a redirect isn't followed.
+
+`packages/cli/test/transfer.test.ts` runs both commands against a loopback
+stand-in for the server, `signIn.test.ts` runs the sign-in against a fake
+OAuth server, and `tests/mcp/push-pull.test.ts` runs them against the Worker
+under `cf dev`.
+
 ## Hosted deployment settings
 
 Root `cloudflare.config.ts` declares the Worker. Its four required public
@@ -856,11 +960,11 @@ stable -- it owns the existing Durable Object namespaces.
 
 `@cloudflare/workers-oauth-provider` 1.2.x serves authorization-server
 discovery, DCR, CIMD, token exchange and refresh. The canonical protected
-resource is the origin, so one grant can cover both `/mcp` and `/_/import`;
-metadata is available at `/.well-known/oauth-protected-resource` and
+resource is the origin, so one grant covers `/mcp`, `/_/export` and
+`/_/import`; metadata is available at `/.well-known/oauth-protected-resource` and
 `/.well-known/oauth-protected-resource/mcp`. Missing, bad, expired or foreign
 bearer tokens get a 401 challenge naming that metadata and the required
-`things` scope. Both routes check the token's approved scope and return an
+`things` scope. All three routes check the token's approved scope and return an
 OAuth `insufficient_scope` challenge when `things` is missing. An authorization
 request omitting `scope` is granted `things`. Dashboard cookies don't
 authenticate those bearer routes.

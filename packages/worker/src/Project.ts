@@ -17,14 +17,22 @@
 // does, after registering the project in the Directory object. Until then the
 // project reads as empty: a read runs on the storage migrated inside a
 // transaction that is rolled back, which leaves nothing behind.
+//
+// The Worker copies a whole project in and out through `exportSnapshot` and
+// `importSnapshot`, each one RPC call carrying every row, which bounds the
+// size of a project it can copy (`carrying` in worker.ts).
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import {
   CommitListener,
   Directory,
   generateQueuedSummaries,
   IdCounter,
+  loadSnapshot,
   migrate,
-  migrations,
+  readSnapshot,
+  snapshotState,
+  type Snapshot,
+  type SnapshotRefused,
 } from "@things/core";
 import {
   isCrossSite,
@@ -39,7 +47,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { appHandler, failure, readConfig, version } from "./app.ts";
 import { hostedDirectory, refused, type Refused } from "./Directory.ts";
 import type { Env } from "./env.ts";
-import { fromSnapshotValue, snapshotTables, type Snapshot } from "./snapshot.ts";
 import { layerWorkersAiSummaries } from "./summaries.ts";
 
 /**
@@ -96,17 +103,32 @@ const onEmptyStorage = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient | 
     return yield* exit as Exit.Exit<A, E>;
   });
 
-/** This build's migrations as `<id>_<name>`, by id: what an imported snapshot's must be. */
-const buildMigrations = Object.keys(migrations)
-  .map((key) => {
-    const [id, ...name] = key.split("_");
-    return [Number(id), name.join("_")] as const;
-  })
-  .toSorted(([a], [b]) => a - b)
-  .map(([id, name]) => `${id}_${name}`);
-
-/** Why an import into a project was refused once the import began. */
-class ImportRefused extends Data.TaggedError("ImportRefused")<{ readonly refused: Refused }> {}
+/** The refusal the Worker answers for a snapshot a project didn't load. */
+const importRefusal = (project: string, error: SnapshotRefused): Refused => {
+  switch (error.reason) {
+    case "invalid":
+      return refused(400, "validation", error.message);
+    case "has_things":
+      return refused(
+        409,
+        error.reason,
+        `project ${project} already has things; an import replaces them only when "replace" names the state an export returned`,
+      );
+    case "changed":
+      return refused(
+        409,
+        error.reason,
+        `project ${project} has changed since the export "replace" names; export it again`,
+      );
+    case "migrations_differ":
+      return refused(409, error.reason, error.message, {
+        behind: error.behind,
+        migrations: error.destination,
+      });
+    case "unknown_tables":
+      return refused(409, error.reason, error.message);
+  }
+};
 
 type Client = SqlClient.SqlClient | IdCounter;
 type Database = Client | CommitListener;
@@ -143,29 +165,42 @@ export class Project extends DurableObject<Env> {
   }
 
   /**
-   * Loads a project's rows from a local database's snapshot, in one
-   * transaction: what moves a project from a local store to this one. Like a
-   * first write, it registers the project in the directory before creating
-   * its database, and removes the registration again when it registered it
-   * and the import fails. Refused unless the snapshot was taken at the
-   * migrations this build runs, so every row lands in the columns it was read
-   * from, and the project has no things yet.
+   * The project's rows as a snapshot, read in one transaction, with their
+   * state (`snapshotState`): what a replacing import names to say which rows
+   * it replaces. The database is migrated first, as for any request, so the
+   * snapshot is at this build's migrations. Refused for a project with no
+   * database, which this doesn't create.
    */
-  async importSnapshot(snapshot: Snapshot): Promise<Record<string, number> | Refused> {
-    const project = this.#project;
-    const theirs = snapshot.migrations.map(([id, name]) => `${id}_${name}`);
-    if (buildMigrations.join() !== theirs.join()) {
-      return refused(
-        409,
-        "conflict",
-        `the snapshot's migrations (${theirs.join(", ")}) aren't this build's (${buildMigrations.join(", ")})`,
-      );
-    }
-    const unknown = Object.keys(snapshot.tables).filter(
-      (table) => !(snapshotTables as ReadonlyArray<string>).includes(table),
+  async exportSnapshot(): Promise<
+    { readonly state: string; readonly snapshot: Snapshot } | Refused
+  > {
+    if (!this.#hasDatabase()) return refused(404, "not_found", `no project ${this.#project}`);
+    const snapshot = await Effect.runPromise(
+      Effect.provideContext(readSnapshot, await this.#open()),
     );
-    if (unknown.length > 0) {
-      return refused(409, "conflict", `the snapshot has unknown tables: ${unknown.join(", ")}`);
+    return { state: snapshotState(snapshot), snapshot };
+  }
+
+  /**
+   * Makes the project's rows a snapshot's, in one transaction
+   * (`loadSnapshot`): what moves a project from a local store to this one.
+   * Like a first write, it registers the project in the directory before
+   * creating its database, and removes the registration again when it
+   * registered it and the import doesn't load, however it ends. Refused
+   * unless the snapshot was taken at the migrations this build runs.
+   *
+   * Without `replace` the project must have no things yet. With it, `replace`
+   * is the state an export returned: the project's rows are replaced when
+   * they are still in that state, and the import is refused when they have
+   * changed since, or when the project has no database to replace.
+   */
+  async importSnapshot(
+    snapshot: Snapshot,
+    replace?: string | undefined,
+  ): Promise<Record<string, number> | Refused> {
+    const project = this.#project;
+    if (replace !== undefined && !this.#hasDatabase()) {
+      return refused(404, "not_found", `no project ${project} to replace`);
     }
     const registration = await Effect.runPromise(Effect.result(registerProject(project)));
     if (registration._tag === "Failure") {
@@ -177,72 +212,32 @@ export class Project extends DurableObject<Env> {
         `can't create project ${JSON.stringify(project)}: ${error.message}`,
       );
     }
-    const storage = this.ctx.storage;
     const load = Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      return yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* migrate;
-          if (storage.sql.exec("SELECT 1 FROM things LIMIT 1").toArray().length > 0) {
-            return yield* new ImportRefused({
-              refused: refused(
-                409,
-                "conflict",
-                `project ${project} already has things; import only into a new project`,
-              ),
-            });
-          }
-          return yield* Effect.try({
-            try: () => {
-              const counts: Record<string, number> = {};
-              // A new project's database already holds its counters' first
-              // rows, which a snapshot with counters replaces.
-              if (snapshot.tables["counters"] !== undefined)
-                storage.sql.exec("DELETE FROM counters");
-              for (const table of snapshotTables) {
-                const data = snapshot.tables[table];
-                if (data === undefined) continue;
-                const columns = data.columns
-                  .map((column) => `"${column.replaceAll('"', '""')}"`)
-                  .join(", ");
-                const marks = data.columns.map(() => "?").join(", ");
-                const insert = `INSERT INTO ${table} (${columns}) VALUES (${marks})`;
-                for (const row of data.rows)
-                  storage.sql.exec(insert, ...row.map(fromSnapshotValue));
-                counts[table] = data.rows.length;
-              }
-              return counts;
-            },
-            // A row the schema refuses, or a table without columns: the
-            // snapshot is what's wrong.
-            catch: (error) =>
-              new ImportRefused({
-                refused: refused(
-                  400,
-                  "validation",
-                  `the snapshot doesn't load: ${error instanceof Error ? error.message : String(error)}`,
-                ),
-              }),
-          });
-        }),
-      );
+      return yield* sql.withTransaction(Effect.andThen(migrate, loadSnapshot(snapshot, replace)));
     });
-    const loaded = await Effect.runPromise(
-      Effect.result(Effect.provideContext(load, await this.#openClient())),
-    );
-    if (loaded._tag === "Success") {
-      this.#committed();
-      return loaded.success;
+    try {
+      const loaded = await Effect.runPromise(
+        Effect.result(Effect.provideContext(load, await this.#openClient())),
+      );
+      if (loaded._tag === "Success") {
+        this.#committed();
+        return loaded.success;
+      }
+      const error = loaded.failure;
+      if (error._tag !== "SnapshotRefused") {
+        throw new Error(`import into ${project}: ${String(error)}`, { cause: error });
+      }
+      return importRefusal(project, error);
+    } finally {
+      // Refused, failed or died, the transaction rolled back, so a project
+      // this import registered has no database: it isn't one. Unless a first
+      // write, landing while this import waited on the directory, created
+      // the database since.
+      if (registration.success.registered && !this.#hasDatabase()) {
+        await Effect.runPromise(Effect.ignore(hostedDirectory.unregisterProject(project)));
+      }
     }
-    // The transaction rolled back, so a project this import registered has
-    // no database: it isn't one. Unless a first write, landing while this
-    // import waited on the directory, created the database since.
-    if (registration.success.registered && !this.#hasDatabase()) {
-      await Effect.runPromise(Effect.ignore(hostedDirectory.unregisterProject(project)));
-    }
-    const error = loaded.failure;
-    if (error._tag === "ImportRefused") return error.refused;
-    throw new Error(`import into ${project}: ${String(error)}`, { cause: error });
   }
 
   override fetch(request: Request): Promise<Response> {

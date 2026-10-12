@@ -2,6 +2,7 @@
 // as a list of the top-level names its result items have, which its input
 // schema lists; omitted, the read returns its default view. Writes take no
 // `fields` and return their default view.
+import { isObject } from "./isObject.ts";
 
 /** What a result is narrowed to: every field, or the named ones. */
 export type Selector =
@@ -129,9 +130,6 @@ export const selects = (selector: Selector, name: string) =>
   selector.all || selector.names.includes(name);
 
 type Json = Record<string, unknown>;
-
-const isObject = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The key order every result is written in: the leading keys an agent scans

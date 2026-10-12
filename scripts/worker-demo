@@ -6,12 +6,12 @@
 # It starts the Worker under cf dev on fresh local state in
 # storage/worker-demo (no Cloudflare account, nothing deployed), signs every
 # loopback request in as $USER (DEV_EMAIL, and PEOPLE naming it), creates the
-# project things by loading it from a copy of the snapshot (by default the
-# newest backup of the things project in $THINGS_DIR or ~/.config/things,
-# never a live database), and prints how to point the dashboard, Claude Code
-# and pi at it. Ctrl-C stops it. Writes land only in
-# storage/worker-demo, which the next run replaces. THINGS_DEMO_PORT picks
-# another port than 8787.
+# project things by pushing a copy of the snapshot to it with `things push
+# --snapshot` from source (by default the newest backup of the things project
+# in $THINGS_DIR or ~/.config/things, never a live database), and prints how
+# to point the dashboard, Claude Code and pi at it. Ctrl-C stops it. Writes
+# land only in storage/worker-demo, which the next run replaces.
+# THINGS_DEMO_PORT picks another port than 8787.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -70,9 +70,11 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 
-echo "worker-demo: importing $(basename "$snapshot") into $project"
-node "$repo/packages/worker/scripts/import.ts" \
-  "$state/snapshot.db" "$base" "$project"
+# From source the CLI's store is this checkout's storage/dev unless --dir
+# names another, so the push gets one inside the demo's own directory.
+echo "worker-demo: pushing $(basename "$snapshot") into $project"
+node "$repo/packages/cli/src/main.ts" push "$project" "$base" \
+  --snapshot "$state/snapshot.db" --dir "$state/store"
 
 cat <<EOF
 

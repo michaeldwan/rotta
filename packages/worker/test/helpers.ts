@@ -1,13 +1,13 @@
 // Requests to the Worker as the tests send them: through its own fetch handler
 // (SELF), signed in through the stubbed GitHub flow.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { migrations } from "@things/core";
+import type { Snapshot } from "@things/core";
+import { migrationKeys } from "@things/core/testing";
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { expect } from "vitest";
-import type { Snapshot } from "../src/snapshot.ts";
 
 import { signIn, origin } from "./signIn.ts";
 export { origin } from "./signIn.ts";
@@ -36,7 +36,7 @@ export const request = async (
   const authorization: Record<string, string> =
     login === undefined
       ? {}
-      : path === "/mcp" || path === "/_/import"
+      : path === "/mcp" || path === "/_/import" || path.startsWith("/_/export")
         ? { authorization: `Bearer ${login.access_token}` }
         : {
             cookie: [...login.browser.cookies]
@@ -180,10 +180,7 @@ export const digest = {
 
 /** A snapshot of a project with one plan, #7, whose stored summary is current. */
 export const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
-  migrations: Object.keys(migrations).map((key) => {
-    const [id, ...name] = key.split("_");
-    return [Number(id), name.join("_")] as const;
-  }),
+  migrations: migrationKeys,
   tables: {
     counters: { columns: ["name", "value"], rows: [["things", 7]] },
     actors: { columns: ["id", "user"], rows: [[1, "local"]] },

@@ -1,16 +1,21 @@
 // Backups of one project's database: a directory of self-contained snapshots
 // named `things-<UTC time>-<reason>.db`.
-import { Data, Effect } from "effect";
+import { Data, Effect, Result } from "effect";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { describeCause } from "./describeCause.ts";
 
 /**
- * Why a backup was taken: `manual` by `things backup create`, `periodic` by
- * `things serve`, `premigrate` before migrating a database that existed.
+ * Why a backup was taken: `manual` by `things backup create` and by `things
+ * push` for the rows it sends, `periodic` by `things serve`, `premigrate`
+ * before migrating a database that existed, `prepull` by `things pull
+ * --replace` before it replaces the project's rows. A `prepull` backup is the
+ * only copy of the rows a pull replaced, so retention leaves it alone
+ * (`prune`): it lasts until someone deletes it.
  */
-export type Reason = "manual" | "periodic" | "premigrate";
-const reasons: ReadonlyArray<string> = ["manual", "periodic", "premigrate"];
+export type Reason = "manual" | "periodic" | "premigrate" | "prepull";
+const reasons: ReadonlyArray<string> = ["manual", "periodic", "premigrate", "prepull"];
 
 /** A periodic backup is due when the newest one is older than this. */
 export const interval = 2 * 60 * 60 * 1000;
@@ -45,8 +50,10 @@ export const formatTime = (time: number) => new Date(time).toISOString().replace
 
 const stamp = (time: number) => formatTime(time).replaceAll("-", "").replaceAll(":", "");
 
+const stampedName = (time: number, label: string) => `things-${stamp(time)}-${label}.db`;
+
 /** The file name of a backup taken at `time` for `reason`. */
-export const backupName = (time: number, reason: Reason) => `things-${stamp(time)}-${reason}.db`;
+export const backupName = (time: number, reason: Reason) => stampedName(time, reason);
 
 const namePattern = /^things-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-([a-z]+)\.db$/;
 
@@ -98,11 +105,54 @@ export const list = (backups: string): Effect.Effect<ReadonlyArray<BackupFile>, 
     catch: failure(`backup: read directory ${backups}`),
   });
 
+/** Whether `error`, or what caused it, is SQLite refusing to `VACUUM INTO` a path that exists. */
+const outputExists = (error: unknown) =>
+  describeCause(error).includes("output file already exists");
+
+/**
+ * Writes one database file named `things-<UTC time>-<label>.db` into `folder`,
+ * created if missing, and returns its path and the time in its name.
+ * `vacuumInto` writes the file with `VACUUM INTO`, which makes one
+ * self-contained file in rollback-journal mode whatever its source, and
+ * refuses a path where a database is. A name already taken, by a file there
+ * before or by one another process has written since, moves the time a second
+ * later, up to a minute. A failed write's file is left for whoever reads the
+ * error: this never removes a file, which may be another writer's.
+ */
+export const writeStamped = <E, R>(
+  folder: string,
+  label: string,
+  now: number,
+  vacuumInto: (path: string) => Effect.Effect<unknown, E, R>,
+): Effect.Effect<{ readonly path: string; readonly time: number }, E | BackupError, R> =>
+  Effect.gen(function* () {
+    yield* Effect.try({
+      try: () => mkdirSync(folder, { recursive: true, mode: 0o700 }),
+      catch: failure(`backup: create directory ${folder}`),
+    });
+    for (let offset = 0; offset < 60; offset++) {
+      const time = truncateToSecond(now) + offset * 1000;
+      const path = join(folder, stampedName(time, label));
+      if (existsSync(path)) continue;
+      const written = yield* Effect.result(vacuumInto(path));
+      if (Result.isFailure(written)) {
+        if (outputExists(written.failure)) continue;
+        return yield* Effect.fail(written.failure);
+      }
+      yield* Effect.try({
+        try: () => chmodSync(path, 0o600),
+        catch: failure(`backup: set the mode of ${path}`),
+      });
+      return { path, time };
+    }
+    return yield* new BackupError({ message: `no available timestamped path in ${folder}` });
+  });
+
 /**
  * Snapshots `database` into `backups` with `VACUUM INTO`, which reads one
  * consistent snapshot through its own read-only connection, so it runs beside
- * a server writing the database. A name already taken moves the time a second
- * later, up to a minute.
+ * a server writing the database. The file is named and written by
+ * `writeStamped`.
  */
 export const create = (
   database: string,
@@ -110,34 +160,23 @@ export const create = (
   reason: Reason,
   now: number,
 ): Effect.Effect<BackupFile, BackupError> =>
-  Effect.try({
-    try: () => {
-      if (!existsSync(database)) throw new Error(`no database at ${database}`);
-      mkdirSync(backups, { recursive: true, mode: 0o700 });
-      const source = new DatabaseSync(database, { readOnly: true });
-      try {
-        for (let offset = 0; offset < 60; offset++) {
-          const time = truncateToSecond(now) + offset * 1000;
-          const path = join(backups, backupName(time, reason));
-          if (existsSync(path)) continue;
-          try {
-            source.prepare("VACUUM INTO ?").run(path);
-          } catch (error) {
-            if (error instanceof Error && error.message.includes("output file already exists")) {
-              continue;
-            }
-            throw error;
-          }
-          chmodSync(path, 0o600);
-          return { path, reason, created_at: formatTime(time), size: statSync(path).size };
-        }
-        throw new Error(`no available timestamped path in ${backups}`);
-      } finally {
-        source.close();
-      }
-    },
-    catch: failure(`backup: create in ${backups}`),
-  });
+  Effect.gen(function* () {
+    const wrap = failure(`backup: create in ${backups}`);
+    const source = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          if (!existsSync(database)) throw new Error(`no database at ${database}`);
+          return new DatabaseSync(database, { readOnly: true });
+        },
+        catch: wrap,
+      }),
+      (source) => Effect.sync(() => source.close()),
+    );
+    const { path, time } = yield* writeStamped(backups, reason, now, (path) =>
+      Effect.try({ try: () => source.prepare("VACUUM INTO ?").run(path), catch: (cause) => cause }),
+    ).pipe(Effect.mapError((cause) => (cause instanceof BackupError ? cause : wrap(cause))));
+    return { path, reason, created_at: formatTime(time), size: statSync(path).size };
+  }).pipe(Effect.scoped);
 
 /** Whether a periodic backup is due: none exists, or the newest is older than `interval`. */
 export const due = (backups: string, now: number): Effect.Effect<boolean, BackupError> =>
@@ -148,8 +187,9 @@ export const due = (backups: string, now: number): Effect.Effect<boolean, Backup
 
 /**
  * Applies retention and returns what it deleted, oldest first. It keeps every
- * backup (of any reason) from the last 24 hours, then the newest per UTC day
- * until 72 hours old, and deletes the rest.
+ * backup from the last 24 hours, then the newest per UTC day until 72 hours
+ * old, and deletes the rest. A `prepull` backup takes no part: it is never
+ * deleted, and never the one kept for its day.
  */
 export const prune = (
   backups: string,
@@ -158,10 +198,12 @@ export const prune = (
   Effect.flatMap(list(backups), (newestFirst) =>
     Effect.try({
       try: () => {
-        const oldestFirst = newestFirst.toSorted(
-          (a, b) =>
-            Date.parse(a.created_at) - Date.parse(b.created_at) || a.path.localeCompare(b.path),
-        );
+        const oldestFirst = newestFirst
+          .filter((file) => file.reason !== "prepull")
+          .toSorted(
+            (a, b) =>
+              Date.parse(a.created_at) - Date.parse(b.created_at) || a.path.localeCompare(b.path),
+          );
         const age = (file: BackupFile) => now - Date.parse(file.created_at);
         const keep = new Set<string>();
         const newestByDay = new Map<string, BackupFile>();

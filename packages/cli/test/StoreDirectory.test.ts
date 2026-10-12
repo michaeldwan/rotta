@@ -6,6 +6,7 @@ import { Store } from "@things/server";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, vi } from "vitest";
 import { developmentStore, type Environment } from "../src/environment.ts";
+import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
 import {
   isLiveStore,
   layerStoreDirectory,
@@ -28,6 +30,7 @@ import {
   projectFromFileName,
   resolveDirectory,
   resolveProjectName,
+  writeProject,
 } from "../src/StoreDirectory.ts";
 
 const tempDir = Effect.acquireRelease(
@@ -345,6 +348,122 @@ describe("the store's directory", () => {
         }),
       );
       assert.deepStrictEqual(result, { before: undefined, after: "things" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("writeProject", () => {
+  const titles = Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    return (yield* sql<{ readonly title: string }>`SELECT title FROM things`).map(
+      (row) => row.title,
+    );
+  });
+  const addThing = (title: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`
+        INSERT INTO things (id, type, title, created_at, updated_at) VALUES (1, 'note', ${title}, 0, 0)
+      `;
+    });
+  const registered = (dir: string) =>
+    Effect.scoped(
+      Effect.flatMap(openDirectory(dir), (directory) => directory(Directory.listProjects)),
+    ).pipe(Effect.map((projects) => projects.map((project) => project.name)));
+
+  it.effect("creates, registers and migrates a project the store doesn't have", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const written = yield* writeProject(dir, "scratch/demo", addThing("first"));
+      assert.deepInclude(written, {
+        project: "scratch/demo",
+        database: join(dir, "projects", "scratch+demo.db"),
+        created: true,
+      });
+      assert.deepStrictEqual(yield* registered(dir), ["scratch/demo"]);
+      // Nothing was there to back up before migrating.
+      assert.isFalse(existsSync(join(dir, "backups")));
+
+      const again = yield* writeProject(dir, "Scratch/Demo", titles);
+      assert.deepInclude(again, { project: "scratch/demo", created: false, result: ["first"] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves no database and no registration when the write fails", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const failed = yield* Effect.flip(
+        writeProject(dir, "alpha", Effect.andThen(addThing("lost"), Effect.fail("refused"))),
+      );
+      assert.strictEqual(failed, "refused");
+      assert.deepStrictEqual(readdirSync(join(dir, "projects")), []);
+      assert.deepStrictEqual(yield* registered(dir), []);
+    }).pipe(Effect.scoped),
+  );
+
+  // A server's first write to the project, landing while this one is still
+  // being built: the server's database is the project's, and stays.
+  it.effect("refuses, leaving a database another writer created while it ran", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const database = join(dir, "projects", "alpha.db");
+      const theirs = Layer.build(
+        layerProjectDatabase(database, join(dir, "backups", "alpha")),
+      ).pipe(
+        Effect.flatMap((context) => Effect.provideContext(addThing("the server's"), context)),
+        Effect.scoped,
+      );
+      const failed = yield* Effect.flip(
+        writeProject(dir, "alpha", Effect.andThen(addThing("this run's"), theirs)),
+      );
+      assert.include(failed.message, "was created by another process while this ran");
+      assert.deepStrictEqual(
+        readdirSync(join(dir, "projects")).filter((name) => !/-(wal|shm)$/.test(name)),
+        ["alpha.db"],
+      );
+      assert.deepStrictEqual(yield* registered(dir), ["alpha"]);
+      const kept = yield* writeProject(dir, "alpha", titles);
+      assert.deepInclude(kept, { created: false, result: ["the server's"] });
+    }).pipe(Effect.scoped),
+  );
+
+  // Root writes where the mode says no one may.
+  it.effect.skipIf(process.getuid?.() === 0)(
+    "leaves no registration when the database can't be created",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir;
+        const projects = join(dir, "projects");
+        mkdirSync(projects);
+        chmodSync(projects, 0o500);
+        yield* Effect.addFinalizer(() => Effect.sync(() => chmodSync(projects, 0o700)));
+        const failed = yield* Effect.flip(writeProject(dir, "alpha", addThing("lost")));
+        assert.include(failed.message, `create ${join(projects, "alpha.db")}`);
+        assert.deepStrictEqual(readdirSync(projects), []);
+        assert.deepStrictEqual(yield* registered(dir), []);
+      }).pipe(Effect.scoped),
+  );
+
+  // A database the directory hasn't heard of, named in another case: on a
+  // filesystem that ignores case its file is the one the name finds, and on
+  // one that doesn't the directory still gives the name to its project.
+  it.effect("leaves a database that was there when the write fails, in whatever case", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      mkdirSync(join(dir, "projects"));
+      yield* Layer.build(
+        layerProjectDatabase(join(dir, "projects", "Foo.db"), join(dir, "backups", "Foo")),
+      ).pipe(Effect.flatMap((context) => Effect.provideContext(addThing("kept"), context)));
+
+      const failed = yield* Effect.flip(writeProject(dir, "foo", Effect.fail("refused")));
+      assert.strictEqual(failed, "refused");
+      assert.deepStrictEqual(
+        readdirSync(join(dir, "projects")).filter((name) => name.endsWith(".db")),
+        ["Foo.db"],
+      );
+      assert.deepStrictEqual(yield* registered(dir), ["Foo"]);
+      const kept = yield* writeProject(dir, "foo", titles);
+      assert.deepInclude(kept, { project: "Foo", created: false, result: ["kept"] });
     }).pipe(Effect.scoped),
   );
 });

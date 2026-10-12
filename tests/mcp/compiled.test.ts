@@ -1,33 +1,28 @@
 // What a compiled things does beyond serving MCP, run only against the one
 // THINGS_TEST_SERVER names: the dashboard it carries, backups on bun's SQLite,
-// and service install naming its own path.
-import { execFile } from "node:child_process";
+// a project's rows read and loaded by push and pull, and service install
+// naming its own path.
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
-import { compiled, startServer, type TestServer } from "./launcher.js";
-
-/** Runs the compiled things with `args` in `cwd`, without the caller's THINGS_ settings. */
-function things(args: string[], cwd: string, env: Record<string, string> = {}) {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-  );
-  return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
-    execFile(compiled!, args, { cwd, env: { ...inherited, ...env } }, (error, stdout, stderr) =>
-      resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
-    ),
-  );
-}
+import { compiled, startLocalServer, things, type TestServer } from "./launcher.js";
+import { tableRows } from "./rows.js";
 
 describe.skipIf(compiled === undefined)("a compiled things", () => {
   let server: TestServer;
   const scratch: string[] = [];
   beforeAll(async () => {
-    server = await startServer();
-    await createClient(server.url, server.project).tool("create", { title: "backed up" });
+    server = await startLocalServer();
+    const client = createClient(server.url, server.project);
+    const { id } = await client.tool<{ id: number }>("create", {
+      title: "backed up",
+      goals: [{ outcome: "it is copied", verification: "compare the rows" }],
+    });
+    await client.tool("add_comment", { id, body: "and commented on" });
   });
   afterAll(async () => {
     await server?.stop();
@@ -66,6 +61,65 @@ describe.skipIf(compiled === undefined)("a compiled things", () => {
     );
     expect(pruned.code, pruned.stderr).toBe(0);
     expect(existsSync(backup.path)).toBe(true);
+  });
+
+  // A server that keeps what push sends and answers pull with it, in place of
+  // the hosted one: on loopback, so nothing signs in.
+  test("pushes a project's rows and pulls them into another store unchanged", async () => {
+    let kept: unknown;
+    const mirror = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      request.on("end", () => {
+        const sent = request.method === "POST" ? (JSON.parse(body) as { snapshot: unknown }) : {};
+        if ("snapshot" in sent) kept = sent.snapshot;
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ project: "copy", imported: {}, state: "kept", snapshot: kept }));
+      });
+    });
+    await new Promise<void>((resolve) => mirror.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = mirror.address();
+      if (address === null || typeof address === "string") throw new Error("no address");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const pushed = await things(
+        ["push", server.project, origin, "--dir", server.store],
+        server.store,
+      );
+      expect(pushed.code, pushed.stderr).toBe(0);
+
+      const other = await mkdtemp(join(tmpdir(), "things-pull-store-"));
+      scratch.push(other);
+      const pulled = await things(["pull", "copy", origin, "--dir", other], other);
+      expect(pulled.code, pulled.stderr).toBe(0);
+      const rows = tableRows(join(server.store, "projects", `${server.project}.db`));
+      expect(rows["goals"]).toHaveLength(1);
+      expect(tableRows(join(other, "projects", "copy.db"))).toEqual(rows);
+
+      // The project the pull made, which nothing has opened since, backs up
+      // and pushes: its database is in place complete, with no WAL to find.
+      for (const args of [
+        ["backup", "create", "copy"],
+        ["push", "copy", origin],
+      ]) {
+        const result = await things([...args, "--dir", other], other);
+        expect(result.code, result.stderr).toBe(0);
+      }
+
+      // A server already running on a store serves a project pulled into it.
+      const beside = await things(
+        ["pull", "copy", origin, "--as", "pulled", "--dir", server.store],
+        server.store,
+      );
+      expect(beside.code, beside.stderr).toBe(0);
+      const { items } = await createClient(server.url, "pulled").tool<{
+        items: { title: string }[];
+      }>("list", { fields: ["title"] });
+      expect(items.map((thing) => thing.title)).toEqual(["backed up"]);
+    } finally {
+      await new Promise<void>((resolve) => mirror.close(() => resolve()));
+    }
   });
 
   // A production build, such as a release, installs the LaunchAgent; a

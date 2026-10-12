@@ -18,8 +18,9 @@ out with [mise](https://mise.jdx.dev) installed.
    secret and a random key for cookies.
 5. [Deploy](#5-deploy).
 
-After that, [connect](#connect) a browser and your agents, and see
-[running it](#running-it) for adding people and updating.
+After that, [connect](#connect) a browser and your agents,
+[copy a project](#copy-a-project-to-or-from-the-server) from a local things,
+and see [running it](#running-it) for adding people and updating.
 
 Deploying and setting secrets change the Cloudflare account cf is signed in to.
 
@@ -145,18 +146,70 @@ deploy also creates the storage the sign-in server needs. Open
   own access, and asks again after 30 days without use. A project is created
   by its first write.
 
-- **Moving a project from a local things:** load one of its backup snapshots
-  into a hosted project that has no things yet:
-
-  ```sh
-  mise run worker-import -- /path/to/backups/<project>/<snapshot>.db https://<hostname> <project>
-  ```
-
-  It opens a browser to sign in, on the machine you run it from, each time.
-  Use a snapshot from `backups/`, never a database in `projects/`. An import
-  can't be undone.
-
 `https://<hostname>/_/me` shows who the server thinks you are.
+
+## Copy a project to or from the server
+
+The installed `things` copies a whole project between a local store and the
+server: every thing, edge, comment and goal, with its history and its id.
+Nothing is merged, and aliases stay behind.
+
+```sh
+things push <project> https://<hostname>
+things pull <project> https://<hostname>
+```
+
+- `push` sends a local project to the server. It takes a fresh backup of the
+  project and sends that, so `things serve` can keep running.
+- `pull` loads a hosted project into the local store. It can run while
+  `things serve` has the project open.
+- The destination takes the source project's name. `--as <name>` gives it
+  another.
+- Each run opens a browser to sign in, on the machine you run it from. No
+  token is stored.
+- The local things and the server must have run the same migrations. A refusal
+  says which is behind: update the local things or deploy the server, then run
+  it again.
+- The server copies a project in one request, and refuses a project whose rows
+  come to more than 32 MiB.
+
+### Replace a project that has things
+
+A destination that already has things is refused and left unchanged. With
+`--replace` its rows are saved, then replaced:
+
+```sh
+things push <project> https://<hostname> --replace
+things pull <project> https://<hostname> --replace
+```
+
+- `push --replace` downloads the hosted project's rows into a project database
+  under `backups/@hosted/<project>/` in the local store.
+- `pull --replace` backs the local project up into `backups/<project>/` with
+  reason `prepull`.
+
+Each prints the saved file's path as `saved`. The replace happens only if the
+destination hasn't changed since the save. If it has, the command is refused
+and nothing is replaced: run it again. Retention never deletes a saved file;
+delete it when you no longer need it.
+
+### Restore from a saved file
+
+To put back what `push --replace` replaced on the server, push the file it
+saved, naming the same hosted project:
+
+```sh
+things push <project> https://<hostname> --snapshot <saved file> --replace
+```
+
+That replace saves the rows it replaces too. `--snapshot` takes any backup
+file, such as one in `backups/<project>/`, in place of a fresh backup. It
+refuses a database in WAL mode, which one in `projects/` is once a server or
+a command has opened it.
+
+To put back what `pull --replace` replaced locally, restore the `prepull`
+backup as a local store restores any backup: see
+[backups and recovery](ARCHITECTURE.md#backups-and-recovery).
 
 ## Running it
 
@@ -191,7 +244,7 @@ groups apart, run a server per group.
 A person's `name` is permanent in practice. things stores the name, not the
 email or the GitHub account, as the author of each change. Renaming someone
 leaves their earlier changes under the old name, and giving a removed person's
-name to someone else gives them that history. If you import projects from a
+name to someone else gives them that history. If you push projects from a
 local things, use the name that server recorded -- its `owner` setting, or your
 login name -- so the history lines up.
 
@@ -207,8 +260,9 @@ There are two callbacks in that path. GitHub returns to the Worker at
 returns to the address the agent registered.
 
 The Worker accepts only agents whose address is on your own computer
-(`localhost`, `127.0.0.1` or `::1`), which is what Claude Code, pi and the
-importer use. Anyone on the internet can register an agent, and GitHub
+(`localhost`, `127.0.0.1` or `::1`), which is what Claude Code, pi,
+`things push` and `things pull` use. Anyone on the internet can register an
+agent, and GitHub
 re-approves your OAuth app without asking, so an agent with an address on
 someone else's server could otherwise collect a token from a person who only
 clicked a link. Refusing those is why sign-in has no "allow this app?" page.
@@ -235,4 +289,5 @@ Here `PEOPLE` is an object of names by email, not the deployment's list. Leave
 `.env.cloudflare` isn't read. `THINGS_DEV_AI=1 mise run worker-dev` turns on
 summaries, which run on the Cloudflare account cf is signed in to.
 
-`worker-import` needs no sign-in against a loopback server.
+`things push` and `things pull` need no sign-in against a loopback server, and
+reach it over http: `things push <project> http://127.0.0.1:8787`.

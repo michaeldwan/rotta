@@ -9,7 +9,8 @@ OPERATING — keep the local store recoverable
 - `projects/<project>.db`: one SQLite database per project, a `/` in its name written as `+`,
   created by the project's first write over MCP.
 - `backups/<project>/`: the project's backups, named the same way; `backups/@directory/`:
-  `directory.db`'s.
+  `directory.db`'s; `backups/@hosted/<project>/`: the hosted rows `things push --replace`
+  replaced, kept until deleted by hand.
 - `server.lock`: the running server's pid and port. A second `things serve` on the directory
   exits non-zero.
 
@@ -23,7 +24,7 @@ run while `things serve` does.
 BACKUPS.
 
 A backup is a self-contained snapshot of one project's database or `directory.db`, named
-`things-<UTC time>-<reason>.db`, with reason `manual`, `periodic`, or `premigrate`.
+`things-<UTC time>-<reason>.db`, with reason `manual`, `periodic`, `premigrate`, or `prepull`.
 
 - `things backup create [project]` snapshots the project, or every project and
   `directory.db`, then applies retention. It prints one JSON line per backup with
@@ -43,8 +44,9 @@ shown on the dashboard.
 Opening a project database or `directory.db` that existed and has migrations to run first
 backs it up with reason `premigrate`. If that backup fails, the database is not migrated or served.
 
-Retention covers every backup: keep every backup from the last 24h, then the
-newest per UTC day until 3 days old; delete the rest.
+Retention covers every backup but a `prepull` one: keep every backup from the last 24h, then
+the newest per UTC day until 3 days old; delete the rest. A `prepull` backup holds the rows
+`things pull --replace` replaced and is never deleted automatically.
 
 RECOVERY.
 

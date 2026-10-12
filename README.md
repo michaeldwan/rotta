@@ -399,6 +399,7 @@ directory.db
 projects/<project>.db
 backups/<project>/things-<UTC time>-<reason>.db
 backups/@directory/things-<UTC time>-<reason>.db
+backups/@hosted/<hosted project>/things-<UTC time>-replaced.db
 server.lock
 summary-command/
 ```
@@ -441,12 +442,14 @@ person GitHub signed in, matched by a verified email against its deployment's
 people. Point a harness at it with `THINGS_MCP_URL=https://<domain>/mcp`;
 Claude Code and pi sign in through GitHub in a browser. Dashboard sessions and
 MCP refresh grants last 30 days and slide while used. Stand-up steps are in the
-[Cloudflare deployment guide](docs/CLOUDFLARE.md).
+[Cloudflare deployment guide](docs/CLOUDFLARE.md). `things push` and
+`things pull` copy a project between this store and a hosted server; see
+[Copying a project to or from a hosted server](#copying-a-project-to-or-from-a-hosted-server).
 
 The supported commands are `serve`, `service install|uninstall`, `dash`,
-`backup create|list|prune`, `import`, `alias`, `unalias`, `--help` and
-`--version`. Agents use MCP for graph operations and prime; there are no CLI
-`new`, `ready`, `show`, `init` or `prime` commands.
+`backup create|list|prune`, `import`, `push`, `pull`, `alias`, `unalias`,
+`--help` and `--version`. Agents use MCP for graph operations and prime; there
+are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
 
 ## Development and scratch verification
 
@@ -512,12 +515,64 @@ no database. Snapshots are self-contained, including writes in WAL. serve
 checks at startup and every ten minutes, taking a periodic snapshot when the
 newest periodic backup is more than two hours old. Existing databases with
 pending migrations get a `premigrate` backup before migration.
+`things pull --replace` takes a `prepull` backup of the rows it replaces.
 
 Retention keeps all backups younger than 24 hours, then the newest per UTC day
-until 72 hours old. Older backups are deleted. A startup backup failure stops
+until 72 hours old. Older backups are deleted. A `prepull` backup is the
+exception: retention never deletes it. A startup backup failure stops
 serve; a runtime failure is retried and appears in `/_/status` and the dashboard.
 Recovery and legacy-file handling are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#backups-and-recovery).
+
+## Copying a project to or from a hosted server
+
+`things push` copies a whole project from this store to a hosted server.
+`things pull` copies a hosted project into this store.
+
+```sh
+things push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
+things pull <project> <server> [--as <name>] [--replace]
+```
+
+`<project>` is the source: a local project for push, a hosted one for pull, by
+name or alias. `<server>` is the hosted server's URL, such as
+`https://things.example.com`. Every row moves as it is, with its id: things,
+edges, comments, goals, history, claims, summaries and the id counter. Nothing
+is merged, and aliases stay behind. The copy takes the source project's own
+name unless `--as` names it.
+
+A destination that doesn't exist is created. One that already has things is
+refused and left unchanged unless `--replace`. A replace saves the
+destination's rows first, then replaces them only if they haven't changed
+since the save, so a write that lands in between refuses the run:
+
+- `push --replace` downloads the hosted rows into a project database under
+  `backups/@hosted/<hosted project>/`. To put them back, push that file:
+  `things push <project> <server> --snapshot <file> --replace`.
+- `pull --replace` backs the local project up into `backups/<project>/` with
+  reason `prepull`. It can run while `things serve` has the project open; the
+  server reads the new rows from then on. To put the old rows back, restore
+  that backup as [recovery](docs/ARCHITECTURE.md#backups-and-recovery)
+  describes.
+
+Each prints the saved file's path as `saved`. Retention never deletes either
+file: it stays until you delete it.
+
+Push sends a fresh backup of the project, taken as `backup create` takes one,
+so it can run while `things serve` does. `--snapshot <file>` sends an existing
+backup file instead; `<project>` then names the hosted project unless `--as`
+does, and the store needs no project by that name. A database in WAL mode,
+which one in `projects/` is once a server or a command has opened it, is
+refused as a live database.
+
+Both ends must have run the same migrations. A refusal says which end is
+behind. Pull is also refused when the hosted project doesn't exist.
+
+A server that isn't on loopback must be https. Each run signs you in through
+the browser, and no token is stored. A Worker under `cf dev` on loopback needs
+no sign-in. Each command prints one JSON line with the project, the server and
+the row count per table. A refusal prints a message on stderr and exits
+non-zero.
 
 ## Migrating from the Go version
 

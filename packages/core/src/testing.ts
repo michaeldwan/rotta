@@ -8,8 +8,9 @@ import { contentDigest } from "./contentDigest.ts";
 import * as Directory from "./directory/index.ts";
 import { IdCounter } from "./IdCounter.ts";
 import { actorJson } from "./model/actors.ts";
-import { makeMigrate, migrate } from "./schema/migrate.ts";
+import { makeMigrate, migrate, type MigrationKey } from "./schema/migrate.ts";
 import { migrations } from "./schema/migrations/index.ts";
+import { loadSnapshot, readSnapshot, snapshotState, type Snapshot } from "./snapshot.ts";
 import type { ThingId } from "./ThingId.ts";
 
 type Type = "note" | "task" | "plan";
@@ -574,4 +575,150 @@ export const expectedDirectory: ReadonlyArray<readonly [string, unknown]> = [
       ],
     },
   ],
+];
+
+// ---------------------------------------------------------------------------
+// A project's rows read into a snapshot and loaded again, and what a load
+// refuses. Shared with the workerd test, so a snapshot reads and loads the
+// same on Durable Object SQLite.
+
+/** This build's project migrations as `[id, name]`, by id: what a database it migrated records. */
+export const migrationKeys: ReadonlyArray<MigrationKey> = Object.keys(migrations)
+  .map((key): MigrationKey => {
+    const [id, ...name] = key.split("_");
+    return [Number(id), name.join("_")];
+  })
+  .toSorted(([a], [b]) => a - b);
+
+/**
+ * Migrates a fresh database and fills it: the frontier fixture, an actor and
+ * two comments of theirs, the newer deleted, so the comments' sequence is
+ * above the highest comment id left.
+ */
+export const seedSnapshotFixture = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  yield* migrate;
+  yield* seedFrontierFixture;
+  yield* sql`INSERT INTO actors (id, user) VALUES (1, 'md')`;
+  for (const body of ["a comment", "a comment since deleted"]) {
+    yield* sql`
+      INSERT INTO comments (thing_id, body, created_at, created_by, updated_at, updated_by)
+      VALUES (1, ${body}, ${now}, 1, ${now}, 1)
+    `;
+  }
+  yield* sql`DELETE FROM comments WHERE id = 2`;
+});
+
+/** Adds a comment and returns the id SQLite gave it. */
+export const nextCommentId = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  const [comment] = yield* sql<{ readonly id: number }>`
+    INSERT INTO comments (thing_id, created_at, updated_at) VALUES (1, ${now}, ${now}) RETURNING id
+  `;
+  return comment!.id;
+});
+
+/** The id `nextCommentId` returns in the fixture's database, and in a copy of it: 2 was handed out. */
+export const expectedNextCommentId = 3;
+
+/**
+ * On the database `seedSnapshotFixture` filled: reads its snapshot, tries
+ * each load a database refuses, then replaces the rows after a write. Returns
+ * the first snapshot, each step's outcome, and the snapshot read once the
+ * rows were replaced.
+ */
+export const exerciseSnapshot = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  const snapshot = yield* readSnapshot;
+  const state = snapshotState(snapshot);
+  const outcomes: Array<readonly [string, ...Array<unknown>]> = [];
+  const load = (step: string, loaded: Snapshot, replace?: string) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.match(loadSnapshot(loaded, replace), {
+        onSuccess: (counts): unknown => ({ loaded: counts["things"] }),
+        onFailure: (error): unknown =>
+          error._tag === "SnapshotRefused"
+            ? { refused: error.reason, ...(error.behind ? { behind: error.behind } : {}) }
+            : { failed: error._tag },
+      });
+      // A refusal leaves the rows as they were.
+      outcomes.push([step, result, snapshotState(yield* readSnapshot) === state]);
+    });
+  const withTable = (table: string, data: Snapshot["tables"][string]): Snapshot => ({
+    ...snapshot,
+    tables: { ...snapshot.tables, [table]: data },
+  });
+  const [first] = snapshot.migrations;
+
+  yield* load("onto a project with things", snapshot);
+  yield* load("a snapshot at fewer migrations", { ...snapshot, migrations: [first!] }, state);
+  yield* load(
+    "a snapshot at more migrations",
+    { ...snapshot, migrations: [...snapshot.migrations, [999, "later"]] },
+    state,
+  );
+  yield* load("a snapshot at other migrations", { ...snapshot, migrations: [[1, "other"]] }, state);
+  yield* load(
+    "a snapshot with an unknown table",
+    withTable("extra", { columns: ["x"], rows: [[1]] }),
+    state,
+  );
+  yield* load(
+    "a snapshot whose migrations aren't pairs",
+    { ...snapshot, migrations: [1] as never },
+    state,
+  );
+  yield* load(
+    "a snapshot whose table has no rows field",
+    withTable("things", { columns: ["id"] } as never),
+    state,
+  );
+  // Edges load after things, so the things are already replaced when this fails.
+  yield* load(
+    "a snapshot whose rows don't load",
+    withTable("edges", { columns: ["no_such_column"], rows: [[1]] }),
+    state,
+  );
+  yield* load(
+    "a snapshot with no id counter",
+    withTable("counters", { columns: ["name", "value"], rows: [] }),
+    state,
+  );
+  yield* load(
+    "a snapshot whose id counter is below its things",
+    withTable("counters", { columns: ["name", "value"], rows: [["things", 1]] }),
+    state,
+  );
+  yield* load("replacing the state it read", snapshot, state);
+
+  yield* sql`UPDATE things SET title = 'changed since' WHERE id = 1`;
+  const changed = snapshotState(yield* readSnapshot);
+  outcomes.push(["a write moves the state", changed !== state]);
+  yield* load("replacing a state a write has moved on from", snapshot, state);
+  outcomes.push([
+    "replacing the state the write left",
+    yield* Effect.map(loadSnapshot(snapshot, changed), (counts) => counts["things"]),
+  ]);
+  const restored = yield* readSnapshot;
+  outcomes.push(["the next comment id", yield* nextCommentId]);
+  return { snapshot, outcomes, restored };
+});
+
+/** Each step's expected outcome, in the shape `exerciseSnapshot` returns. */
+export const expectedSnapshot: ReadonlyArray<readonly [string, ...Array<unknown>]> = [
+  ["onto a project with things", { refused: "has_things" }, true],
+  ["a snapshot at fewer migrations", { refused: "migrations_differ", behind: "snapshot" }, true],
+  ["a snapshot at more migrations", { refused: "migrations_differ", behind: "destination" }, true],
+  ["a snapshot at other migrations", { refused: "migrations_differ", behind: "neither" }, true],
+  ["a snapshot with an unknown table", { refused: "unknown_tables" }, true],
+  ["a snapshot whose migrations aren't pairs", { refused: "invalid" }, true],
+  ["a snapshot whose table has no rows field", { refused: "invalid" }, true],
+  ["a snapshot whose rows don't load", { refused: "invalid" }, true],
+  ["a snapshot with no id counter", { refused: "invalid" }, true],
+  ["a snapshot whose id counter is below its things", { refused: "invalid" }, true],
+  ["replacing the state it read", { loaded: things.length }, true],
+  ["a write moves the state", true],
+  ["replacing a state a write has moved on from", { refused: "changed" }, false],
+  ["replacing the state the write left", things.length],
+  ["the next comment id", expectedNextCommentId],
 ];

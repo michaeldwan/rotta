@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Actor, createClient } from "./client.js";
-import { hosted, hostedUser, startHosted } from "./hosted.js";
+import { hosted, hostedUser, inheritedEnv, startHosted } from "./hosted.js";
 
 /**
  * The compiled things THINGS_TEST_SERVER names, by an absolute path since the
@@ -23,6 +23,22 @@ const [command, ...args]: readonly [string, ...string[]] =
   compiled === undefined
     ? [process.execPath, fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url))]
     : [compiled];
+
+/**
+ * Runs the things CLI with `cliArgs` in `cwd` until it exits, without the
+ * caller's THINGS_ settings. Every store command needs `--dir`.
+ */
+export function things(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
+  return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
+    execFile(
+      command,
+      [...args, ...cliArgs],
+      { cwd, env: { ...inheritedEnv(), ...env } },
+      (error, stdout, stderr) =>
+        resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
+    ),
+  );
+}
 
 async function freePort(): Promise<number> {
   const listener = createServer();
@@ -87,7 +103,11 @@ export interface ServerOptions {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
-  if (hosted) return startHostedServer(options);
+  return hosted ? startHostedServer(options) : startLocalServer(options);
+}
+
+/** Starts `things serve` on a fresh store, whichever host the suite runs against. */
+export async function startLocalServer(options: ServerOptions = {}): Promise<TestServer> {
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   const port = await freePort();
@@ -103,12 +123,9 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     await mkdir(join(store, "projects"));
     for (const name of projects)
       await writeFile(join(store, "projects", `${name.replaceAll("/", "+")}.db`), "");
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-    );
     const child = spawn(command, [...args, "serve", "--dir", store], {
       cwd: store,
-      env: { ...env, THINGS_WEB_PORT: String(port) },
+      env: { ...inheritedEnv(), THINGS_WEB_PORT: String(port) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let logs = "";

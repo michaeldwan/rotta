@@ -1,5 +1,7 @@
-// Browser sign-in for worker-import. The MCP SDK owns discovery, registration,
-// PKCE and token exchange; this script owns the one-run loopback callback.
+// Browser sign-in to a hosted things, for `things push` and `things pull`:
+// OAuth with PKCE through the server's own authorization server. The MCP SDK
+// owns discovery, registration, PKCE and token exchange; this module owns the
+// one-run loopback callback. The token is used for the run and never stored.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -12,6 +14,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isLoopbackHost } from "@things/server";
+import { openCommand } from "./openCommand.ts";
 
 export interface SignInOptions {
   fetchFn?: FetchLike;
@@ -23,19 +26,14 @@ export interface SignInOptions {
 const secureUrl = (value: string | URL): URL => {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.hash) {
-    throw new Error(`${url} isn't a safe https URL; import only over https`);
+    throw new Error(`${url} isn't a safe https URL; a hosted things is reached only over https`);
   }
   return url;
 };
 
 const openBrowser = async (url: URL): Promise<void> => {
-  process.stderr.write(`Sign in to import: ${url}\n`);
-  const [command, args]: [string, string[]] =
-    process.platform === "darwin"
-      ? ["open", [url.href]]
-      : process.platform === "win32"
-        ? ["rundll32", ["url.dll,FileProtocolHandler", url.href]]
-        : ["xdg-open", [url.href]];
+  process.stderr.write(`Sign in to the hosted things: ${url}\n`);
+  const [command, ...args] = openCommand(url.href);
   const child = spawn(command, args, { detached: true, stdio: "ignore" });
   try {
     await new Promise<void>((resolve, reject) => {
@@ -140,7 +138,13 @@ const callback = async (
   };
 };
 
-/** Loopback development needs no auth; remote imports use the Worker's OAuth server. */
+/**
+ * The headers that sign a request to the hosted things at `origin` in: none
+ * for a loopback server (`cf dev`), which takes every loopback request as its
+ * development user; otherwise a bearer token from a browser sign-in through
+ * the server's OAuth server. Refuses a server that isn't https before any
+ * request.
+ */
 export const credentials = async (
   origin: string,
   options: SignInOptions = {},
@@ -156,8 +160,22 @@ export const credentials = async (
     secureUrl(input);
     return (options.fetchFn ?? fetch)(input, { ...init, signal, redirect: "manual" });
   };
-  const resource = await discoverOAuthProtectedResourceMetadata(origin, {}, fetchFn);
-  // The Worker uses its origin for both /mcp and /_/import. Keep the string:
+  // The SDK takes a request that fails outright for a browser's CORS refusal
+  // and reports the server as having no OAuth metadata. From a terminal it's a
+  // server that didn't answer, so say that, with why.
+  let unanswered: unknown;
+  const discovering: FetchLike = (input, init) =>
+    fetchFn(input, init).catch((error: unknown) => {
+      if (error instanceof TypeError) unanswered ??= error;
+      throw error;
+    });
+  const resource = await discoverOAuthProtectedResourceMetadata(origin, {}, discovering).catch(
+    (error: unknown) => {
+      if (unanswered === undefined) throw error;
+      throw new Error("the server didn't answer", { cause: unanswered });
+    },
+  );
+  // The Worker uses its origin for /mcp, /_/import and /_/export. Keep the string:
   // URL.href would add a slash, which is a different OAuth audience.
   if (resource.resource !== url.origin) throw new Error("OAuth resource isn't the server origin");
   const issuer = resource.authorization_servers?.[0];
@@ -192,7 +210,7 @@ export const credentials = async (
     const clientInformation = await registerClient(issuer, {
       metadata,
       clientMetadata: {
-        client_name: "things worker-import",
+        client_name: "things CLI",
         redirect_uris: [receiver.redirectUri],
         grant_types: ["authorization_code"],
         response_types: ["code"],

@@ -190,7 +190,7 @@ describe("GitHub browser sign-in", () => {
 });
 
 describe("MCP authorization", () => {
-  it("refuses a token granted without things on both protected routes", async () => {
+  it("refuses a token granted without things on every protected route", async () => {
     const client = await register();
     const browser = new Browser();
     const callback = await browser.callback(
@@ -198,7 +198,7 @@ describe("MCP authorization", () => {
       "md@example.com",
     );
     const issued = await tokens(client, callback);
-    for (const path of ["/mcp", "/_/import"]) {
+    for (const path of ["/mcp", "/_/import", "/_/export"]) {
       const response = await bearer(issued.access_token, path);
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ error: "insufficient_scope" });

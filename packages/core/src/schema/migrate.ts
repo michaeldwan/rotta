@@ -65,7 +65,7 @@ export class SkippedMigrationError extends Data.TaggedError("SkippedMigrationErr
 }
 
 /** The migrations the database records, by ascending id; none before the first migration. */
-const recordedMigrations = Effect.gen(function* () {
+export const recordedMigrations = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const [table] = yield* sql<{ readonly name: string }>`
     SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${migrationsTable}

@@ -22,13 +22,23 @@ import { isSqlError } from "effect/sql/SqlError";
 import { appHandler, readConfig, version } from "./app.ts";
 import type { Env } from "./env.ts";
 
-/** A refusal the Worker answers with `status` and `{error, code}`. */
+/** A refusal the Worker answers with `status` and `{error, code, detail?}`. */
 export interface Refused {
-  readonly refused: { readonly status: number; readonly code: string; readonly error: string };
+  readonly refused: {
+    readonly status: number;
+    readonly code: string;
+    readonly error: string;
+    readonly detail?: unknown;
+  };
 }
 
-export const refused = (status: number, code: string, error: string): Refused => ({
-  refused: { status, code, error },
+export const refused = (
+  status: number,
+  code: string,
+  error: string,
+  detail?: unknown,
+): Refused => ({
+  refused: { status, code, error, ...(detail === undefined ? {} : { detail }) },
 });
 
 export const isRefused = (value: unknown): value is Refused =>

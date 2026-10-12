@@ -24,9 +24,9 @@ export const userHeader = "x-things-user";
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/** A refusal in the shape every route answers with: `{error, code}`. */
-export const failure = (status: number, code: string, error: string) =>
-  json({ error, code }, status);
+/** A refusal in the shape every route answers with: `{error, code, detail?}`. */
+export const failure = (status: number, code: string, error: string, detail?: unknown) =>
+  json({ error, code, ...(detail === undefined ? {} : { detail }) }, status);
 
 /** The software version the hosted server reports. */
 export const version = "hosted";

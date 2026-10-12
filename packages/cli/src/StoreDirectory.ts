@@ -1,8 +1,9 @@
 import { ConfigFile, Directory, projectNameError } from "@things/core";
 import { Identity, makeStoreDirectory, Store, StoreError } from "@things/server";
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
-import type { SqlClient } from "effect/sql/SqlClient";
-import { existsSync } from "node:fs";
+import { SqlClient } from "effect/sql/SqlClient";
+import { randomBytes } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,6 +12,7 @@ import {
   layerEmptyDatabase,
   layerProjectDatabase,
 } from "./ProjectDatabase.ts";
+import { describeCause } from "./describeCause.ts";
 import { developmentStore, environment, type Environment } from "./environment.ts";
 
 /**
@@ -21,14 +23,17 @@ import { developmentStore, environment, type Environment } from "./environment.t
  *     projects/<project>.db    one database per project
  *     backups/<project>/       the project's backups
  *     backups/@directory/      the directory's backups
+ *     backups/@hosted/<project>/
+ *                              a hosted project's rows, saved by `things push
+ *                              --replace` before it replaced them
  *     server.lock              the running server's pid and port
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
  * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`. The
  * directory keeps a project's name the same as its database's, case
  * included (`openDirectory`), so a project's files are found by its name
- * exactly. No project's file name has an `@`, so the directory's backups are
- * never taken for a project's.
+ * exactly. No project's file name has an `@`, so the directory's backups and
+ * the saved hosted rows are never taken for a project's.
  */
 export const paths = (dir: string) => ({
   dir,
@@ -39,6 +44,7 @@ export const paths = (dir: string) => ({
   database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
   backupsRoot: join(dir, "backups"),
   backups: (project: string) => join(dir, "backups", projectFileName(project)),
+  hostedBackups: (project: string) => join(dir, "backups", "@hosted", projectFileName(project)),
   lock: join(dir, "server.lock"),
   summaryCommand: join(dir, "summary-command"),
 });
@@ -226,6 +232,99 @@ export const resolveProjectName = (dir: string, name: string) =>
           directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name)),
         ),
       );
+
+/**
+ * Builds a new project's database and puts it at `database`, which must not
+ * exist: `write` runs on a migrated database in memory, which is then written
+ * to a temporary file beside `database` and hard-linked to it. So the
+ * database is at its path only once it is complete, and nothing here ever
+ * removes a file at that path, which a server may have opened.
+ *
+ * The temporary file's name doesn't end in `.db`, so nothing that lists
+ * `projects/` takes it for a project (`listProjects`). It is removed whether
+ * this succeeds, fails or is interrupted; a process killed outright, or a
+ * machine that loses power, between writing it and removing it leaves it
+ * there, where nothing sweeps it up and nothing takes it for a project.
+ * Linking fails when `database` exists by then, in any case on a filesystem
+ * that ignores case: another process created the project meanwhile, and its
+ * database is left as it is. `VACUUM INTO` writes the file in
+ * rollback-journal mode with nothing beside it, and so it stays until the
+ * first open as a project moves it to WAL (`layerClient`).
+ */
+const createProjectDatabase = <A, E, R>(database: string, write: Effect.Effect<A, E, R>) => {
+  const temporary = `${database}.creating-${randomBytes(6).toString("hex")}`;
+  const failure = (cause: unknown) =>
+    new StoreError({ message: `create ${database}: ${describeCause(cause)}`, cause });
+  return Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
+      const result = yield* write;
+      const sql = yield* SqlClient;
+      yield* Effect.mapError(sql`VACUUM INTO ${temporary}`, failure);
+      return result;
+    }).pipe(Effect.provide(layerEmptyDatabase));
+    yield* Effect.try({
+      try: () => linkSync(temporary, database),
+      catch: (cause) =>
+        (cause as NodeJS.ErrnoException).code === "EEXIST"
+          ? new StoreError({
+              message: `${database} was created by another process while this ran, so nothing was written to it: run this again`,
+              cause,
+            })
+          : failure(cause),
+    });
+    return result;
+  }).pipe(
+    // Nothing opens the temporary file, so it has no file beside it.
+    Effect.ensuring(Effect.sync(() => rmSync(temporary, { force: true }))),
+  );
+};
+
+/**
+ * Runs `write` on a project's database from a command beside the server,
+ * which may be running on the store. `name` is the project's name, in any
+ * case; the result names the project as the directory has it.
+ *
+ * A project with a database is written in place, on a connection of its own,
+ * and nothing is removed if `write` fails: the database is left as `write`
+ * left it. A project with none is registered, built and put in place
+ * complete (`createProjectDatabase`), so a failed `write` leaves no database,
+ * and `created` says this call made it. The project is registered first, as
+ * the server registers one, so a name the directory refuses (an alias,
+ * ignoring case) gets no database. If building the database then fails, the
+ * registration this call added is removed again unless a database is at the
+ * project's path by then.
+ */
+export const writeProject = <A, E, R>(dir: string, name: string, write: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    yield* Effect.try({
+      try: () => mkdirSync(paths(dir).projects, { recursive: true }),
+      catch: (cause) =>
+        new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
+    });
+    const onDirectory = <B, F>(operation: Effect.Effect<B, F, SqlClient>) =>
+      Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
+    const { project, registered } = yield* onDirectory(Directory.registerProject(name)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new StoreError({
+            message: `register ${name} in ${paths(dir).directory}: ${describeCause(cause)}`,
+            cause,
+          }),
+      ),
+    );
+    const database = paths(dir).database(project);
+    const created = !existsSync(database);
+    const result = created
+      ? yield* createProjectDatabase(database, write).pipe(
+          Effect.onError(() =>
+            registered && !existsSync(database)
+              ? onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        )
+      : yield* Effect.provide(write, layerProjectDatabase(database, paths(dir).backups(project)));
+    return { project, database, created, result };
+  });
 
 /**
  * `Store` over a directory, creating its `projects/` directory if missing and

@@ -38,18 +38,28 @@ const olderThan = (found: string, minimum: string) => {
  * database opens, so neither runtime loads the other's module. Each client's
  * own WAL switch is off: `layerClient` sets WAL and checks it took.
  */
-const layerSqlite = (filename: string) =>
+const layerSqlite = (filename: string, readonly = false) =>
   Layer.unwrap(
     Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
       process.versions.bun !== undefined
         ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, disableWAL: true }),
+            SqliteClient.layer({ filename, readonly, disableWAL: true }),
           )
         : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, disableWAL: true }),
+            SqliteClient.layer({ filename, readonly, disableWAL: true }),
           ),
     ),
   );
+
+/**
+ * A read-only client on a database file as it is: nothing is migrated or set,
+ * and a missing file isn't created. It writes nothing to a file in
+ * rollback-journal mode, which a backup is, and a project database that pull
+ * or import has just created. Beside a file in WAL mode, which a project
+ * database is once a server or a command has opened it (`layerClient`),
+ * SQLite makes `-wal` and `-shm` files to read it and leaves them.
+ */
+export const layerReadOnlyDatabase = (filename: string) => layerSqlite(filename, true);
 
 /**
  * A client on `filename` with the settings the schema relies on: foreign keys

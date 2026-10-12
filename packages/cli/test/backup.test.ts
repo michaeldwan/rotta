@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import {
   prune,
   runPeriodic,
   type Reason,
+  writeStamped,
 } from "../src/backup.ts";
 import { failures, makeBackupMonitor, staleAfter } from "../src/backupStatus.ts";
 import {
@@ -69,7 +71,7 @@ describe("backup names", () => {
   });
 
   it("accepts every reason", () => {
-    for (const reason of ["manual", "periodic", "premigrate"] as const) {
+    for (const reason of ["manual", "periodic", "premigrate", "prepull"] as const) {
       const time = Date.UTC(2026, 6, 8, 12, 0, 5);
       assert.deepStrictEqual(parseName(backupName(time, reason)), { time, reason });
     }
@@ -153,6 +155,32 @@ describe("create", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Another process that writes its backup under the name between the check
+  // and the write: SQLite refuses the path, and that file is left alone.
+  it.effect("moves a second later when another writer takes the name first", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const source = database(join(dir, "project.db"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => source.close()));
+      const backups = join(dir, "backups");
+      const taken = join(backups, "things-20260710T120000Z-replaced.db");
+      let theirs: Buffer | undefined;
+
+      const written = yield* writeStamped(backups, "replaced", now, (path) =>
+        Effect.try(() => {
+          if (path === taken) {
+            source.prepare("VACUUM INTO ?").run(path);
+            theirs = readFileSync(path);
+          }
+          source.prepare("VACUUM INTO ?").run(path);
+        }),
+      );
+      assert.strictEqual(written.path, join(backups, "things-20260710T120001Z-replaced.db"));
+      assert.strictEqual(statSync(written.path).mode & 0o777, 0o600);
+      assert.deepStrictEqual(readFileSync(taken), theirs);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("fails for a missing or corrupt database, creating neither", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
@@ -189,6 +217,23 @@ describe("prune", () => {
       assert.deepStrictEqual(
         (yield* list(dir)).map((file) => file.path),
         [recent, recentOther, dayOneNewest, dayTwo],
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("prune and a prepull backup", () => {
+  it.effect("never deletes one, and never keeps one as its day's newest", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const expired = place(dir, now - 200 * hour, "prepull");
+      const dayOnePeriodic = place(dir, now - 30 * hour, "periodic");
+      const dayOnePrepull = place(dir, now - 26 * hour, "prepull");
+
+      assert.deepStrictEqual(yield* prune(dir, now), []);
+      assert.deepStrictEqual(
+        (yield* list(dir)).map((file) => file.path),
+        [dayOnePrepull, dayOnePeriodic, expired],
       );
     }).pipe(Effect.scoped),
   );

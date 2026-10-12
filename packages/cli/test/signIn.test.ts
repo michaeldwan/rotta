@@ -1,21 +1,19 @@
+// Browser sign-in against a stand-in OAuth server, and `push` and `pull`
+// carrying the token it gives to a server that isn't on loopback.
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { credentials } from "../importAuth.ts";
-import { importProject } from "../import.ts";
-import { importFixture } from "./importFixture.ts";
+import { type Snapshot, snapshotState } from "@things/core";
+import { Effect } from "effect";
+import { credentials } from "../src/signIn.ts";
+import { paths } from "../src/StoreDirectory.ts";
+import { pullProject, pushProject } from "../src/transfer.ts";
+import { onCleanup } from "./processes.ts";
+import { emptyStore, projectRows, storeWith } from "./stores.ts";
 
 const origin = "https://worker.example";
 const issuer = "https://signin.example";
-const cleanup: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const stop of cleanup.splice(0).reverse()) await stop();
-});
 
 const body = async (request: IncomingMessage) => {
   let text = "";
@@ -32,6 +30,8 @@ interface StandInOptions {
   tokenStatus?: number;
   tokenBody?: unknown;
   importStatus?: number;
+  /** What `/_/export` answers with. */
+  exported?: Snapshot;
 }
 
 // HTTPS OAuth requests are routed to a real HTTP stand-in on loopback. Browser
@@ -124,8 +124,15 @@ const standIn = async (options: StandInOptions = {}) => {
         if (options.importStatus === 307)
           response.setHeader("location", "https://other.example/import");
         expect(request.headers.authorization).toBe("Bearer opaque-import-token");
-        expect(request.headers["cf-access-token"]).toBeUndefined();
         json({ project: "scratch-import", imported: { things: 1 } }, options.importStatus ?? 200);
+        return;
+      case "/_/export":
+        expect(request.headers.authorization).toBe("Bearer opaque-import-token");
+        json({
+          project: "scratch-import",
+          state: snapshotState(options.exported!),
+          snapshot: options.exported,
+        });
         return;
       default:
         json({ error: "not_found" }, 404);
@@ -140,7 +147,7 @@ const standIn = async (options: StandInOptions = {}) => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no stand-in address");
   const base = `http://127.0.0.1:${address.port}`;
-  cleanup.push(
+  onCleanup(
     () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -154,7 +161,7 @@ const standIn = async (options: StandInOptions = {}) => {
   };
   const openBrowser = async (url: URL) => {
     // The stand-in plays the browser's sign-in, then follows the
-    // authorization redirect over HTTP to the importer's callback port.
+    // authorization redirect over HTTP to the CLI's callback port.
     const response = await fetch(new URL(url.pathname + url.search, base), { redirect: "manual" });
     expect(response.status, await response.clone().text()).toBe(302);
     const result = await fetch(response.headers.get("location")!);
@@ -177,25 +184,31 @@ const standIn = async (options: StandInOptions = {}) => {
   };
 };
 
+/** A store whose project `scratch-import` holds the snapshot fixture, and its rows. */
 const fixture = async () => {
-  const dir = await mkdtemp(join(tmpdir(), "things-import-auth-"));
-  cleanup.push(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, "snapshot.db");
-  importFixture(path);
-  return path;
+  const dir = await storeWith("scratch-import");
+  return { dir, rows: await projectRows(dir, "scratch-import") };
 };
 
-describe("worker-import browser sign-in", () => {
-  it("discovers endpoints, registers a public client, verifies PKCE, and imports with a bearer token", async () => {
+type StandIn = Awaited<ReturnType<typeof standIn>>;
+
+/** `things push scratch-import https://worker.example`, signing in through the stand-in. */
+const push = (dir: string, server: StandIn) =>
+  Effect.runPromise(
+    pushProject({ dir, project: "scratch-import", server: origin, replace: false, signIn: server }),
+  );
+
+describe("browser sign-in", () => {
+  it("discovers endpoints, registers a public client, verifies PKCE, and pushes with a bearer token", async () => {
     const server = await standIn();
-    const result = await importProject(await fixture(), origin, "scratch-import", server);
-    expect(JSON.parse(result)).toMatchObject({ project: "scratch-import" });
+    const { dir, rows } = await fixture();
+    expect(await push(dir, server)).toMatchObject({ project: "scratch-import", server: origin });
     expect(server.callbackStatus).toBe(200);
     const registration = JSON.parse(
       server.requests.find((request) => request.path === "/register-cli")!.body,
     );
     expect(registration).toMatchObject({
-      client_name: "things worker-import",
+      client_name: "things CLI",
       grant_types: ["authorization_code"],
       token_endpoint_auth_method: "none",
       scope: "things",
@@ -203,10 +216,27 @@ describe("worker-import browser sign-in", () => {
     const imported = JSON.parse(
       server.requests.find((request) => request.path === "/_/import")!.body,
     );
-    expect(imported.snapshot.tables.things.rows[0]).toContainEqual({
-      $base64: "AAECAwQFBgcICQoLDA0ODw==",
-    });
+    expect(imported).toEqual({ project: "scratch-import", snapshot: rows });
     expect(server.requests.filter((request) => request.authorization)).toHaveLength(1);
+    await server.assertClosed();
+  });
+
+  it("pulls with a bearer token", async () => {
+    const { rows } = await fixture();
+    const server = await standIn({ exported: rows });
+    const dir = await emptyStore();
+    const pulled = await Effect.runPromise(
+      pullProject({
+        dir,
+        project: "scratch-import",
+        server: origin,
+        replace: false,
+        signIn: server,
+      }),
+    );
+    expect(pulled).toMatchObject({ project: "scratch-import", created: true });
+    expect(server.requests.filter((request) => request.authorization)).toHaveLength(1);
+    expect(await projectRows(dir, "scratch-import")).toEqual(rows);
     await server.assertClosed();
   });
 
@@ -252,6 +282,17 @@ describe("worker-import browser sign-in", () => {
       ).rejects.toThrow();
       expect(openBrowser).not.toHaveBeenCalled();
     }
+  });
+
+  it("says a server that can't be reached didn't answer, with why", async () => {
+    const openBrowser = vi.fn();
+    const failed = new TypeError("fetch failed", { cause: new Error("no such host") });
+    const refused = await credentials(origin, {
+      openBrowser,
+      fetchFn: () => Promise.reject(failed),
+    }).catch((error: Error) => error);
+    expect(refused).toMatchObject({ message: "the server didn't answer", cause: failed });
+    expect(openBrowser).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -315,11 +356,9 @@ describe("worker-import browser sign-in", () => {
       tokenBody: { access_token: "token", token_type: "Bearer", scope: "offline_access" },
       message: "things scope",
     },
-  ])("never imports after token exchange failure", async ({ message, ...options }) => {
+  ])("never pushes after token exchange failure", async ({ message, ...options }) => {
     const server = await standIn(options);
-    await expect(importProject(await fixture(), origin, "scratch-import", server)).rejects.toThrow(
-      message,
-    );
+    await expect(push((await fixture()).dir, server)).rejects.toThrow(message);
     expect(server.requests.some((request) => request.path === "/_/import")).toBe(false);
     await server.assertClosed();
   });
@@ -356,26 +395,28 @@ describe("worker-import browser sign-in", () => {
     "reports HTTP %i without retrying or forwarding the bearer token",
     async (importStatus) => {
       const server = await standIn({ importStatus });
-      await expect(
-        importProject(await fixture(), origin, "scratch-import", server),
-      ).rejects.toThrow(`HTTP ${importStatus}`);
+      await expect(push((await fixture()).dir, server)).rejects.toThrow(`HTTP ${importStatus}`);
       expect(server.requests.filter((request) => request.path === "/_/import")).toHaveLength(1);
       await server.assertClosed();
     },
   );
 
-  it("refuses live-looking paths and unknown tables before sign-in", async () => {
+  it("refuses a missing project and a live database before sign-in", async () => {
     const server = await standIn();
-    await expect(
-      importProject("/scratch/projects/live.db", origin, "scratch-import", server),
-    ).rejects.toThrow("backup snapshot");
-    const path = await fixture();
-    const db = new DatabaseSync(path);
-    db.exec("CREATE TABLE unrelated (id INTEGER)");
-    db.close();
-    await expect(importProject(path, origin, "scratch-import", server)).rejects.toThrow(
-      "unknown tables unrelated",
+    const { dir } = await fixture();
+    const options = { dir, server: origin, replace: false, signIn: server };
+    await expect(Effect.runPromise(pushProject({ ...options, project: "nope" }))).rejects.toThrow(
+      "no project nope",
     );
+    await expect(
+      Effect.runPromise(
+        pushProject({
+          ...options,
+          project: "scratch-import",
+          snapshot: paths(dir).database("scratch-import"),
+        }),
+      ),
+    ).rejects.toThrow("live database");
     expect(server.requests).toHaveLength(0);
   });
 

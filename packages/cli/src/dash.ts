@@ -5,6 +5,7 @@ import { projectPath } from "@things/server";
 import { Data, Effect, Schema } from "effect";
 import { spawn } from "node:child_process";
 import { liveServer } from "./lock.ts";
+import { openCommand } from "./openCommand.ts";
 import { paths, resolveProjectName } from "./StoreDirectory.ts";
 
 /** A failure `dash` reports on stderr before exiting non-zero. */
@@ -51,13 +52,8 @@ export const dashboardUrl = (dir: string, name: string | undefined) =>
 /** Opens `url` in the default browser. */
 export const openUrl = (url: string) =>
   Effect.callback<void, DashFailure>((resume) => {
-    const [command, ...args] =
-      process.platform === "darwin"
-        ? ["open", url]
-        : process.platform === "win32"
-          ? ["cmd", "/c", "start", "", url]
-          : ["xdg-open", url];
-    const child = spawn(command!, args, { stdio: "ignore" });
+    const [command, ...args] = openCommand(url);
+    const child = spawn(command, args, { stdio: "ignore" });
     child.once("error", (error) =>
       resume(Effect.fail(new DashFailure({ message: `open ${url}: ${error.message}` }))),
     );

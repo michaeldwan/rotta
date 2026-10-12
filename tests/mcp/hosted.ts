@@ -24,6 +24,16 @@ const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url))
 export const hostedUser = "suite";
 const hostedEmail = `${hostedUser}@example.com`;
 
+/**
+ * This process's environment without its THINGS_ variables, for a server or
+ * CLI a test starts: none of the caller's settings reach it.
+ */
+export function inheritedEnv(): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
+  );
+}
+
 export interface HostedServer {
   url: string;
   store: string;
@@ -55,9 +65,7 @@ export async function startHosted(
   const store = await mkdtemp(join(tmpdir(), "things-hosted-store-"));
   // No THINGS_ variable reaches cf dev, THINGS_DEV_AI included, so it binds
   // no Workers AI and touches no Cloudflare account.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
-  );
+  const env = inheritedEnv();
   await promisify(execFile)(process.execPath, [
     join(worker, "scripts", "devProject.ts"),
     store,

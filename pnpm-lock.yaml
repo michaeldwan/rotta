@@ -84,6 +84,9 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.0.0(effect@4.0.0)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.1
+        version: 1.32.1(supports-color@10.2.2)(zod@4.4.3)
       '@things/core':
         specifier: workspace:*
         version: link:../core
@@ -239,9 +242,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20260930.2
         version: 5.20260930.2
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.1
-        version: 1.32.1(supports-color@10.2.2)(zod@4.4.3)
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3

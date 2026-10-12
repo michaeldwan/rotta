@@ -16,7 +16,6 @@
 import {
   type ActorId,
   CLAIM_LEASE_MS,
-  Directory,
   IdCounter,
   legacyActor,
   mintClaimToken,
@@ -28,12 +27,13 @@ import {
 } from "@things/core";
 import { Clock, Data, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { StoreError } from "@things/server";
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { layerProjectDatabase } from "./ProjectDatabase.ts";
+import { describeCause } from "./describeCause.ts";
 import { rewriteProseIds, type IdLeftAlone, type RewrittenIds } from "./proseIds.ts";
-import { listProjects, openDirectory, paths, resolveProjectName } from "./StoreDirectory.ts";
+import { paths, resolveProjectName, writeProject } from "./StoreDirectory.ts";
 
 /** An import was refused or failed. The project is left as it was. */
 export class ImportError extends Data.TaggedError("ImportError")<{
@@ -838,27 +838,6 @@ const insertRows = (rows: ProjectRows) =>
     }
   });
 
-/**
- * A failure's message with the messages of what caused it, such as an SQL
- * error's reason and the SQLite error under it.
- */
-const describeCause = (cause: unknown): string => {
-  const messages: Array<string> = [];
-  let next: unknown = cause;
-  for (let depth = 0; typeof next === "object" && next !== null && depth < 5; depth++) {
-    const { message } = next as { readonly message?: unknown };
-    if (typeof message === "string" && message !== "" && !messages.includes(message)) {
-      messages.push(message);
-    }
-    const { reason, cause: inner } = next as {
-      readonly reason?: unknown;
-      readonly cause?: unknown;
-    };
-    next = reason ?? inner;
-  }
-  return messages.length > 0 ? messages.join(": ") : String(cause);
-};
-
 /** The line `import` prints for the project. */
 export interface ProjectSummary {
   readonly project: string;
@@ -899,10 +878,10 @@ export interface ImportResult {
 /**
  * Adds the things `scopes` select from the backup at `snapshot` to `project`,
  * or the project it's an alias of, in the store `dir`, creating, registering
- * and migrating the project's database if missing. Reads the project's old
- * ids, takes ids from its counter, and writes every row in one transaction, so
- * a failure leaves the project as it was (a database the import created is
- * removed again, and unregistered).
+ * and migrating the project's database if missing (`writeProject`). Reads the
+ * project's old ids, takes ids from its counter, and writes every row in one
+ * transaction, so a failure leaves the project as it was: a project the
+ * import was to create gets no database, and isn't left registered.
  */
 export const importProject = (options: {
   readonly dir: string;
@@ -922,7 +901,7 @@ export const importProject = (options: {
 
     // An alias, or a name in another case, names its project, so the things
     // go there; the project line names it by its own name, its database's.
-    const project = yield* resolveProjectName(dir, options.project).pipe(
+    const named = yield* resolveProjectName(dir, options.project).pipe(
       Effect.mapError(
         (cause) =>
           new ImportError({
@@ -931,35 +910,6 @@ export const importProject = (options: {
           }),
       ),
     );
-    // The project's own file, by exact name: on a case-insensitive
-    // filesystem, asking whether `Alpha.db` exists finds `alpha.db`.
-    const projects = yield* listProjects(dir).pipe(
-      Effect.mapError((cause) => new ImportError({ message: cause.message, cause })),
-    );
-    const database = paths(dir).database(project);
-    const created = !projects.includes(project);
-    yield* Effect.try({
-      try: () => mkdirSync(paths(dir).projects, { recursive: true }),
-      catch: (cause) =>
-        new ImportError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
-    });
-    // A new project is registered in the directory before its database is
-    // created, as the server registers one, so a name the directory refuses
-    // (an alias, ignoring case) gets no database. A failed import removes the
-    // registration.
-    const onDirectory = <A, E>(operation: Effect.Effect<A, E, SqlClient>) =>
-      Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
-    const registered = created
-      ? (yield* onDirectory(Directory.registerProject(project)).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ImportError({
-                message: `register ${project} in ${paths(dir).directory}: ${describeCause(cause)}`,
-                cause,
-              }),
-          ),
-        )).registered
-      : false;
 
     const write = Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -981,27 +931,21 @@ export const importProject = (options: {
       );
     });
 
-    const { plan, prose } = yield* write.pipe(
-      Effect.provide(layerProjectDatabase(database, paths(dir).backups(project))),
+    const {
+      project,
+      database,
+      created,
+      result: { plan, prose },
+    } = yield* writeProject(dir, named, write).pipe(
       Effect.mapError((cause) =>
         cause instanceof ImportError
           ? cause
-          : new ImportError({ message: `import into ${database}: ${describeCause(cause)}`, cause }),
-      ),
-      Effect.onError(() =>
-        Effect.gen(function* () {
-          if (!created) return;
-          yield* Effect.sync(() => {
-            for (const suffix of ["", "-wal", "-shm"]) {
-              rmSync(`${database}${suffix}`, { force: true });
-            }
-          });
-          // After the files go, so opening the directory doesn't register
-          // the database again. If this fails, the project stays registered.
-          if (registered) {
-            yield* onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore);
-          }
-        }),
+          : cause instanceof StoreError
+            ? new ImportError({ message: cause.message, cause })
+            : new ImportError({
+                message: `import into ${paths(dir).database(named)}: ${describeCause(cause)}`,
+                cause,
+              }),
       ),
     );
 

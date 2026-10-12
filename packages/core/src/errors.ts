@@ -1,5 +1,6 @@
 import { Data, Schema, SchemaAST, SchemaIssue } from "effect";
 import { Actor, describeActor } from "./Actor.ts";
+import { isObject } from "./isObject.ts";
 import { EdgeType, GoalState, Status, ThingType } from "./tools/inputs.ts";
 
 // The refusals an operation can return. Each is a tagged Effect error with the
@@ -404,9 +405,6 @@ export const toRefusal = (error: OperationError): Refusal =>
 
 // ---------------------------------------------------------------------------
 // input problems
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A path into the input as it's written in a refusal: `ops[1].id`, `filter.status[0]`. */
 export const formatPath = (path: ReadonlyArray<PropertyKey>): string =>

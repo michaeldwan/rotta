@@ -11,6 +11,7 @@ import { serve } from "./serve.ts";
 import { currentHost, installService, uninstallService } from "./service.ts";
 import { openDirectory, resolveDirectory, resolveProjectName } from "./StoreDirectory.ts";
 import { createBackups, listBackups, pruneBackups } from "./storeBackups.ts";
+import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
 
 const dirFlag = Flag.String("dir").pipe(
@@ -145,7 +146,7 @@ const backupPrune = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Apply retention: keep every backup from the last 24h, then the newest per UTC day until 3 days old; delete the rest. Prints one JSON line per deleted backup.",
+    "Apply retention: keep every backup from the last 24h, then the newest per UTC day until 3 days old; delete the rest. A prepull backup, which things pull --replace takes of the rows it replaces, is never deleted: remove it by hand once it isn't needed. Prints one JSON line per deleted backup.",
   ),
 );
 
@@ -194,6 +195,109 @@ const importCommand = Command.make(
 ).pipe(
   Command.withDescription(
     "Add one project's things from a Go store backup to the project's database, creating the project if missing. Takes the live things carrying any of the scopes, and the live things with no scope under them through child_of. Writes in one transaction, so a failure leaves the project as it was, and can run while serve has the project open. Thing ids continue the project's counter, and each thing keeps its old id as its thing_oid property, which still resolves it. A thing whose old id the project already holds is skipped, so rerunning an import adds only what's new. An edge whose other end isn't in the project after the import is dropped. In titles, bodies, comments and goal text, a whole-word old id, or a prefix of 8 or more characters that matches one thing, becomes #N when that thing is in the project; any other stays as written. Prints one JSON line for the project with its counts, then one per thing skipped, one per Go property named thing_oid left out, one per edge dropped, one with the old ids the prose had rewritten, one per old id or prefix left as written, and one per child_of cycle in the backup that takes in an added thing, which is imported as it is.",
+  ),
+);
+
+const serverArgument = Argument.String("server").pipe(
+  Argument.withDescription(
+    "The hosted server's URL, such as https://things.example.com; only its origin is used. https, or http on loopback for a Worker under cf dev.",
+  ),
+);
+
+/**
+ * A push or pull that SIGINT or SIGTERM interrupts didn't finish, so the
+ * process exits non-zero, where an interrupted `serve` stops cleanly.
+ */
+let interruptedExit = 0;
+const unfinishedWhenInterrupted = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.onInterrupt(effect, () =>
+    Effect.sync(() => {
+      interruptedExit = 1;
+    }),
+  );
+
+const pushCommand = Command.make(
+  "push",
+  {
+    dir: dirFlag,
+    as: Flag.String("as").pipe(
+      Flag.withDescription(
+        "The hosted project to write. Without it, the hosted project takes the local project's own name.",
+      ),
+      Flag.optional,
+    ),
+    replace: Flag.Boolean("replace").pipe(
+      Flag.withDescription(
+        "Replace the hosted project's things, saving its rows first into a project database under backups/@hosted/<hosted project>/.",
+      ),
+      Flag.withDefault(false),
+    ),
+    snapshot: Flag.String("snapshot").pipe(
+      Flag.withDescription(
+        "Send this backup file instead of a fresh backup of <project>, which then names the hosted project unless --as does. A live database is refused: one in WAL mode, as a database in a store's projects/ is once a server or a command has opened it.",
+      ),
+      Flag.optional,
+    ),
+    project: Argument.String("project").pipe(
+      Argument.withDescription("The local project to send, by its name or one of its aliases."),
+    ),
+    server: serverArgument,
+  },
+  ({ dir, as, replace, snapshot, project, server }) =>
+    withDirectory(dir, (dir) =>
+      Effect.flatMap(
+        unfinishedWhenInterrupted(
+          pushProject({
+            dir,
+            project,
+            server,
+            as: Option.getOrUndefined(as),
+            replace,
+            snapshot: Option.getOrUndefined(snapshot),
+          }),
+        ),
+        (result) => printLines([result]),
+      ),
+    ),
+).pipe(
+  Command.withDescription(
+    "Copy a whole project from this store to a hosted things, creating the hosted project if missing. Every row moves as it is, ids kept: things, edges, comments, goals, history, claims, summaries and the id counter. Nothing is merged, and aliases stay behind. The hosted project takes the local project's own name, whichever alias or case names it here, unless --as names it. Sends a fresh backup of the project, taken into backups/<project>/ as backup create takes one, retention included, so it can run while serve does. A hosted project that already has things is refused, unchanged, unless --replace: that downloads its rows into backups/@hosted/<hosted project>/ first, by the hosted project's own name, then replaces them only if they haven't changed since. Pushing that file with --snapshot and --replace puts them back. Nothing prunes it: it stays until you delete it. Refused too when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the hosted project by its own name; server; from, the local project (not with --snapshot); snapshot, the file sent; rows, the count per table; and saved, the file holding the rows a replace replaced.",
+  ),
+);
+
+const pullCommand = Command.make(
+  "pull",
+  {
+    dir: dirFlag,
+    as: Flag.String("as").pipe(
+      Flag.withDescription(
+        "The local project to write, by its name or one of its aliases. Without it, the local project takes the hosted project's own name.",
+      ),
+      Flag.optional,
+    ),
+    replace: Flag.Boolean("replace").pipe(
+      Flag.withDescription(
+        "Replace the local project's things, backing it up first into its own backups/<project>/ with reason prepull.",
+      ),
+      Flag.withDefault(false),
+    ),
+    project: Argument.String("project").pipe(
+      Argument.withDescription("The hosted project to copy, by its name or one of its aliases."),
+    ),
+    server: serverArgument,
+  },
+  ({ dir, as, replace, project, server }) =>
+    withDirectory(dir, (dir) =>
+      Effect.flatMap(
+        unfinishedWhenInterrupted(
+          pullProject({ dir, project, server, as: Option.getOrUndefined(as), replace }),
+        ),
+        (result) => printLines([result]),
+      ),
+    ),
+).pipe(
+  Command.withDescription(
+    "Copy a whole project from a hosted things into this store, creating and registering the local project if missing. Every row moves as it is, ids kept, and nothing is merged; aliases stay behind. The local project takes the hosted project's own name, whichever alias or case names it on the server, unless --as names it; either way a name or alias this store already has, in any case, is that project. A local project that already has things is refused, unchanged, unless --replace: that backs it up first into the local project's backups/<project>/, then replaces its rows in one transaction only if they haven't changed since the backup. Retention never deletes that prepull backup: it stays until you delete it. Can run while serve has the project open; the server reads the new rows from then on. Refused too when the hosted project doesn't exist, and when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the local project by its own name; server; from, the hosted project by its own name; database; created; rows, the count per table; and saved, the backup holding the rows a replace replaced.",
   ),
 );
 
@@ -268,6 +372,8 @@ const things = Command.make("things").pipe(
     dashCommand,
     backupCommand,
     importCommand,
+    pushCommand,
+    pullCommand,
     aliasCommand,
     unaliasCommand,
     serviceCommand,
@@ -288,6 +394,7 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "UnknownMigrationError") ||
     Predicate.isTagged(error, "SkippedMigrationError") ||
     Predicate.isTagged(error, "ImportError") ||
+    Predicate.isTagged(error, "TransferError") ||
     Predicate.isTagged(error, "InvalidNameError") ||
     Predicate.isTagged(error, "NameTakenError") ||
     Predicate.isTagged(error, "ProjectNotFoundError") ||
@@ -310,9 +417,11 @@ Command.run(things, { version }).pipe(
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain({
     disableErrorReporting: true,
-    // SIGINT and SIGTERM interrupt the server; that's a clean stop, not a failure.
+    // SIGINT and SIGTERM interrupt the server; that's a clean stop, not a
+    // failure. Interrupting a push or pull is one (`interruptedExit`).
     teardown: (exit, onExit) => {
-      if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return onExit(0);
+      if (Exit.isSuccess(exit)) return onExit(0);
+      if (Cause.hasInterruptsOnly(exit.cause)) return onExit(interruptedExit);
       // The CLI module renders its own parse errors and help.
       if (!Predicate.isTagged(Cause.squash(exit.cause), "ShowHelp")) report(exit.cause);
       onExit(1);

@@ -4,6 +4,7 @@ export { contentDigest, digestFields } from "./contentDigest.ts";
 export * as Directory from "./directory/index.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
+export { isObject } from "./isObject.ts";
 export { actorJson, legacyActor, recordActor, type ActorId } from "./model/actors.ts";
 export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
 export {
@@ -38,6 +39,15 @@ export {
 } from "./schema/migrate.ts";
 export { migrations } from "./schema/migrations/index.ts";
 export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
+export {
+  loadSnapshot,
+  readSnapshot,
+  SnapshotRefused,
+  snapshotState,
+  type Snapshot,
+  type SnapshotTable,
+  type SnapshotValue,
+} from "./snapshot.ts";
 export {
   generateQueuedSummaries,
   SummaryGenerationError,
