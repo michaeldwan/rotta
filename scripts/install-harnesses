@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Install integrations for harnesses on PATH, after dogfood installs the CLI.
+# Each availability check precedes that harness's commands and file changes.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd -P)"
+
+if [ -x "$(command -v claude)" ]; then
+  # Local marketplaces load this checkout in place. Re-point an existing
+  # marketplace first; removing it uninstalls its plugin.
+  marketplace="$(claude plugin marketplace list --json | node -e '
+    const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    if (!Array.isArray(all) || all.some((m) => !m || typeof m.name !== "string" || (m.path != null && typeof m.path !== "string"))) {
+      throw new Error("Invalid Claude Code marketplace listing");
+    }
+    const things = all.find((m) => m.name === "things");
+    console.log(things ? (things.path ?? "") : "none");
+  ')"
+  if [ "$marketplace" != "$repo" ]; then
+    if [ "$marketplace" != "none" ]; then
+      claude plugin marketplace remove things
+    fi
+    claude plugin marketplace add "$repo"
+  fi
+  # Missing integration is a successful listing result, never a failed probe.
+  installed="$(claude plugin list --json | node -e '
+    const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    if (!Array.isArray(all) || all.some((p) => !p || typeof p.id !== "string" || typeof p.scope !== "string")) {
+      throw new Error("Invalid Claude Code plugin listing");
+    }
+    console.log(all.some((p) => p.id === "things@things" && p.scope === "user") ? "yes" : "no");
+  ')"
+  if [ "$installed" = "no" ]; then
+    claude plugin install things@things
+  fi
+else
+  echo "Skipping Claude Code integration: no executable claude on PATH"
+fi
+
+if [ -x "$(command -v pi)" ]; then
+  # pi loads a local path without copying. Remove the auto-discovered copy
+  # only after a successful probe, to avoid loading the extension twice.
+  installed="$(pi list)"
+  rm -rf "$HOME/.pi/agent/extensions/things"
+  if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then
+    pi install "$repo/harness/pi"
+  fi
+else
+  echo "Skipping pi integration: no executable pi on PATH"
+fi
+
+if [ -x "$(command -v codex)" ]; then
+  "$repo/scripts/install-codex" "$repo"
+else
+  echo "Skipping Codex integration: no executable codex on PATH"
+fi

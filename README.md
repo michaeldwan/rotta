@@ -347,7 +347,8 @@ identity.
 ### Installing main from a checkout
 
 To run unreleased code from `main`, install from a checkout instead of a
-release. This needs mise, plus `claude`, `pi` and `codex` on your PATH:
+release. This needs mise. Put the agents you use (`claude`, `pi` or `codex`)
+on your PATH to install their integrations:
 
 ```console
 $ git clone https://github.com/michaeldwan/things && cd things
@@ -356,8 +357,9 @@ $ mise run dogfood       # installs `things` into ~/bin, plus the agent plugins
 ```
 
 `mise run dogfood` is `mise run binstall` followed by the Claude Code plugin,
-pi extension and Codex installs. It runs all three, so without one of the
-agents, run `mise run binstall` and the others' installs by hand. It updates user settings
+pi extension and Codex installs for agents available on PATH. It names each
+agent it skips and leaves that agent's integration files alone. A failed
+integration command stops the task with its error. It updates user settings
 and the shared CLI/server, so use it only for an authorized install from
 `main`, never to verify a branch. The separate pi RPC worker package is
 described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).

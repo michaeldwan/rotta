@@ -74,8 +74,9 @@ files or WAL sidecars, are the source for dev copies.
 
 **No branch installs over the live installation.** `mise run binstall` refuses
 outside `main`; it replaces the shared `~/bin/things` with a fresh compile and
-restarts the LaunchAgent if loaded. `mise run dogfood` also updates the installed harness
-integrations, and `scripts/install-codex` alone rewrites `~/.codex/config.toml`
+restarts the LaunchAgent if loaded. `mise run dogfood` also updates harness
+integrations for agents on PATH, naming and skipping absent agents without changing
+their integration files, and `scripts/install-codex` alone rewrites `~/.codex/config.toml`
 unless `CODEX_HOME` names a scratch directory. Don't use any of them to test a
 branch. Don't restart or replace the live server to inspect branch behavior. A bounded task can forbid these actions
 on `main` too -- follow its boundaries.

@@ -778,7 +778,10 @@ default.
 
 `mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`,
 then restarts `dev.things.serve` when loaded. `dogfood` also refreshes the
-Claude Code plugin, the pi things extension and the Codex integration. Neither
+Claude Code plugin, the pi things extension and the Codex integration through
+`scripts/install-harnesses`, only for agents on PATH. It names absent agents
+and skips their integration files; available agents' command errors stop the
+task. Neither
 task is a branch test. The installer compiles this machine's executable with `--production` and renames it over
 `<bin>/things`. It accepts an explicit isolated bin path for scratch
 verification, and refuses a symlink or a `things` that isn't an earlier

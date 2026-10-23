@@ -251,48 +251,6 @@ exec node "$root/packages/cli/scripts/seed-dev.ts" --reset "$@"
 """
 
 [tasks.dogfood]
-description = "Install the compiled CLI, the Claude Code plugin and pi extension in place, and the Codex integration, from this checkout"
+description = "Install the compiled CLI and integrations for Claude Code, pi and Codex when available on PATH"
 depends = ["binstall"]
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-repo="$PWD"
-
-# Claude Code: this checkout is the `things` marketplace. Claude Code reads a
-# plugin from a local directory marketplace in place (`claude plugin list`
-# shows harness/claude-code as its readFromFolder), so a session runs
-# harness/claude-code as the checkout has it when it starts or runs
-# /reload-plugins, whatever version plugin.json sets; `claude plugin update`
-# has nothing to do. Re-point a `things` marketplace registered anywhere else,
-# such as the GitHub one a release install adds; removing it uninstalls its
-# plugin. Prints "none" when no marketplace is named `things`, and "" for one
-# with no path, such as a GitHub source.
-marketplace="$(claude plugin marketplace list --json | node -e '
-  const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  const things = all.find((m) => m.name === "things");
-  console.log(things ? (things.path ?? "") : "none");
-')"
-if [ "$marketplace" != "$repo" ]; then
-  if [ "$marketplace" != "none" ]; then
-    claude plugin marketplace remove things
-  fi
-  claude plugin marketplace add "$repo"
-fi
-if ! claude plugin list --json | node -e '
-  const all = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  process.exit(all.some((p) => p.id === "things@things" && p.scope === "user") ? 0 : 1);
-'; then
-  claude plugin install things@things
-fi
-
-# pi: install the extension from this checkout; pi loads a local path without
-# copying. Remove any auto-discovered copy to avoid loading the extension twice.
-rm -rf "$HOME/.pi/agent/extensions/things"
-installed="$(pi list)"
-if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then
-  pi install "$repo/harness/pi"
-fi
-
-# Codex: the things server with this checkout's headers helper, and the plugin.
-scripts/install-codex "$repo"
-"""
+run = "./scripts/install-harnesses"

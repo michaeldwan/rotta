@@ -23,8 +23,8 @@ if [ ! -x "$helper" ]; then
   echo "install-codex: $repo isn't a things checkout: no $helper" >&2
   exit 1
 fi
-if ! command -v codex >/dev/null; then
-  echo "install-codex: codex isn't on PATH" >&2
+if [ ! -x "$(command -v codex)" ]; then
+  echo "install-codex: codex isn't executable on PATH" >&2
   exit 1
 fi
 
@@ -106,7 +106,7 @@ fi
 root="$(codex plugin marketplace list |
   awk '$1 == "things" { sub(/^things[ \t]+/, ""); print }')"
 if [ -n "$root" ] && [ "$root" != "$repo" ]; then
-  codex plugin remove things@things >/dev/null 2>&1 || true
+  codex plugin remove things@things
   codex plugin marketplace remove things
 fi
 if [ "$root" != "$repo" ]; then
