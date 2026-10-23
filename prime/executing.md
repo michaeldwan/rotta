@@ -48,10 +48,11 @@ Repeat these steps with all given ids:
    children are already terminal needs no implementation; continue to goal verification.
 
 3. Read `git status` and the diff in the worktree the thing was built in. If it changed, commit
-   that thing's work there with its id in the subject. If that is its own worktree, merge the
-   branch into the run's branch, resolve any conflicts, and remove the worktree. Don't make an
-   empty commit for a plan whose children already landed all artifact changes. If it's a given
-   target whose close is deferred, commit and merge its implementation now.
+   that thing's work there with a subject that describes the change. If that is its own
+   worktree, merge the branch into the run's branch, resolve any conflicts, and remove the
+   worktree. Don't make an empty commit for a plan whose children already landed all artifact
+   changes. If it's a given target whose close is deferred, commit and merge its
+   implementation now.
 
 4. For a plan, follow the `goal-verification` procedure in the run's worktree after its work
    has merged. Fix an unmet goal before continuing. If a goal is wrong or unreachable, stop and
@@ -120,9 +121,8 @@ Run this once over the whole diff:
 
 Follow the `goal-verification` procedure for every given plan. A given task has no goals.
 
-If a step fails or finds a problem, fix it and commit the coherent change with the relevant
-target id in the subject. Then repeat the end pass against the new diff. Continue until the
-checks pass{{#afterRun}}, `after_run` has nothing left to address,{{/afterRun}} and every goal is
+If a step fails or finds a problem, fix it and commit the coherent change. Then repeat the end
+pass against the new diff. Continue until the checks pass{{#afterRun}}, `after_run` has nothing left to address,{{/afterRun}} and every goal is
 achieved. Stop and report if the requested outcome can't be reached without changing a goal.
 
 Record the checks and goal results on each target with `add_comment`. Close a given task after the
