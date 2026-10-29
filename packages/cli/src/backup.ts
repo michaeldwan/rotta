@@ -150,9 +150,13 @@ export const writeStamped = <E, R>(
 
 /**
  * Snapshots `database` into `backups` with `VACUUM INTO`, which reads one
- * consistent snapshot through its own read-only connection, so it runs beside
- * a server writing the database. The file is named and written by
- * `writeStamped`.
+ * consistent snapshot through its own connection, so it runs beside a server
+ * writing the database, and writes no rows. Opening and closing the
+ * connection may still recover or checkpoint the source, as any connection's
+ * can. It isn't read-only: bun's SQLite then can't read a WAL database whose
+ * `-wal` and `-shm` files are gone, as they are after the last connection to
+ * it closes, and `PRAGMA query_only` refuses `VACUUM INTO`. The file is
+ * named and written by `writeStamped`.
  */
 export const create = (
   database: string,
@@ -166,7 +170,7 @@ export const create = (
       Effect.try({
         try: () => {
           if (!existsSync(database)) throw new Error(`no database at ${database}`);
-          return new DatabaseSync(database, { readOnly: true });
+          return new DatabaseSync(database, { timeout: 5000 });
         },
         catch: wrap,
       }),

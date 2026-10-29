@@ -2,9 +2,10 @@
 // THINGS_TEST_SERVER names: the dashboard it carries, backups on bun's SQLite,
 // a project's rows read and loaded by push and pull, and service install
 // naming its own path.
-import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -61,6 +62,25 @@ describe.skipIf(compiled === undefined)("a compiled things", () => {
     );
     expect(pruned.code, pruned.stderr).toBe(0);
     expect(existsSync(backup.path)).toBe(true);
+  });
+
+  // A WAL database's last connection to close removes its -wal and -shm files.
+  test("backs up a WAL database without its -wal and -shm files", async () => {
+    const store = await mkdtemp(join(tmpdir(), "things-wal-backup-"));
+    scratch.push(store);
+    await mkdir(join(store, "projects"));
+    const database = join(store, "projects", "quiet.db");
+    const db = new DatabaseSync(database);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (a); INSERT INTO t VALUES (1)");
+    db.close();
+    expect(readdirSync(join(store, "projects"))).toEqual(["quiet.db"]);
+
+    const created = await things(["backup", "create", "quiet", "--dir", store], store);
+    expect(created.code, created.stderr).toBe(0);
+    const backup = JSON.parse(created.stdout.trim().split("\n")[0]!) as { path: string };
+    const copy = new DatabaseSync(backup.path, { readOnly: true });
+    expect(copy.prepare("SELECT a FROM t").all()).toEqual([{ a: 1 }]);
+    copy.close();
   });
 
   // A server that keeps what push sends and answers pull with it, in place of
