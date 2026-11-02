@@ -21,7 +21,14 @@ Implement what the thing asks for. Run the tests, lint, build, and other checks 
 the project. Keep fixing the work until every check passes. If the project declares no checks,
 say so and run none. If a check can't run, stop and report why.
 
-Capture anything you notice but won't do as an open note under the plan:
+Finish incomplete work, defects introduced by the change, and straightforward corrections
+within this task before reporting or running a review hook. Don't file them as notes to
+avoid finishing the task. Internal implementation choices are yours to make within the
+agreed scope.
+
+Capture discoveries that belong to another task, need an integration decision, or fall
+outside this task as open notes under the plan. Say what remains and why; the executor
+reassesses them as the run progresses:
 
     create {"title":"<what you noticed>","type":"note","body":"<where and why>","parent":<plan-id>}
 
@@ -31,9 +38,12 @@ After the project checks pass, run:
 
 {{afterTask}}
 
-Address everything it finds. Run the project checks and `after_task` again after each change.
-Continue until the checks pass and `after_task` finds nothing. If it can't run, stop and report
-why.
+Address its findings and rerun the project checks after changes. For a review, wait for all
+reviewers before editing, keep the reviewed revision and report, and pass the prior findings
+and fix diff to subsequent rechecks. Review the fixes and their affected flow; repeat the
+full review only when the changes invalidate its broader coverage. For other hooks, rerun
+them when fixes affect what they establish. Continue until the checks pass and `after_task`
+has nothing left to address. If it can't run, stop and report why.
 
 {{/afterTask}}## Report
 

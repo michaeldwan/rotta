@@ -1,8 +1,10 @@
 DELIVERY-REVIEW — review finished work with the human
 
 Start when the plan is `reviewable`. Review two things with the human: their reaction to the
-finished result, and every open note under the plan. The human decides whether the result is
-right and what happens to each note.
+finished result, and the notes execution explicitly deferred, with the reason for each.
+Routine in-scope corrections belong to execution and should already be resolved. If any
+were missed, finish them without asking for the same authorization again. The human decides
+whether the result is right and what happens to the deferred work.
 
 Read the plan and its open descendants:
 

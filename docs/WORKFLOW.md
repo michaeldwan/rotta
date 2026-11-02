@@ -158,18 +158,15 @@ that it prescribes line numbers and helper names another task will change.
 
 Autonomous, inside the approved plan. The tasks were written during planning; the system claims and runs them. Rerouting is a response to new information: when execution genuinely learns something — a task turns out unnecessary, a new step becomes needed, two streams can run in parallel, a spike resolves which path is right — the system adapts the tasks and keeps going. A well-planned piece of work may execute exactly as written; that's success, not rigidity.
 
-The scope rule sorts every discovery: what stands in the way of the plan's goals becomes a task — it gets done this iteration. Everything else is captured as a note under the plan — in the moment, in context, not saved up for a handoff — where it waits, out of `ready`, for delivery review. Nothing in this stage requests your attention: if execution blocks on a question only you can answer, that's a planning defect, and it comes back to you as one. Coming back is the correct move, not a failure to hide — the defect is in the plan, never in the asking.
+The executor reassesses notes at the start and as tasks land. Incomplete work, defects introduced by the change, and straightforward corrections within the agreed scope become tasks and get done this iteration. A note another active task will resolve is checked when that task lands; a note already resolved by subsequent work is closed with the evidence. Optional improvements and unrelated work stay as notes under the plan, with the reason they're deferred. Notes stay out of `ready`, so an empty task frontier isn't proof that their work is settled.
+
+Routine engineering decisions belong to execution. You don't need to request a separate cleanup pass or authorize an in-scope fix again. If a note requires a change to the agreed outcome, scope, or behavior that the plan and conversation don't settle, the executor brings that decision to you while continuing independent work. A decision that could change this implementation is settled before final review, rather than tucked into a completion summary.
 
 An executor that comes to believe a goal is wrong doesn't edit the goal — and doesn't silently obey it into wasted work, either. Execution returns to you early and explains why the goal can't be reached as written, rather than presenting finished work.
 
 The stage ends when the plan's verification passes and the plan reads `reviewable`: every goal's verification walked against the artifact -- what's actually there, not anyone's memory of building it -- plus the project's declared executable checks green on the combined final diff. Review is configurable rather than baked into the cycle: an optional `after_task` prompt runs at each unit handoff, and an optional `after_run` prompt runs once after every target's frontier and the combined diff settle. An absent or explicitly empty hook runs no review at that checkpoint; validation still runs. A model tier left absent or explicitly empty makes that spawn inherit the executor's session model.
 
-Checks, configured review and goal walks must describe the same finished
-artifact. If a check or hook finds a problem, the executor fixes and commits
-the coherent change, then repeats the end pass against the new diff. Earlier
-passing evidence doesn't cover a later fix. The executor records checks and
-goal results, closes given tasks after the end pass, and leaves given plans
-open for your delivery review.
+Notes, checks, and goal walks settle before the final review hook. A known correction isn't left for after an expensive review. Reviewers read the same revision, and the executor waits for their combined findings before editing. After fixes, it reassesses notes, reruns project checks and goal verification, and gives the prior report and fix diff to a focused recheck. A full review is repeated only when the changes invalidate its broader coverage. Other hooks rerun when fixes affect what they establish. Earlier passing evidence doesn't cover a later fix. The executor records checks and goal results, closes given tasks after the end pass, and leaves given plans open for your delivery review.
 
 Completing every task doesn't prove the outcomes arrived — the decomposition may have drifted while rerouting. The plan's own goals are always verified against what actually shipped.
 
@@ -182,7 +179,7 @@ Now you're looking at the finished thing: runnable, demoable, inspectable, with 
 
 How much ceremony it gets is up to you, and it varies by project: run it locally, cut a beta build, deploy to staging, publish a draft and circulate it, open a pull request and let reviewers in.
 
-Delivery review's agenda is your feedback plus the notes that accumulated under the plan during execution. Open note-only branches don't delay it — they're part of what it looks at. A note can't hide unfinished task/plan descendants. Every item lands one of four ways:
+Delivery review's agenda is your feedback plus the notes execution explicitly deferred, with the reason for each. Routine in-scope corrections are already done. Open note-only branches don't delay it — they're deliberately separate work or decisions that don't change this implementation. A note can't hide unfinished task/plan descendants. Every item lands one of four ways:
 
 - **Fixed on the spot** — something real, small, and mechanical, touching no goal: an unset env var, a typo'd flag. Fixed in the conversation, noted, nothing more spun up.
 - **Refine** — the plan's value isn't delivered without it. It goes back through planning — sometimes one sentence of clarification, sometimes real work of extracting what you actually meant — lands as tasks or nested plans, and the next iteration executes it. A note folded in is converted into that work, context and all.
@@ -206,7 +203,7 @@ Landing is short because the work already did it: discoveries were captured the 
 1. Something occurs to you — or to an agent mid-task. It's **captured** as a **note**, under the plan it emerged from or in the inbox, and everyone keeps working.
 2. You decide something's worth doing. **Planning** starts: intent extracted, related notes folded in, **goals** dialed in until you **approve** them.
 3. **Plan review** hardens the plan — context-free agents hunt defects until it's **ready**: goals approved, execution-ready, waiting on you.
-4. You kick it off. **Execution** runs the tasks autonomously — in-path discoveries become tasks, everything else lands as notes under the plan — then validates the combined final diff, runs its configured `after_run` prompt once, and confirms every goal's outcome against what actually shipped.
+4. You kick it off. **Execution** runs the tasks and reassesses notes as work lands. It finishes in-scope corrections, records why other work is deferred, and validates the combined final diff and every goal before its configured `after_run` prompt. Review fixes get focused rechecks.
 5. **Delivery review**: now the built thing is in front of you, and you judge it against what you meant, with the plan's accumulated notes on the table. Every item is fixed on the spot, **refined** into the next **iteration**, **deferred** to the inbox, or **dismissed**.
 6. Iterations repeat until you call it **good**.
 7. **Land**: you put the work across the project's completion point; the plan closes — the tool won't close it over an unprocessed note.

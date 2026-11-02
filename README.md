@@ -52,12 +52,14 @@ it from the repo and graph alone. Anything load-bearing still stuck in the chat
 gets put into the plan.
 
 **Execute** picks ready work, claims it, reads its full context, builds and
-checks it. Tasks are steps, not independently graded outcomes. Work that could
-have been requested on its own is a nested plan with its own goals. Once the
-combined changes pass project checks and every goal has been verified against
-what shipped, the given plan is `reviewable` and comes back to you, still open.
+checks it. It reassesses notes as tasks land, finishes in-scope corrections, and
+records why other work is deferred before final review. Tasks are steps, not
+independently graded outcomes. Work that could have been requested on its own is
+a nested plan with its own goals. Once the combined changes pass project checks
+and every goal has been verified against what shipped, the given plan is
+`reviewable` and comes back to you, still open.
 
-**Delivery review** puts the finished thing and execution's accumulated notes
+**Delivery review** puts the finished thing and explicitly deferred notes
 in front of you. Did the declared outcomes achieve your objective? Is it what
 you wanted? Refinement goes back through planning -- one plan for the work, not
 one per round of feedback.
