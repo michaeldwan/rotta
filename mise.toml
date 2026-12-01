@@ -141,20 +141,15 @@ depends = ["web-build"]
 run = "THINGS_TEST_HOST=example-node pnpm --dir tests/mcp test"
 
 [tasks."worker-dev"]
-description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, with variables from packages/worker/.dev.vars, e.g. DEV_EMAIL=you@example.com and PEOPLE={\"you@example.com\":\"you\"}, whom every loopback request is. Pass cf dev flags after --, e.g. --port 8788. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to"
+description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, with variables from packages/worker/.dev.vars, e.g. THINGS_DEV_EMAIL=you@example.com, whom every loopback request is. Pass cf dev flags after --, e.g. --port 8788. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to"
 depends = ["web-build"]
 dir = "packages/worker"
-run = "pnpm exec cf dev"
+run = "pnpm exec cf dev --mode dev"
 
 [tasks."worker-demo"]
 description = "Serve the Cloudflare Worker locally (cf dev, port 8787) with a copy of the things project's newest backup, signed in as $USER; prints how to connect Claude Code and pi"
 depends = ["web-build"]
 run = "./scripts/worker-demo"
-
-[tasks."worker-deploy"]
-description = "Deploy from root .env.cloudflare or shell env: mise run worker-deploy [-- --dry-run|--bootstrap]. For a new Worker, --bootstrap creates a guarded 503 placeholder before setting secrets. cf provisions OAuth KV and preserves secrets; --dry-run only builds"
-depends = ["web-build"]
-run = "node packages/worker/scripts/deploy.ts"
 
 [tasks.test]
 description = "Run all tests: the TS packages, the workerd tests, the Worker, the web frontend, and the MCP suite against both hosts"
@@ -167,15 +162,15 @@ run = "pnpm --recursive run typecheck"
 [tasks.lint]
 description = "Lint (oxlint) and typecheck the TS workspace"
 depends = ["typecheck"]
-run = "pnpm exec oxlint --deny-warnings cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
-run = "pnpm exec oxfmt cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt-check]
 description = "Check the TS workspace's formatting (oxfmt) without writing changes"
-run = "pnpm exec oxfmt --check cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt --check examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"

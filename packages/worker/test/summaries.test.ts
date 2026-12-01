@@ -16,7 +16,7 @@ import {
 } from "../src/summaries.ts";
 import { digest, request, snapshot, tool, toolResult } from "./helpers.ts";
 
-const md = { browser: "md@example.com" };
+const author = "author@example.com";
 
 const source = { title: "Hosted summaries", body: "Generate them on Workers AI.", goals: ["one"] };
 
@@ -111,7 +111,7 @@ const storedSummary = (project: string, id: number) =>
 
 const dataVersion = async (project: string) =>
   (
-    (await (await request("GET", `/${project}/-/api/version`, md)).json()) as {
+    (await (await request("GET", `/${project}/-/api/version`, author)).json()) as {
       data_version: number;
     }
   ).data_version;
@@ -119,17 +119,20 @@ const dataVersion = async (project: string) =>
 const shownSummary = async (project: string, id: number) =>
   (
     await toolResult<{ items: Array<{ summary: string | null }> }>(
-      await tool(md, project, "show", { ids: [id], fields: ["summary"] }),
+      await tool(author, project, "show", { ids: [id], fields: ["summary"] }),
     )
   ).items[0]!.summary;
 
 describe("the Project object's summaries alarm", () => {
   it("summarizes a new thing with a body, with the configured model, after a write", async () => {
     const { id } = await toolResult<{ id: number }>(
-      await tool(md, "sum-new", "create", { title: "new thing alpha", body: "Something to do." }),
+      await tool(author, "sum-new", "create", {
+        title: "new thing alpha",
+        body: "Something to do.",
+      }),
     );
     const { id: empty } = await toolResult<{ id: number }>(
-      await tool(md, "sum-new", "create", { title: "new thing without a body" }),
+      await tool(author, "sum-new", "create", { title: "new thing without a body" }),
     );
     const before = await dataVersion("sum-new");
     expect(await summarizeProject("sum-new")).toBeNull();
@@ -148,7 +151,7 @@ describe("the Project object's summaries alarm", () => {
   });
 
   it("keeps imported summaries that are current, generating only new and changed things", async () => {
-    const imported = await request("POST", "/_/import", md, {
+    const imported = await request("POST", "/_/import", author, {
       project: "sum-imported",
       snapshot: snapshot({
         tables: {
@@ -187,7 +190,7 @@ describe("the Project object's summaries alarm", () => {
     });
     expect(await shownSummary("sum-imported", 8)).toBe("Summary of imported unsummarized");
 
-    await toolResult(await tool(md, "sum-imported", "update", { id: 7, body: "changed" }));
+    await toolResult(await tool(author, "sum-imported", "update", { id: 7, body: "changed" }));
     await summarizeProject("sum-imported");
     expect(await runsFor("imported summarized")).toHaveLength(1);
     expect(await shownSummary("sum-imported", 7)).toBe("Summary of imported summarized");
@@ -195,7 +198,10 @@ describe("the Project object's summaries alarm", () => {
 
   it("records a failed summary and puts it off, without failing writes or retrying at once", async () => {
     const { id } = await toolResult<{ id: number }>(
-      await tool(md, "sum-fail", "create", { title: "failing [fail]", body: "Never summarized." }),
+      await tool(author, "sum-fail", "create", {
+        title: "failing [fail]",
+        body: "Never summarized.",
+      }),
     );
     // Nothing else queued: the pass leaves its next alarm at the failed one's retry.
     const before = Date.now();
@@ -220,7 +226,7 @@ describe("the Project object's summaries alarm", () => {
     ]);
     // The next write brings the alarm forward, and its pass leaves the failed
     // one alone until its retry, the alarm it sets again.
-    await toolResult(await tool(md, "sum-fail", "create", { title: "after [fail]ing" }));
+    await toolResult(await tool(author, "sum-fail", "create", { title: "after [fail]ing" }));
     const written = await runInDurableObject(env.Project.getByName("sum-fail"), (_i, state) =>
       state.storage.getAlarm(),
     );
@@ -231,7 +237,10 @@ describe("the Project object's summaries alarm", () => {
 
   it("keeps a sooner alarm a write set while the pass ran", async () => {
     await toolResult(
-      await tool(md, "sum-during", "create", { title: "during [fail]", body: "Never summarized." }),
+      await tool(author, "sum-during", "create", {
+        title: "during [fail]",
+        body: "Never summarized.",
+      }),
     );
     await runInDurableObject(env.Project.getByName("sum-during"), async (instance, state) => {
       await state.storage.deleteAlarm();
@@ -247,7 +256,7 @@ describe("the Project object's summaries alarm", () => {
   it("waits minutes, not seconds, before the next batch when a whole batch failed", async () => {
     for (let i = 0; i <= summaryBatchSize; i++) {
       await toolResult(
-        await tool(md, "sum-backlog", "create", { title: `backlog ${i} [fail]`, body: "x" }),
+        await tool(author, "sum-backlog", "create", { title: `backlog ${i} [fail]`, body: "x" }),
       );
     }
     const before = Date.now();

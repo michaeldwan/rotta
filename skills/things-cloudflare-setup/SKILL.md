@@ -26,7 +26,7 @@ cp ../things/examples/cloudflare/* .
 
 - In `package.json`, set the deployment's package name, keep it private, and change `@things/worker` to `link:../things/packages/worker` for this layout. Adjust the path for other layouts. `file:` copies the package without its workspace dependencies and catalog. Keep the example's `cf` and `wrangler` versions and `pnpm-workspace.yaml`.
 - In `things.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. Things' config disables preview URLs and disables workers.dev when you specify a custom domain.
-- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard and embeds prime from the linked checkout during the build. The Access host needs no GitHub OAuth app or Worker sign-in secrets.
+- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard and embeds prime from the linked checkout during the build.
 
 Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development.
 
@@ -83,10 +83,11 @@ Set `origin` to `https://<hostname>` and use signed-out requests without followi
 
 ```sh
 curl -sS -D - -o /dev/null -H 'Accept: text/html' "$origin/"
+curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/"
 curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/mcp"
 ```
 
-The first returns a 302 to Access login. The second returns 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Check the advertised metadata URL and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients or copying projects.
+The browser request returns a 302 to Access login. Both JSON requests return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients or copying projects.
 
 Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to compare the reported commit with the linked checkout. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
 
@@ -115,12 +116,6 @@ This copies all project rows and their history from a fresh backup. Use `--as <n
 Update the linked checkout to the newer clean `main` commit, reinstall its dependencies with the frozen lockfile, and bring the deployment repo's tool pins into line with the example if they changed. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, verify the new commit and read an existing project to confirm its data is still there.
 
 Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](../../docs/CLOUDFLARE.md#recover-from-a-migration)
-
-## Preserve rollback when taking over a GitHub deployment
-
-Before switching an existing Worker from GitHub sign-in, record its active Worker version ID and the `BACKUPS` and `OAUTH_KV` resource IDs. Keep the GitHub OAuth app, Worker secrets and OAuth namespace until the owner accepts the move. New changes record Access emails, and prior changes retain their GitHub display names. Verify that the Access deployment keeps the same backup bucket. Cloudflare drops the unused `OAUTH_KV` binding from the new version while leaving the namespace in place.
-
-If the move needs rollback and the database schema is compatible, use the recorded GitHub version. With approval, remove the new hostname Access application so GitHub OAuth discovery can reach the Worker, then run `pnpm exec wrangler rollback "$legacy_version" --name "$worker_name" --yes` from the deployment repo. Check GitHub sign-in and compare project exports against the saved baseline. A fresh legacy deploy tries to provision `OAUTH_KV` again and can fail because the namespace title is already taken. The recorded version retains the original binding. [Cloudflare rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings)
 
 ## Clean up a throwaway deployment
 

@@ -1,59 +1,51 @@
-// Requests to the Worker as the tests send them: through its own fetch handler
-// (SELF), signed in through the stubbed GitHub flow.
+// Requests through the real Worker's fetch handler in workerd. The test
+// supplies the execution context Cloudflare Access would populate at the edge.
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import type { Snapshot } from "@things/core";
 import { migrationKeys } from "@things/core/testing";
-import { runInDurableObject, SELF } from "cloudflare:test";
+import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { expect } from "vitest";
 
-import { signIn, origin } from "./signIn.ts";
-export { origin } from "./signIn.ts";
+import worker from "../src/worker.ts";
 
-const credentials = new Map<string, Awaited<ReturnType<typeof signIn>>>();
-const signedIn = async (email: string) => {
-  let auth = credentials.get(email);
-  if (auth === undefined) {
-    auth = await signIn(email);
-    credentials.set(email, auth);
+export const origin = "https://things.example";
+
+export const accessContext = (
+  getIdentity?: CloudflareAccessContext["getIdentity"],
+): ExecutionContext => {
+  const ctx = createExecutionContext();
+  if (getIdentity !== undefined) {
+    Object.defineProperty(ctx, "access", { value: { aud: "test", getIdentity } });
   }
-  return auth;
+  return ctx;
 };
 
-/** Whom a request signs in as through GitHub, or none. */
-export type Auth = { readonly browser: string } | undefined;
+/** The email Cloudflare Access verified, if any. */
+type Auth = string | undefined;
 
-export const request = async (
+export const request = (
   method: string,
   path: string,
-  auth: Auth,
+  email: Auth,
   body?: unknown,
   headers: Record<string, string> = {},
-) => {
-  const login = auth === undefined ? undefined : await signedIn(auth.browser);
-  const authorization: Record<string, string> =
-    login === undefined
-      ? {}
-      : path === "/mcp" || path === "/_/import" || path.startsWith("/_/export")
-        ? { authorization: `Bearer ${login.access_token}` }
-        : {
-            cookie: [...login.browser.cookies]
-              .map(([name, value]) => `${name}=${value}`)
-              .join("; "),
-          };
-  return SELF.fetch(`${origin}${path}`, {
-    method,
-    redirect: "manual",
-    headers: {
-      ...authorization,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...headers,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-};
+) =>
+  worker.fetch(
+    new Request(`${origin}${path}`, {
+      method,
+      redirect: "manual",
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    env,
+    accessContext(email === undefined ? undefined : async () => ({ email })),
+  );
 
 /** An MCP tool call, as Claude Code sends one on the 2026-07-28 protocol. */
 export const tool = (

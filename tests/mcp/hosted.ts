@@ -21,8 +21,7 @@ const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url))
 const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
 
 /** The test user every hosted request is authenticated as. */
-const hostedEmail = "suite@example.com";
-export const hostedUser = linked ? hostedEmail : "suite";
+export const hostedUser = "suite@example.com";
 
 /**
  * This process's environment without its THINGS_ variables, for a server or
@@ -83,7 +82,7 @@ export async function startHosted(
   // no Workers AI and touches no Cloudflare account.
   if (linked) {
     await copyExample(store);
-    await writeFile(join(store, ".dev.vars"), `THINGS_DEV_EMAIL=${hostedEmail}\n`);
+    await writeFile(join(store, ".dev.vars"), `THINGS_DEV_EMAIL=${hostedUser}\n`);
     await writeWranglerConfig(store, inspectorPort);
     await appendFile(
       join(store, "things.ts"),
@@ -95,8 +94,7 @@ export async function startHosted(
       store,
       "--inspector-port",
       String(inspectorPort),
-      `DEV_EMAIL=${hostedEmail}`,
-      `PEOPLE=${JSON.stringify({ [hostedEmail]: hostedUser })}`,
+      `THINGS_DEV_EMAIL=${hostedUser}`,
       `THINGS_CONFIG=${JSON.stringify(config)}`,
     ]);
   }
@@ -191,7 +189,7 @@ async function startDev(
 ): Promise<string> {
   // Both configs keep every binding local. cf dev defaults to loopback.
   const command = linked ? join(cwd, "node_modules", ".bin", "cf") : cf;
-  const args = ["dev", "--port", String(port), ...(linked ? ["--mode", "dev"] : [])];
+  const args = ["dev", "--mode", "dev", "--port", String(port)];
   const child = spawn(command, args, {
     cwd,
     env: {

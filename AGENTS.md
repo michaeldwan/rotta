@@ -88,11 +88,15 @@ bin directory. Keep it isolated, and give the installed `things` `--dir` on a
 scratch store for every store command, since it defaults to the live store.
 The installer refuses an unrelated `things` or a symlink.
 
-**Deployment and secrets change a real Cloudflare account.** Ask the human before
-running `mise run worker-deploy` (including `--bootstrap`) or `cf workers
-secrets update`. `worker-deploy -- --dry-run` and `--bootstrap --dry-run` only
-build and touch no account; the bootstrap refusal is tested with a fake
-command runner in `packages/worker/scripts/test`, never a real account.
+**Deploy from the separate deployment repo.** Follow the
+[Cloudflare setup skill](skills/things-cloudflare-setup/SKILL.md) and
+[deployment guide](docs/CLOUDFLARE.md). Get the human's approval before
+each Cloudflare account change, including deployment, Access and binding
+changes, and deletion. Confirm the account, Worker, hostname and affected
+resources. Protect the hostname with Access before deploying. Use a dry run
+from the deployment repo to check the linked build. A hosted restore writes
+real data. Get approval for the target project and backup key before calling
+`BackupAdmin`.
 
 **`things push` and `things pull` write a real project.** A push creates a
 project on the server it names, or with `--replace` replaces one. A pull
@@ -201,28 +205,19 @@ uses the dev MCP URL.
   session-start hooks. `scripts/install-codex` installs the Codex one, and
   `.agents/plugins/marketplace.json` makes the repo root its marketplace.
 - `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
-- `packages/worker/` (`@things/worker`) -- the Cloudflare host: a
-  Worker, a SQLite Durable Object per project serving `@things/server`, and a
-  Directory object running the core directory. GitHub sign-in matches verified
-  emails against PEOPLE. OAuth bearer tokens protect MCP, `GET /_/export` and
-  `POST /_/import`, which copy a whole project out and in; signed,
-  sliding 30-day cookies protect the dashboard and WebSocket. DEV_EMAIL only
-  works on loopback without a deployed GitHub client ID.
-  It's declared in root `cloudflare.config.ts`, with four required public inputs
-  from root `.env.cloudflare` or shell env: `THINGS_WORKER_NAME`, `THINGS_DOMAIN`,
-  `GITHUB_CLIENT_ID`, and `PEOPLE` as `[{name,email}]`. Shell values win, including
-  blanks, which fail validation. Never read a user's env file into agent output;
-  secrets belong only in Cloudflare bindings. Keep retired ignored deployment
-  JSON untouched; setup is in `docs/CLOUDFLARE.md`.
-  Root `cf` and Wrangler are pinned dev dependencies. `worker-deploy` takes no
-  name argument and selects deploy/bootstrap modes. Local development uses the
-  package wrapper and `.dev.vars`; test wrappers force test mode. Neither loads
-  `.env.cloudflare`, hosted identity or secrets. Only explicit `THINGS_DEV_AI=1`
-  in worker-dev enables account-backed AI; tests ignore it.
-  `mise run worker-dev` serves it with `cf dev`; `mise run worker-demo`
-  serves it on `storage/worker-demo` with a copy of the things project's newest
-  backup, loaded by `things push --snapshot` from source. Both use local state
-  only.
+- `packages/worker/` (`@things/worker`) -- the Cloudflare host. It exports
+  `createWorker`, the Access middleware and `thingsWorker` for a separate
+  deployment repo to link. See `examples/cloudflare/`. The Worker uses the
+  identity verified by Access, one SQLite Durable Object per project, and a
+  Directory object running the core directory. `GET /_/export` and
+  `POST /_/import` copy a whole project. Nightly snapshots go to private R2
+  and the `BackupAdmin` service entrypoint restores projects.
+  `mise run worker-dev` runs the package's local config with identity from
+  `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`. It applies only on
+  loopback. Only explicit `THINGS_DEV_AI=1` in worker-dev enables account-backed
+  AI. Scratch and test wrappers keep all bindings local.
+  `mise run worker-demo` serves it on `storage/worker-demo`, with a backup
+  snapshot copied there and imported by `things push --snapshot` from source.
 - `tests/workerd/` -- the core on Durable Object SQLite, as backend test
   support.
 

@@ -12,7 +12,6 @@
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "~1.2.1",
     "@effect/sql-sqlite-do": "catalog:",
     "@things/core": "workspace:*",
     "@things/server": "workspace:*",

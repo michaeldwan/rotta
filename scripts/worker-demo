@@ -5,7 +5,7 @@
 #
 # It starts the Worker under cf dev on fresh local state in
 # storage/worker-demo (no Cloudflare account, nothing deployed), signs every
-# loopback request in as $USER (DEV_EMAIL, and PEOPLE naming it), creates the
+# loopback request in as $USER@localhost via THINGS_DEV_EMAIL, creates the
 # project things by pushing a copy of the snapshot to it with `things push
 # --snapshot` from source (by default the newest backup of the things project
 # in $THINGS_DIR or ~/.config/things, never a live database), and prints how
@@ -45,8 +45,8 @@ cp "$snapshot" "$state/snapshot.db"
 # so it serves the Worker from $state/worker (scripts/devProject.ts), on
 # loopback only.
 node "$repo/packages/worker/scripts/devProject.ts" "$state/worker" \
-  "DEV_EMAIL=$email" "PEOPLE={\"$email\":\"$user\"}"
-(cd "$state/worker" && exec "$repo/node_modules/.bin/cf" dev --port "$port") \
+  "THINGS_DEV_EMAIL=$email"
+(cd "$state/worker" && exec "$repo/node_modules/.bin/cf" dev --mode dev --port "$port") \
   >"$state/cf-dev.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT INT TERM
@@ -80,7 +80,7 @@ cat <<EOF
 
 The hosted things is running at $base (cf dev, state in $state).
 
-  Every request is $user's, through DEV_EMAIL.
+  Every request is $email's, through THINGS_DEV_EMAIL.
 
   Dashboard:   $base/
   Claude Code: THINGS_PROJECT=$project THINGS_MCP_URL=$base/mcp \\

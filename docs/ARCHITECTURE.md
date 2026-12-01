@@ -31,16 +31,14 @@ the agent.
   loopback by default.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
-- `packages/worker` (`@things/worker`) is the Cloudflare host. GitHub sign-in
-  requests `user:email` and matches any verified email, ignoring case, against
-  the deployment's people. A non-person gets a 403 page listing GitHub's
-  verified addresses, with no session or grant. The Worker registers a person
-  as a directory user on their first authenticated request. OAuth bearer
-  tokens protect `/mcp`, `/_/export` and `/_/import`; a signed
-  `__Host-things-session` cookie protects the dashboard and its WebSocket.
-  Sessions last 30 days and
-  slide on each authenticated request. MCP grants expire after 30 days idle,
-  extended on refresh. It resolves the project the request names through the `Directory`
+- `packages/worker` (`@things/worker`) is the Cloudflare host. A deployment
+  repo links it and configures Cloudflare Access on its hostname. Access
+  handles browser sign-in and Managed OAuth for agents and the transfer CLI.
+  The Worker takes the verified email from `ctx.access.getIdentity()`,
+  normalizes it to lowercase and registers it as a directory user on the
+  first authenticated request. All authenticated users can reach every
+  project.
+  It resolves the project the request names through the `Directory`
   object and hands it to that project's SQLite Durable Object (`Project`,
   named by the project's own name), which serves `layerApp` over its own
   storage. The `Directory` object runs the core directory over its storage
@@ -55,9 +53,9 @@ the agent.
   asking `SUMMARY_MODEL`. Workers AI runs only on a Cloudflare account, even
   under `cf dev`, so a deployed Worker always has the binding and worker-dev has
   it only with explicit `THINGS_DEV_AI=1`; scratch/test wrappers never bind it.
-  Without it nothing is summarized. Anyone signed in reaches every project. A project is created by its first write as
-  locally; until then it reads as empty, its reads running on its storage
-  migrated in a transaction that is rolled back (`Store.withEmptyDatabase`).
+  Without it nothing is summarized. A project is created by its first write.
+  Until then, reads use empty storage migrated in a transaction that is rolled
+  back (`Store.withEmptyDatabase`).
   `POST /_/import` creates one from a snapshot the same way, and
   `GET /_/export` answers a project's rows as one; `things push` and
   `things pull` are their clients (see Copying a project between stores).
@@ -69,14 +67,12 @@ the agent.
   against it under `cf dev` with `THINGS_TEST_HOST=workers`
   (`mise run test:mcp:hosted`); tests that read or write a store's files are
   local-only.
-  Root `cloudflare.config.ts` declares the Worker, with absolute entrypoints.
-  The package wrapper selects dev mode; `cf dev` delegates to Wrangler, which
-  keeps local state and reads `.dev.vars` beside that wrapper. A server with
-  state and variables of its own (each hosted test file's, `worker-demo`'s)
-  runs from a directory `scripts/devProject.ts` makes, with a wrapper that
-  always selects test mode. Under `cf dev`, a loopback request
-  is `DEV_EMAIL`'s, named by `PEOPLE`, both from `.dev.vars`. A deployment
-  always has `GITHUB_CLIENT_ID` and never honors `DEV_EMAIL`.
+  `packages/worker/cloudflare.config.ts` defines the local Worker. Wrangler
+  keeps state and reads `.dev.vars` beside that config. For a Worker with
+  isolated variables and state, `scripts/devProject.ts` writes a scratch
+  config that shares the local entrypoint and leaves Workers AI disabled.
+  `THINGS_DEV_EMAIL` gives loopback requests a local identity. The public
+  config builder reserves that binding for development.
 - `tests/workerd` runs the core against Durable Object SQLite through
   `@effect/sql-sqlite-do`. It tests compatibility, including shared behavior
   cases. There's no local/hosted synchronization.
@@ -891,81 +887,39 @@ result, and the file is kept and the message says where it is.
 Both ends must have run the same migrations. The refusal names the end that
 is behind and what brings it up to date.
 
-A server off loopback must be https. `signIn.ts` discovers the Worker's OAuth
-metadata, registers a public client, and opens a browser for sign-in with
-PKCE and a temporary loopback callback. Each request carries a bearer token
-with the `things` scope and the server origin as its resource. No token is
-stored, so every run signs in again. A loopback server (`cf dev`) needs no
-sign-in. A request the server doesn't answer within ten minutes is given up
-on, and a redirect isn't followed.
+A server off loopback must use HTTPS. `signIn.ts` follows the OAuth challenge
+at the server origin to discover Access metadata, registers a public client
+and opens a browser. It uses PKCE and a temporary loopback callback. Transfer
+requests carry the bearer token for that origin. Each run signs in again and
+keeps its token in memory. A loopback server under `cf dev` uses its local
+identity. Transfer requests time out after ten minutes and refuse redirects.
 
 `packages/cli/test/transfer.test.ts` runs both commands against a loopback
 stand-in for the server, `signIn.test.ts` runs the sign-in against a fake
 OAuth server, and `tests/mcp/push-pull.test.ts` runs them against the Worker
 under `cf dev`.
 
-## Hosted deployment settings
+## Hosted deployment
 
-Root `cloudflare.config.ts` declares the Worker. Its four required public
-inputs are `THINGS_WORKER_NAME`, `THINGS_DOMAIN`, `GITHUB_CLIENT_ID` and `PEOPLE`
-(a JSON array of `{name,email}`), from root gitignored `.env.cloudflare` or the
-shell. Shell values win, including blanks, which fail validation. There are no
-deployment defaults. `packages/worker/scripts/settings.ts` validates all four
-without echoing values; the file rejects unsupported keys, including secrets.
-Retired ignored Access JSON is no longer read. A workers.dev domain must be
-the Worker's own URL, `<name>.<subdomain>.workers.dev`. Keep the Worker name
-stable -- it owns the existing Durable Object namespaces.
+`examples/cloudflare/` shows the package inputs. A deployment repo calls
+`thingsWorker(options, entrypoint)` to build the linked checkout's dashboard
+and embed its prime files. The options provide the Worker name, an optional
+domain, auth middleware and optional model, hook and harness settings.
+`createWorker(options)` supplies the handler and the `Project`, `Directory`
+and `BackupAdmin` exports. Keep the Worker name, SQLite class names and
+`BACKUPS` binding stable across updates so the deployment retains its objects
+and recovery data.
 
-`@cloudflare/workers-oauth-provider` 1.2.x serves authorization-server
-discovery, DCR, CIMD, token exchange and refresh. The canonical protected
-resource is the origin, so one grant covers `/mcp`, `/_/export` and
-`/_/import`; metadata is available at `/.well-known/oauth-protected-resource` and
-`/.well-known/oauth-protected-resource/mcp`. Missing, bad, expired or foreign
-bearer tokens get a 401 challenge naming that metadata and the required
-`things` scope. All three routes check the token's approved scope and return an
-OAuth `insufficient_scope` challenge when `things` is missing. An authorization
-request omitting `scope` is granted `things`. Dashboard cookies don't
-authenticate those bearer routes.
+The example uses `access()` for authentication. A self-hosted Access application
+protects the full hostname, including the dashboard WebSocket. Managed OAuth
+handles discovery, client registration and bearer tokens at the edge. The
+Worker requires a verified email from the Access execution context for
+dashboard, MCP and transfer requests. Dashboard and transfer writes retain
+the cross-site guard. `/_/health` is public at the Worker layer, and the hosted
+Access application still covers it.
 
-A client is accepted only when its callback is on the user's own computer:
-`http` or `https` on `localhost`, `127.0.0.1` or `::1`. Registration refuses any
-other callback, and `/authorize` checks again, since a CIMD client never
-registers; it answers with a page, never a redirect to the refused callback.
-That is why `/authorize` shows no consent page and goes straight to GitHub.
-Anyone can register a client and GitHub re-approves the deployment's one OAuth
-app silently, so a remote callback could otherwise collect a person's code
-without a click. MCP's security guidance asks for consent per client instead;
-without it a local process can get a code unprompted, but it already runs as
-the user. The library binds upstream state to the browser. The callback
-exchanges the GitHub code with PKCE and fetches verified emails; no GitHub
-token is kept. Dashboard writes retain `refuseWrite`'s cross-site guard.
-
-For setup, secrets and deployment, follow the
-[Cloudflare deployment guide](CLOUDFLARE.md).
-
-`mise run worker-deploy -- --dry-run` only builds; it makes no account
-requests or mutations. `--bootstrap --dry-run` builds the placeholder too.
-`worker-deploy` takes no name argument. `scripts/deploy.ts` validates the inputs
-and invokes root `cf deploy --mode deploy` or `--mode bootstrap`, passing only
-validated deployment inputs from `THINGS_*`, not inherited dev/bootstrap flags.
-Root cf commands require an explicit mode; no-mode calls fail closed. Local wrappers
-select dev or test mode without loading the deployment env file; only the
-worker-dev wrapper's explicit `THINGS_DEV_AI=1` selects dev-ai mode. Scratch
-wrappers force test mode even with inherited deployment or AI inputs.
-`cloudflare.config.ts` declares `OAUTH_KV` with `bindings.kv()`,
-both secrets with `bindings.secret()`, and `global_fetch_strictly_public`
-for CIMD. GitHub's token and email endpoints are public HTTPS fetches;
-the Worker tests exercise them with that flag enabled. Workers AI uses its
-binding, not global fetch.
-
-Provisioning and secret behavior was checked against pinned cf
-1.0.0-beta.12 source: `deploy-input` enables resource provisioning and
-automatic creation without config writeback; the bundled `KVHandler`
-inherits an existing binding, or creates a namespace; deploy sets
-`keepSecrets: true`. A first real deploy refuses missing required secrets.
-A version upload alone isn't a bootstrap: missing secrets become inherit
-bindings, which can't be inherited from a nonexistent Worker. cf's body
-parser reads `@/dev/stdin`, so secret JSON needn't be written to disk.
+See the [Cloudflare deployment guide](CLOUDFLARE.md) for account changes,
+client setup and recovery.
 
 ## Config and development stores
 

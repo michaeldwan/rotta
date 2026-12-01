@@ -1,11 +1,11 @@
-// Routes shared by the hosted Worker entrypoints after authentication.
+// Routes shared by Worker hosts after authentication.
 // Every authenticated person can reach every project.
 // A request names a project by its name or an alias, ignoring case, as
 // locally: the Worker resolves it through the Directory object to the
 // project's own name, the name of the object that serves it.
 //
 //   GET  /_/health                 public: the Worker answers
-//   GET  /_/me                     the signed-in user and their email when available
+//   GET  /_/me                     the signed-in user
 //   GET  /_/export?project=<name>  a project's rows, to copy it elsewhere
 //   POST /_/import                 {project, snapshot, replace?}: makes a
 //                                  project's rows a snapshot's, creating the
@@ -80,7 +80,6 @@ import { projectObject } from "./namespaces.ts";
 
 interface Caller {
   readonly user: string;
-  readonly email?: string;
 }
 
 const registered = new Set<string>();
