@@ -53,8 +53,9 @@ the agent.
   asking `SUMMARY_MODEL`. Workers AI runs only on a Cloudflare account, even
   under `cf dev`, so a deployed Worker always has the binding and worker-dev has
   it only with explicit `THINGS_DEV_AI=1`; scratch/test wrappers never bind it.
-  Without it nothing is summarized. A project is created by its first write; until then it reads as empty, its reads running on its storage
-  migrated in a transaction that is rolled back (`Store.withEmptyDatabase`).
+  Without it nothing is summarized. A project is created by its first write.
+  Until then, reads use empty storage migrated in a transaction that is rolled
+  back (`Store.withEmptyDatabase`).
   `POST /_/import` creates one from a snapshot the same way, and
   `GET /_/export` answers a project's rows as one; `things push` and
   `things pull` are their clients (see Copying a project between stores).

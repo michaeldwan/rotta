@@ -20,10 +20,8 @@ deployment repo.
 - Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo.
   Get the owner's approval before deploying or changing any Cloudflare
   resource, including Access policies, routes, bindings and storage.
-- After deploying, verify the hostname requires sign-in for a browser and
-  returns OAuth challenges for unsigned JSON requests to `/` and `/mcp`.
-  Sign in and check
-  `/_/me` for the expected identity and `/_/health` for the linked commit.
+- After deploying, follow the setup skill's
+  [deployment checks](../skills/things-cloudflare-setup/SKILL.md#deploy-and-verify).
 - To update, move the linked checkout to the intended clean commit, reinstall
   from its lockfile and repeat the dry run and verification. Keep the Worker
   name, SQLite Durable Object classes and `BACKUPS` binding so the update
@@ -36,6 +34,20 @@ Open `https://<hostname>/` and sign in through Access. Project pages live at
 and sign in when it opens a browser. The setup skill has instructions for
 Claude Code, pi and Codex. Use `prime` to confirm the resolved project. A
 project's first write creates it.
+
+## Add or remove a person
+
+Get approval before editing the Access application's Allow policy. Add an
+approved email there and have the person sign in through the configured
+identity provider.
+
+To remove someone, update the Allow policy first so they can't sign in again.
+Existing dashboard sessions can remain valid until expiry. To end access
+promptly, also get approval to revoke sessions. In **Zero Trust → Access
+controls → Applications**, edit the application and select **Revoke existing
+tokens** to sign everyone out of this application. Per-user revocation affects
+that user's sessions across all Access applications in the account.
+[Cloudflare Access session revocation](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/#revoke-user-sessions)
 
 ## Copy a project to or from the server
 

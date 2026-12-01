@@ -176,8 +176,17 @@ export const credentials = async (
     const response = await discovering(url, { headers: { accept: "application/json" } });
     await response.body?.cancel();
     const challenge = response.status === 401 ? extractWWWAuthenticateParams(response) : {};
+    if (challenge.resourceMetadataUrl) secureUrl(challenge.resourceMetadataUrl);
+    else if (
+      response.status === 401 &&
+      /(?:^Bearer\s+|,\s*)resource_metadata\s*=/i.test(
+        response.headers.get("www-authenticate") ?? "",
+      )
+    ) {
+      throw new Error("invalid OAuth resource metadata URL");
+    }
     const resource = await discoverOAuthProtectedResourceMetadata(origin, challenge, discovering);
-    return { resource, scope: challenge.scope ?? resource.scopes_supported?.join(" ") };
+    return { resource, scope: challenge.scope };
   })().catch((error: unknown) => {
     if (unanswered === undefined) throw error;
     throw new Error("the server didn't answer", { cause: unanswered });

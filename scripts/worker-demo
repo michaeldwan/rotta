@@ -46,7 +46,7 @@ cp "$snapshot" "$state/snapshot.db"
 # loopback only.
 node "$repo/packages/worker/scripts/devProject.ts" "$state/worker" \
   "THINGS_DEV_EMAIL=$email"
-(cd "$state/worker" && exec "$repo/node_modules/.bin/cf" dev --port "$port") \
+(cd "$state/worker" && exec "$repo/node_modules/.bin/cf" dev --mode dev --port "$port") \
   >"$state/cf-dev.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT INT TERM

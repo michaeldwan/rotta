@@ -5,7 +5,8 @@
 //   node packages/worker/scripts/devProject.ts <dir> [--inspector-port <port>] [NAME=value ...]
 //
 // Wrangler reads .dev.vars and keeps local state beside the scratch config.
-// The wrapper keeps every binding local regardless of inherited AI settings. Entrypoints are absolute; dependencies link to this workspace.
+// The wrapper keeps every binding local regardless of inherited AI settings.
+// Entrypoints are absolute and dependencies link to this workspace.
 // <dir> is created when missing, and these files replace any already there.
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -57,7 +58,7 @@ await writeFile(
 );
 await writeFile(
   join(root, "cloudflare.config.ts"),
-  `import { localWorkerConfig } from ${JSON.stringify(join(worker, "cloudflare.config.ts"))};\nexport default { worker: () => localWorkerConfig() };\n`,
+  `import { localWorkerForMode } from ${JSON.stringify(join(worker, "cloudflare.config.ts"))};\nexport default { worker: ({ mode }) => localWorkerForMode(mode) };\n`,
 );
 // The build runs in packages/worker, where its command's script is.
 await writeFile(

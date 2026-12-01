@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createWorker } from "../src/index.ts";
 import { access } from "../src/access.ts";
-import { accessContext, changesOf, snapshot, toolResult } from "./helpers.ts";
+import { accessContext, changesOf, snapshot, tool, toolResult } from "./helpers.ts";
 
 const { worker } = createWorker({ name: "things-access-test", auth: access() });
 const origin = "https://things.example";
@@ -53,32 +53,15 @@ describe("the Access Worker", () => {
     });
     expect(imported.status, await imported.text()).toBe(200);
     const created = await toolResult<{ id: number }>(
-      await withEmail("/mcp", {
-        method: "POST",
-        headers: {
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-          "x-things-project": project,
+      await tool(
+        "Access@Example.COM",
+        project,
+        "create",
+        { title: "Created through Access" },
+        {
           "x-things-user": "forged@example.com",
-          "mcp-protocol-version": "2026-07-28",
-          "mcp-method": "tools/call",
-          "mcp-name": "create",
         },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "create",
-            arguments: { title: "Created through Access" },
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-              "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "test" },
-              "io.modelcontextprotocol/clientCapabilities": {},
-            },
-          },
-        }),
-      }),
+      ),
     );
     expect(created.id).toBeGreaterThan(0);
     const exported = await withEmail(`/_/export?project=${project}`);

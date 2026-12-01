@@ -189,7 +189,7 @@ async function startDev(
 ): Promise<string> {
   // Both configs keep every binding local. cf dev defaults to loopback.
   const command = linked ? join(cwd, "node_modules", ".bin", "cf") : cf;
-  const args = ["dev", "--port", String(port), ...(linked ? ["--mode", "dev"] : [])];
+  const args = ["dev", "--mode", "dev", "--port", String(port)];
   const child = spawn(command, args, {
     cwd,
     env: {

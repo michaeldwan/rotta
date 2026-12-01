@@ -17,7 +17,7 @@ const freePort = async () => {
   return address.port;
 };
 
-it.each(["dev", "test"])("runs the %s Worker on loopback with local bindings", async (mode) => {
+it.each(["package config", "scratch config"])("serves on loopback with the %s", async (mode) => {
   const scratch = await mkdtemp(join(tmpdir(), "things-dev-config-"));
   const worker = fileURLToPath(new URL("../../", import.meta.url));
   const cf = fileURLToPath(new URL("../../../../node_modules/.bin/cf", import.meta.url));
@@ -26,7 +26,7 @@ it.each(["dev", "test"])("runs the %s Worker on loopback with local bindings", a
   const env = {
     PATH: process.env["PATH"],
     HOME: scratch,
-    THINGS_DEV_AI: mode === "test" ? "1" : "0",
+    THINGS_DEV_AI: mode === "scratch config" ? "1" : "0",
   };
   let child: ReturnType<typeof spawn> | undefined;
   let closed: Promise<void> | undefined;
@@ -44,14 +44,14 @@ it.each(["dev", "test"])("runs the %s Worker on loopback with local bindings", a
       ],
       { env },
     );
-    if (mode === "dev") {
+    if (mode === "package config") {
       // Exercise the same local wrapper as worker-dev, without its user's files.
       await writeFile(
         join(scratch, "cloudflare.config.ts"),
         `export { default } from ${JSON.stringify(join(worker, "cloudflare.config.ts"))};\n`,
       );
     }
-    child = spawn(cf, ["dev", "--port", String(port)], {
+    child = spawn(cf, ["dev", "--mode", "dev", "--port", String(port)], {
       cwd: scratch,
       env,
       detached: true,

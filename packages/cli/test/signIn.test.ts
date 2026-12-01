@@ -23,6 +23,7 @@ const body = async (request: IncomingMessage) => {
 
 interface StandInOptions {
   accessChallenge?: boolean;
+  challengeScope?: string;
   resource?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   callback?: (url: URL) => void;
@@ -42,7 +43,7 @@ const standIn = async (options: StandInOptions = {}) => {
     ? "/.well-known/cloudflare-access-protected-resource/"
     : "/.well-known/oauth-protected-resource";
   const audience = options.accessChallenge ? `${origin}/` : origin;
-  const scope = options.accessChallenge ? undefined : "things";
+  const scope = options.challengeScope ?? (options.accessChallenge ? undefined : "things");
   const requests: Array<{ path: string; authorization: string | undefined; body: string }> = [];
   let registered: Record<string, unknown> | undefined;
   let authorized: URL | undefined;
@@ -56,15 +57,11 @@ const standIn = async (options: StandInOptions = {}) => {
     switch (url.pathname) {
       case "/":
         expect(request.headers.accept).toBe("application/json");
-        if (options.accessChallenge) {
-          response.setHeader(
-            "www-authenticate",
-            `Bearer resource_metadata="${origin}${resourcePath}"`,
-          );
-          json({ error: "invalid_token" }, 401);
-        } else {
-          json({ error: "not_found" }, 404);
-        }
+        response.setHeader(
+          "www-authenticate",
+          `Bearer resource_metadata="${origin}${resourcePath}"${scope ? `, scope="${scope}"` : ""}`,
+        );
+        json({ error: "invalid_token" }, 401);
         return;
       case resourcePath:
         json({
@@ -239,8 +236,12 @@ describe("browser sign-in", () => {
     await server.assertClosed();
   });
 
-  it("discovers Access metadata from the origin challenge and pushes with an unscoped grant", async () => {
-    const server = await standIn({ accessChallenge: true });
+  it("discovers Access metadata and accepts a token with fewer scopes than advertised", async () => {
+    const server = await standIn({
+      accessChallenge: true,
+      resource: { scopes_supported: ["things", "offline_access"] },
+      tokenBody: { access_token: "opaque-import-token", token_type: "Bearer", scope: "things" },
+    });
     expect(await push((await fixture()).dir, server)).toMatchObject({ server: origin });
     expect(server.requests.slice(0, 2).map(({ path }) => path)).toEqual([
       "/",
@@ -253,6 +254,35 @@ describe("browser sign-in", () => {
     expect(JSON.parse(registration.body)).not.toHaveProperty("scope");
     await server.assertClosed();
   });
+
+  it("requests only the scopes named in the challenge", async () => {
+    const server = await standIn({
+      accessChallenge: true,
+      challengeScope: "things",
+      resource: { scopes_supported: ["things", "offline_access"] },
+    });
+    expect(await push((await fixture()).dir, server)).toMatchObject({ server: origin });
+    const registration = server.requests.find(({ path }) => path === "/register-cli")!;
+    expect(JSON.parse(registration.body)).toHaveProperty("scope", "things");
+    await server.assertClosed();
+  });
+
+  it.each(["http://worker.example/metadata", "not-a-url"])(
+    "refuses an invalid resource metadata challenge before opening the browser (%s)",
+    async (resourceMetadata) => {
+      const openBrowser = vi.fn();
+      const fetchFn = vi.fn(
+        async () =>
+          new Response(null, {
+            status: 401,
+            headers: { "www-authenticate": `Bearer resource_metadata="${resourceMetadata}"` },
+          }),
+      );
+      await expect(credentials(origin, { fetchFn, openBrowser })).rejects.toThrow();
+      expect(fetchFn).toHaveBeenCalledOnce();
+      expect(openBrowser).not.toHaveBeenCalled();
+    },
+  );
 
   it("pulls with an Access bearer token", async () => {
     const { rows } = await fixture();
@@ -287,6 +317,7 @@ describe("browser sign-in", () => {
 
   it.each([
     { resource: { resource: `${origin}/other` }, message: "server origin" },
+    { resource: { resource: "https://other.example" }, message: "server origin" },
     { resource: { authorization_servers: [] }, message: "didn't name" },
     { resource: { authorization_servers: ["http://signin.example"] }, message: "https" },
     { metadata: { issuer: "https://other.example" }, message: "issuer didn't match" },

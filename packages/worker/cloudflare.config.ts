@@ -28,6 +28,11 @@ export const localWorkerConfig = (ai = false) => ({
   previewUrls: false,
 });
 
+export const localWorkerForMode = (mode: string | undefined, ai = false) => {
+  if (mode !== "dev") throw new Error("This Worker config is local only. Use cf dev --mode dev.");
+  return localWorkerConfig(ai);
+};
+
 export default defineConfig({
-  worker: () => localWorkerConfig(process.env["THINGS_DEV_AI"] === "1"),
+  worker: ({ mode }) => localWorkerForMode(mode, process.env["THINGS_DEV_AI"] === "1"),
 });
