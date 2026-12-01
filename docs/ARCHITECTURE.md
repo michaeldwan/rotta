@@ -647,12 +647,6 @@ headers helper; the plugin under `harness/codex` carries only skills, since Code
 doesn't expand a plugin-relative path in a helper. None runs CLI agent commands or
 session-start hooks.
 
-`harness/pi-subagents` is separate worker transport. It runs real pi RPC
-processes, retains result evidence and offers controls; it doesn't own the
-things workflow. Workers inherit environment but not parent-only `-e` resources.
-They keep normal project resources and MCP while refusing recursive delegation.
-See its README for setup and recovery.
-
 Coupling tests are TS:
 
 - `packages/server/test/primeContent.test.ts`: advertised topics, files and

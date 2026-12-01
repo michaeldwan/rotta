@@ -40,9 +40,6 @@ jobs:
       - name: Check formatting
         run: mise run fmt-check
 
-      - name: Check RPC subagent package
-        run: mise run harness:pi-subagents:check
-
       # A bun difference shows here, before a release builds every platform.
       - name: Run the MCP suite against the compiled linux-x64 executable
         run: mise run test:compiled

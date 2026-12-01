@@ -27,13 +27,12 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
   MCP suite against both the Node server and the Worker under `cf dev`
   (`test:mcp:hosted`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
-- `mise run harness:pi-subagents:check` typechecks and tests the RPC worker package.
 - `mise run ci` runs the MCP suite against the linked Cloudflare and Node
-  examples, then lint, test, fmt-check, the RPC worker check and test:compiled,
+  examples, then lint, test, fmt-check and test:compiled,
   as CI does. Each example is installed outside the workspace in a temporary
   directory. The Cloudflare example runs first so it builds its own assets
   and embedded prime from a fresh checkout.
-- `mise run check` runs lint, test and the RPC worker check.
+- `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
   `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`,
@@ -175,9 +174,8 @@ project from git. Limit shell tools when testing agents.
 Check for extra MCP configurations pointing at live. `--strict-mcp-config`
 isn't a substitute -- it also drops Claude Code's plugin server. The worktree
 pi extension claims registration before an installed copy; only one registers.
-Add `harness/pi-subagents` separately when workers are needed. Parent-only `-e`
-resources aren't copied to workers; configure worker resources in their assigned
-project or a scratch agent directory. Never bypass a worker's recursion restriction.
+For delegated pi tests, verify that each worker loads the Things extension and
+uses the dev MCP URL.
 
 ## Project structure
 
@@ -202,8 +200,6 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
   integrations and procedure entry points. None runs CLI agent commands or
   session-start hooks. `scripts/install-codex` installs the Codex one, and
   `.agents/plugins/marketplace.json` makes the repo root its marketplace.
-- `harness/pi-subagents/` -- independent pi RPC worker transport and viewer;
-  no task policy, commits or worktree management.
 - `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
 - `packages/worker/` (`@things/worker`) -- the Cloudflare host: a
   Worker, a SQLite Durable Object per project serving `@things/server`, and a

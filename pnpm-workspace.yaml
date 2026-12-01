@@ -2,7 +2,6 @@ packages:
   # cf's application detection requires the root Worker to be listed too.
   - .
   - harness/pi
-  - harness/pi-subagents
   - tests/mcp
   - tests/workerd
   - packages/core
