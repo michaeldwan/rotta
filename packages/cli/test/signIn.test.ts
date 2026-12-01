@@ -22,6 +22,7 @@ const body = async (request: IncomingMessage) => {
 };
 
 interface StandInOptions {
+  accessChallenge?: boolean;
   resource?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   callback?: (url: URL) => void;
@@ -37,6 +38,11 @@ interface StandInOptions {
 // HTTPS OAuth requests are routed to a real HTTP stand-in on loopback. Browser
 // redirects reach the CLI's real loopback listener -- callback handling isn't mocked.
 const standIn = async (options: StandInOptions = {}) => {
+  const resourcePath = options.accessChallenge
+    ? "/.well-known/cloudflare-access-protected-resource/"
+    : "/.well-known/oauth-protected-resource";
+  const audience = options.accessChallenge ? `${origin}/` : origin;
+  const scope = options.accessChallenge ? undefined : "things";
   const requests: Array<{ path: string; authorization: string | undefined; body: string }> = [];
   let registered: Record<string, unknown> | undefined;
   let authorized: URL | undefined;
@@ -48,11 +54,23 @@ const standIn = async (options: StandInOptions = {}) => {
     const json = (value: unknown, status = 200) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     switch (url.pathname) {
-      case "/.well-known/oauth-protected-resource":
+      case "/":
+        expect(request.headers.accept).toBe("application/json");
+        if (options.accessChallenge) {
+          response.setHeader(
+            "www-authenticate",
+            `Bearer resource_metadata="${origin}${resourcePath}"`,
+          );
+          json({ error: "invalid_token" }, 401);
+        } else {
+          json({ error: "not_found" }, 404);
+        }
+        return;
+      case resourcePath:
         json({
-          resource: origin,
+          resource: audience,
           authorization_servers: [issuer],
-          scopes_supported: ["things"],
+          ...(scope ? { scopes_supported: [scope] } : {}),
           ...options.resource,
         });
         return;
@@ -66,7 +84,7 @@ const standIn = async (options: StandInOptions = {}) => {
           code_challenge_methods_supported: ["S256"],
           token_endpoint_auth_methods_supported: ["none"],
           authorization_response_iss_parameter_supported: true,
-          scopes_supported: ["things", "offline_access"],
+          scopes_supported: scope ? [scope, "offline_access"] : ["offline_access"],
           client_id_metadata_document_supported: true,
           ...options.metadata,
         });
@@ -81,8 +99,8 @@ const standIn = async (options: StandInOptions = {}) => {
       case "/browser-sign-in": {
         authorized = url;
         expect(url.searchParams.get("client_id")).toBe("registered-cli");
-        expect(url.searchParams.get("scope")).toBe("things");
-        expect(url.searchParams.get("resource")).toBe(origin);
+        expect(url.searchParams.get("scope")).toBe(scope ?? null);
+        expect(url.searchParams.get("resource")).toBe(audience);
         expect(url.searchParams.get("response_type")).toBe("code");
         expect(url.searchParams.get("code_challenge_method")).toBe("S256");
         const redirect = url.searchParams.get("redirect_uri")!;
@@ -102,7 +120,7 @@ const standIn = async (options: StandInOptions = {}) => {
         expect(params.get("grant_type")).toBe("authorization_code");
         expect(params.get("client_id")).toBe("registered-cli");
         expect(params.get("code")).toBe("one-use-code");
-        expect(params.get("resource")).toBe(origin);
+        expect(params.get("resource")).toBe(audience);
         expect(params.get("redirect_uri")).toBe(authorized?.searchParams.get("redirect_uri"));
         const verifier = params.get("code_verifier")!;
         expect(verifier).toMatch(/^[A-Za-z0-9._~-]{43,128}$/);
@@ -113,7 +131,7 @@ const standIn = async (options: StandInOptions = {}) => {
           options.tokenBody ?? {
             access_token: "opaque-import-token",
             token_type: "Bearer",
-            scope: "things",
+            scope,
             expires_in: 3600,
           },
           options.tokenStatus ?? 200,
@@ -221,9 +239,24 @@ describe("browser sign-in", () => {
     await server.assertClosed();
   });
 
-  it("pulls with a bearer token", async () => {
+  it("discovers Access metadata from the origin challenge and pushes with an unscoped grant", async () => {
+    const server = await standIn({ accessChallenge: true });
+    expect(await push((await fixture()).dir, server)).toMatchObject({ server: origin });
+    expect(server.requests.slice(0, 2).map(({ path }) => path)).toEqual([
+      "/",
+      "/.well-known/cloudflare-access-protected-resource/",
+    ]);
+    expect(server.requests.filter(({ authorization }) => authorization)).toMatchObject([
+      { path: "/_/import", authorization: "Bearer opaque-import-token" },
+    ]);
+    const registration = server.requests.find(({ path }) => path === "/register-cli")!;
+    expect(JSON.parse(registration.body)).not.toHaveProperty("scope");
+    await server.assertClosed();
+  });
+
+  it("pulls with an Access bearer token", async () => {
     const { rows } = await fixture();
-    const server = await standIn({ exported: rows });
+    const server = await standIn({ accessChallenge: true, exported: rows });
     const dir = await emptyStore();
     const pulled = await Effect.runPromise(
       pullProject({
@@ -253,7 +286,7 @@ describe("browser sign-in", () => {
   });
 
   it.each([
-    { resource: { resource: `${origin}/` }, message: "server origin" },
+    { resource: { resource: `${origin}/other` }, message: "server origin" },
     { resource: { authorization_servers: [] }, message: "didn't name" },
     { resource: { authorization_servers: ["http://signin.example"] }, message: "https" },
     { metadata: { issuer: "https://other.example" }, message: "issuer didn't match" },
@@ -262,7 +295,7 @@ describe("browser sign-in", () => {
     { metadata: { token_endpoint: "http://signin.example/token" }, message: "https" },
     { metadata: { registration_endpoint: "http://signin.example/register" }, message: "https" },
     { metadata: { code_challenge_methods_supported: ["plain"] }, message: "PKCE S256" },
-    { metadata: { scopes_supported: ["offline_access"] }, message: "things scope" },
+    { metadata: { scopes_supported: ["offline_access"] }, message: "requested OAuth scopes" },
   ])("refuses unusable metadata: $message", async ({ message, ...options }) => {
     const server = await standIn(options);
     const openBrowser = vi.fn();
@@ -354,7 +387,7 @@ describe("browser sign-in", () => {
     { tokenBody: { access_token: "token", token_type: "Basic" }, message: "bearer access token" },
     {
       tokenBody: { access_token: "token", token_type: "Bearer", scope: "offline_access" },
-      message: "things scope",
+      message: "requested OAuth scopes",
     },
   ])("never pushes after token exchange failure", async ({ message, ...options }) => {
     const server = await standIn(options);

@@ -8,7 +8,7 @@
 import { Directory, makeMigrate, migrations, type Snapshot } from "@things/core";
 import { migrationKeys } from "@things/core/testing";
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { abortAllDurableObjects, runInDurableObject, SELF } from "cloudflare:test";
+import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
@@ -24,9 +24,8 @@ import {
   tool,
   toolResult,
 } from "./helpers.ts";
-import { signIn } from "./signIn.ts";
 
-const imp = { browser: "imp@example.com" };
+const imp = "importer@example.com";
 
 const importInto = (project: string, body: Snapshot, replace?: unknown) =>
   request("POST", "/_/import", imp, {
@@ -269,16 +268,6 @@ describe("exporting a snapshot", () => {
     await onDirectory(Directory.addAlias("Named", "nm"));
     expect((await exported("NM")).project).toBe("Named");
     expect((await exported("named")).project).toBe("Named");
-  });
-
-  it("takes a bearer token, as import does, and not a browser's session", async () => {
-    await create("guarded", "here");
-    const url = `${origin}/_/export?project=guarded`;
-    const challenged = await SELF.fetch(url);
-    expect(challenged.status).toBe(401);
-    expect(challenged.headers.get("www-authenticate")).toContain('scope="things"');
-    const { browser } = await signIn("imp@example.com");
-    expect((await browser.fetch("/_/export?project=guarded")).status).toBe(401);
   });
 
   it("refuses a project that doesn't exist, creating nothing", async () => {

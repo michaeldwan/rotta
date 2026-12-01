@@ -50,7 +50,7 @@ it("backs up every available project and the directory with no user session", as
     state.storage.sql.exec("UPDATE things SET title = 'after the backup'");
   });
   const replaced = await project.exportSnapshot();
-  const auth = { browser: "imp@example.com" };
+  const auth = "operator@example.com";
   expect((await request("POST", "/_/restore", auth, { project: name, key })).status).toBe(404);
   expect(await project.exportSnapshot()).toEqual(replaced);
 

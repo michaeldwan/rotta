@@ -18,9 +18,9 @@ is disposable; the store is what persists.
 `things` is a local task store driven by agents over MCP, with a dashboard for
 humans. A local server serves one SQLite database per project. No account or cloud
 service is required. A Cloudflare host (`packages/worker`) serves the same app
-from one Durable Object per project, with GitHub sign-in inside the Worker.
-Follow the [Cloudflare deployment guide](docs/CLOUDFLARE.md)
-for the GitHub OAuth app, secrets, deployment and client connections.
+from one Durable Object per project. A separate deployment repo links the
+Worker package and uses Cloudflare Access for sign-in. See the
+[Cloudflare deployment guide](docs/CLOUDFLARE.md).
 
 ## The loop you drive by talking
 
@@ -415,14 +415,12 @@ names its project. Both write `directory.db`, so they can run while
 `owner` or falling back to `$USER`. Dashboard status writes record that user
 alone. The command serves requests on loopback without credentials.
 
-The hosted server (`packages/worker`) is the authenticated one: it records the
-person GitHub signed in, matched by a verified email against its deployment's
-people. Point a harness at it with `THINGS_MCP_URL=https://<domain>/mcp`;
-Claude Code and pi sign in through GitHub in a browser. Dashboard sessions and
-MCP refresh grants last 30 days and slide while used. Stand-up steps are in the
-[Cloudflare deployment guide](docs/CLOUDFLARE.md). `things push` and
-`things pull` copy a project between this store and a hosted server; see
-[Copying a project to or from a hosted server](#copying-a-project-to-or-from-a-hosted-server).
+The hosted server records the email verified by Cloudflare Access on each
+write. Everyone admitted by the Access policy can reach every project.
+Point an agent at `https://<hostname>/mcp` and sign in through Access in a
+browser. `things push` and `things pull` use the same sign-in to copy a
+project between stores. See the [Cloudflare deployment guide](docs/CLOUDFLARE.md)
+and [project transfer commands](#copying-a-project-to-or-from-a-hosted-server).
 
 The supported commands are `serve`, `dash`, `backup create|list|prune`,
 `push`, `pull`, `alias`, `unalias`,
@@ -595,5 +593,5 @@ got state wrong, such as reporting unmerged work as merged.
 
 - [docs/WORKFLOW.md](docs/WORKFLOW.md) -- the model and the cycle.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) -- storage, operations and hosts.
-- [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) -- hosted deployment, auth and secrets.
+- [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) -- hosted deployment, Access sign-in and recovery.
 - [AGENTS.md](AGENTS.md) -- contributor conventions, checks and safety boundaries.

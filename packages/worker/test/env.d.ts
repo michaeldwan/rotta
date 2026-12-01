@@ -18,12 +18,6 @@ declare namespace Cloudflare {
       >;
     };
     readonly SUMMARY_MODEL: string;
-    readonly GITHUB_CLIENT_ID: string;
-    readonly OAUTH_ORIGIN: string;
-    readonly OAUTH_KV: KVNamespace;
     readonly BACKUPS: R2Bucket;
-    readonly GITHUB_CLIENT_SECRET: string;
-    readonly COOKIE_SECRET: string;
-    readonly PEOPLE: string;
   }
 }

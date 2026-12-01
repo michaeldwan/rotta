@@ -32,7 +32,7 @@ session-*.md
 /packages/worker/.dev.vars
 .cloudflare/
 
-# Public deployment settings are local. Keep retired ignored JSON files ignored.
-/.env.cloudflare
+# Keep local environment files and retired deployment artifacts ignored.
+/.env*
 /packages/worker/deployments/*
 /.wrangler/

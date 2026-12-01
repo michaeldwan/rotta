@@ -1,5 +1,5 @@
 // Browser sign-in to a hosted things, for `things push` and `things pull`:
-// OAuth with PKCE through the server's own authorization server. The MCP SDK
+// OAuth with PKCE through the server's authorization server. The MCP SDK
 // owns discovery, registration, PKCE and token exchange; this module owns the
 // one-run loopback callback. The token is used for the run and never stored.
 import { spawn } from "node:child_process";
@@ -9,6 +9,7 @@ import {
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
   exchangeAuthorization,
+  extractWWWAuthenticateParams,
   registerClient,
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -169,15 +170,22 @@ export const credentials = async (
       if (error instanceof TypeError) unanswered ??= error;
       throw error;
     });
-  const resource = await discoverOAuthProtectedResourceMetadata(origin, {}, discovering).catch(
-    (error: unknown) => {
-      if (unanswered === undefined) throw error;
-      throw new Error("the server didn't answer", { cause: unanswered });
-    },
-  );
-  // The Worker uses its origin for /mcp, /_/import and /_/export. Keep the string:
-  // URL.href would add a slash, which is a different OAuth audience.
-  if (resource.resource !== url.origin) throw new Error("OAuth resource isn't the server origin");
+  const { resource, scope } = await (async () => {
+    // Access advertises its metadata through a challenge on the requested path.
+    // Probe the root because transfers need a grant for the whole origin.
+    const response = await discovering(url, { headers: { accept: "application/json" } });
+    await response.body?.cancel();
+    const challenge = response.status === 401 ? extractWWWAuthenticateParams(response) : {};
+    const resource = await discoverOAuthProtectedResourceMetadata(origin, challenge, discovering);
+    return { resource, scope: challenge.scope ?? resource.scopes_supported?.join(" ") };
+  })().catch((error: unknown) => {
+    if (unanswered === undefined) throw error;
+    throw new Error("the server didn't answer", { cause: unanswered });
+  });
+  // Preserve the advertised audience string when sending it to the issuer.
+  if (new URL(resource.resource).href !== new URL(url.origin).href) {
+    throw new Error("OAuth resource isn't the server origin");
+  }
   const issuer = resource.authorization_servers?.[0];
   if (!issuer) throw new Error("OAuth resource metadata didn't name an authorization server");
   secureUrl(issuer);
@@ -195,9 +203,12 @@ export const credentials = async (
   if (!metadata.code_challenge_methods_supported?.includes("S256")) {
     throw new Error("authorization server doesn't support PKCE S256");
   }
-  if (metadata.scopes_supported && !metadata.scopes_supported.includes("things")) {
-    throw new Error("authorization server doesn't support the things scope");
+  const scopes = scope?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const supported = metadata.scopes_supported;
+  if (supported && scopes.some((item) => !supported.includes(item))) {
+    throw new Error("authorization server doesn't support the requested OAuth scopes");
   }
+  const scopeOptions = scopes.length === 0 ? {} : { scope: scopes.join(" ") };
   const state = randomBytes(32).toString("base64url");
   const receiver = await callback(
     state,
@@ -215,9 +226,8 @@ export const credentials = async (
         grant_types: ["authorization_code"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
-        scope: "things",
       },
-      scope: "things",
+      ...scopeOptions,
       fetchFn,
     });
     const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
@@ -225,7 +235,7 @@ export const credentials = async (
       clientInformation,
       redirectUrl: receiver.redirectUri,
       state,
-      scope: "things",
+      ...scopeOptions,
       resource: resource.resource,
     });
     await (options.openBrowser ?? openBrowser)(authorizationUrl);
@@ -241,8 +251,9 @@ export const credentials = async (
     if (!tokens.access_token || tokens.token_type.toLowerCase() !== "bearer") {
       throw new Error("authorization server didn't return a bearer access token");
     }
-    if (tokens.scope !== undefined && !tokens.scope.split(/\s+/).includes("things")) {
-      throw new Error("sign-in didn't grant the things scope");
+    const granted = tokens.scope?.split(/\s+/);
+    if (granted && scopes.some((item) => !granted.includes(item))) {
+      throw new Error("sign-in didn't grant the requested OAuth scopes");
     }
     return { authorization: `Bearer ${tokens.access_token}` };
   } finally {

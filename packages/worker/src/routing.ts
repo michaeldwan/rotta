@@ -1,4 +1,4 @@
-// Routes shared by the hosted Worker entrypoints after authentication.
+// Routes shared by Worker hosts after authentication.
 // Every authenticated person can reach every project.
 // A request names a project by its name or an alias, ignoring case, as
 // locally: the Worker resolves it through the Directory object to the
