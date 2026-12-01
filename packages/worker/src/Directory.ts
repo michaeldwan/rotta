@@ -20,12 +20,7 @@ import { type Context, Effect, Layer, ManagedRuntime } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 import { appHandler, readConfig, version } from "./app.ts";
-import {
-  beforeMigrating,
-  directoryBackupPrefix,
-  saveBackup,
-  scheduledBackupKey,
-} from "./backupStorage.ts";
+import { beforeMigrating, directoryBackupPrefix, saveScheduledBackup } from "./backupStorage.ts";
 import type { Env } from "./env.ts";
 
 /** A refusal the Worker answers with `status` and `{error, code, detail?}`. */
@@ -138,7 +133,7 @@ export class Directory extends DurableObject<Env> {
     const snapshot = await Effect.runPromise(
       Effect.provideContext(readBackupSnapshot, this.#database),
     );
-    await saveBackup(this.env.BACKUPS, scheduledBackupKey(directoryBackupPrefix, time), snapshot);
+    await saveScheduledBackup(this.env.BACKUPS, directoryBackupPrefix, time, snapshot);
   }
 
   registerProject(

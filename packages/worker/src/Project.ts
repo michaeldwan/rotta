@@ -31,6 +31,7 @@ import {
   loadSnapshot,
   makeMigrate,
   migrate,
+  migrationKeys,
   migrations,
   readBackupSnapshot,
   readSnapshot,
@@ -55,7 +56,7 @@ import {
   projectBackupPrefix,
   recoveryBackupKey,
   saveBackup,
-  scheduledBackupKey,
+  saveScheduledBackup,
 } from "./backupStorage.ts";
 import { hostedDirectory, refused, type Refused } from "./Directory.ts";
 import type { Env } from "./env.ts";
@@ -183,11 +184,7 @@ export class Project extends DurableObject<Env> {
     const snapshot = await Effect.runPromise(
       Effect.provideContext(readBackupSnapshot, await this.#openClient()),
     );
-    await saveBackup(
-      this.env.BACKUPS,
-      scheduledBackupKey(projectBackupPrefix(project), time),
-      snapshot,
-    );
+    await saveScheduledBackup(this.env.BACKUPS, projectBackupPrefix(project), time, snapshot);
   }
 
   async restoreBackup(key: string): Promise<{ readonly saved: string } | Refused> {
@@ -198,10 +195,19 @@ export class Project extends DurableObject<Env> {
     if (object === null) return refused(404, "not_found", `no backup at ${key}`);
     const snapshot = await object.json<Snapshot>();
 
-    const database = await this.#open();
+    // Inspect the on-disk schema without opening or migrating the database.
+    const database = await this.#openClient();
     const current = await Effect.runPromise(Effect.provideContext(readBackupSnapshot, database));
     const invalid = validateRestoreSnapshot(snapshot, current);
     if (invalid !== undefined) return importRefusal(project, invalid);
+    if (JSON.stringify(current.migrations) !== JSON.stringify(migrationKeys)) {
+      return refused(
+        409,
+        "migrations_differ",
+        "the project must be at this Worker's migrations before it can be restored",
+        { behind: undefined, migrations: current.migrations },
+      );
+    }
     const saved = recoveryBackupKey(projectBackupPrefix(project), "prerestore");
     await saveBackup(bucket, saved, current);
     // A write during the R2 put must refuse the restore, leaving both the

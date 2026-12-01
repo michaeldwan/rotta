@@ -37,7 +37,7 @@ export {
   type MigrateOptions,
   type MigrationKey,
 } from "./schema/migrate.ts";
-export { migrations } from "./schema/migrations/index.ts";
+export { migrationKeys, migrations } from "./schema/migrations/index.ts";
 export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
 export {
   loadSnapshot,

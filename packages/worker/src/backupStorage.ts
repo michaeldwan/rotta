@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Snapshot } from "@things/core";
 import { Effect } from "effect";
 
@@ -5,8 +6,15 @@ const prefix = "backups/";
 const retention = 30 * 24 * 60 * 60 * 1000;
 
 export const directoryBackupPrefix = `${prefix}directory/`;
-export const projectBackupPrefix = (project: string) =>
-  `${prefix}projects/${encodeURIComponent(project)}/`;
+export const projectBackupPrefix = (project: string) => {
+  const encoded = encodeURIComponent(project);
+  // Leave room in R2's 1,024-byte key for the prefix and longest recovery suffix.
+  const label =
+    encoded.length <= 900
+      ? encoded
+      : `${encoded.slice(0, 800)}~${createHash("sha256").update(project).digest("hex")}`;
+  return `${prefix}projects/${label}/`;
+};
 
 export const scheduledBackupKey = (scope: string, time: number) =>
   `${scope}${new Date(time).toISOString()}-scheduled.json`;
@@ -14,13 +22,24 @@ export const scheduledBackupKey = (scope: string, time: number) =>
 export const recoveryBackupKey = (scope: string, reason: "premigrate" | "prerestore") =>
   `${scope}${new Date().toISOString()}-${reason}-${crypto.randomUUID()}.json`;
 
-export const saveBackup = async (bucket: R2Bucket, key: string, snapshot: Snapshot) => {
-  const written = await bucket.put(key, JSON.stringify(snapshot), {
+const putBackup = (bucket: R2Bucket, key: string, snapshot: Snapshot) =>
+  bucket.put(key, JSON.stringify(snapshot), {
     httpMetadata: { contentType: "application/json" },
     onlyIf: { etagDoesNotMatch: "*" },
   });
-  // A duplicate Cron delivery preserves the first snapshot for that time.
-  if (written === null && !key.endsWith("-scheduled.json")) {
+
+/** A duplicate Cron delivery preserves the first snapshot for that time. */
+export const saveScheduledBackup = async (
+  bucket: R2Bucket,
+  scope: string,
+  time: number,
+  snapshot: Snapshot,
+) => {
+  await putBackup(bucket, scheduledBackupKey(scope, time), snapshot);
+};
+
+export const saveBackup = async (bucket: R2Bucket, key: string, snapshot: Snapshot) => {
+  if ((await putBackup(bucket, key, snapshot)) === null) {
     throw new Error(`backup key already exists: ${key}`);
   }
 };

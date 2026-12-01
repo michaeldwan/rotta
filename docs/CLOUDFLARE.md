@@ -253,7 +253,9 @@ bucket. [Workers Logs](https://developers.cloudflare.com/workers/observability/l
 In the bucket, choose an object under `backups/projects/` for the project you
 want to restore. Copy its full key. Use the registered project name, including
 its original case, when invoking the restore. The key encodes slashes in that
-name as `%2F`. A key ending in `-prerestore-<uuid>.json` holds the rows from
+name as `%2F`. For long names, the key starts with a shortened name followed
+by `~` and the SHA-256 hash of the original name. A key ending in
+`-prerestore-<uuid>.json` holds the rows from
 before an earlier restore.
 
 Restoring requires access to manage Workers in the Cloudflare account. The
@@ -317,8 +319,9 @@ curl --fail-with-body http://127.0.0.1:8788/restore \
 
 The response's `saved` field is the R2 key of the rows the restore replaced.
 Use that key with the same procedure to undo a restore. The destination must
-already exist, and a backup from a different schema is refused with both
-migration lists. If the project changes between the save and the replacement,
+already exist. The backup, destination and Worker build must use the same
+migrations. A refused restore leaves pending migrations for a normal project
+open. If the project changes between the save and the replacement,
 the restore refuses. Verify the rows on the dashboard and stop the temporary
 Worker with Ctrl-C. For a restore drill, use a throwaway project with a nightly
 backup and change one thing before restoring it. Check that the dashboard shows

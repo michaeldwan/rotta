@@ -111,6 +111,21 @@ it("includes tables introduced by a newer build in the backup", async () => {
   expect(saved.tables["effect_sql_migrations"]).toBeUndefined();
 });
 
+it("backs up and restores a project whose encoded name is too long for an R2 key", async () => {
+  const name = "long/".repeat(180) + "project";
+  const project = env.Project.getByName(name);
+  await project.importSnapshot(snapshot());
+  const scope = projectBackupPrefix(name);
+  expect(scope).not.toBe(projectBackupPrefix(name + "2"));
+  const time = Date.now();
+  await project.backup(time);
+  const key = scheduledBackupKey(scope, time);
+  expect(key.length).toBeLessThanOrEqual(1024);
+  const restored = await exports.BackupAdmin.restoreProject(name, key);
+  expect(restored).toHaveProperty("saved");
+  if ("saved" in restored) expect(restored.saved.length).toBeLessThanOrEqual(1024);
+});
+
 it("keeps a write that lands during the pre-restore save", async () => {
   const name = "racing-restore";
   const project = env.Project.getByName(name);
@@ -166,6 +181,17 @@ it("saves the original schema and rows before opening a project with pending mig
     );
     state.storage.sql.exec("UPDATE counters SET value = 1 WHERE name = 'things'");
   });
+  const time = Date.now();
+  const prefix = projectBackupPrefix(name);
+  await project.backup(time);
+  const key = scheduledBackupKey(prefix, time);
+  expect(await exports.BackupAdmin.restoreProject(name, key)).toMatchObject({
+    refused: { status: 409, code: "migrations_differ" },
+  });
+  await project.backup(time + 1);
+  expect((await backup(scheduledBackupKey(prefix, time + 1))).migrations).toEqual([[1, "init"]]);
+  expect((await env.BACKUPS.list({ prefix })).objects).toHaveLength(2);
+  await env.BACKUPS.delete([key, scheduledBackupKey(prefix, time + 1)]);
   await runInDurableObject(project, async (instance, state) => {
     const put = vi.spyOn(env.BACKUPS, "put").mockRejectedValue(new Error("R2 unavailable"));
     try {
