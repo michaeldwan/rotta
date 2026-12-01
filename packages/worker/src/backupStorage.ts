@@ -33,9 +33,11 @@ export const beforeMigrating = <E, R>(
   Effect.flatMap(read, (snapshot) =>
     snapshot.migrations.length === 0
       ? Effect.void
-      : Effect.tryPromise(() =>
-          saveBackup(bucket, recoveryBackupKey(scope, "premigrate"), snapshot),
-        ),
+      : Effect.tryPromise({
+          try: () => saveBackup(bucket, recoveryBackupKey(scope, "premigrate"), snapshot),
+          catch: (cause) =>
+            new Error(`pre-migration backup for ${scope}: ${String(cause)}`, { cause }),
+        }),
   );
 
 export const pruneBackups = async (bucket: R2Bucket, now: number) => {

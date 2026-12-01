@@ -61,6 +61,10 @@ the agent.
   `POST /_/import` creates one from a snapshot the same way, and
   `GET /_/export` answers a project's rows as one; `things push` and
   `things pull` are their clients (see Copying a project between stores).
+  A nightly Cron saves each object's application tables to `BACKUPS` in R2.
+  The same snapshot format saves rows before migrations. The private
+  `BackupAdmin` service entrypoint restores projects at matching migrations.
+  See [hosted backups and recovery](CLOUDFLARE.md#hosted-backups-and-recovery).
   The Worker reaches both objects through `ctx.exports`. The MCP suite runs
   against it under `cf dev` with `THINGS_TEST_HOST=workers`
   (`mise run test:mcp:hosted`); tests that read or write a store's files are

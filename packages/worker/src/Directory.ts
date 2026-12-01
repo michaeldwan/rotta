@@ -13,11 +13,7 @@
 // A user is registered by the first request a signed-in person makes, under
 // the name the deployment's people give their email.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import {
-  Directory as CoreDirectory,
-  readDirectorySnapshot,
-  type SnapshotRefused,
-} from "@things/core";
+import { Directory as CoreDirectory, readBackupSnapshot, type SnapshotRefused } from "@things/core";
 import { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "@things/server";
 import { DurableObject, exports } from "cloudflare:workers";
 import { type Context, Effect, Layer, ManagedRuntime } from "effect";
@@ -91,7 +87,7 @@ export class Directory extends DurableObject<Env> {
       ).context();
       const migrate = CoreDirectory.makeMigrate(CoreDirectory.migrations, {
         beforeMigrating: () =>
-          beforeMigrating(env.BACKUPS, directoryBackupPrefix, readDirectorySnapshot),
+          beforeMigrating(env.BACKUPS, directoryBackupPrefix, readBackupSnapshot),
       });
       await Effect.runPromise(Effect.provideContext(migrate, database));
       this.#database = database;
@@ -140,7 +136,7 @@ export class Directory extends DurableObject<Env> {
 
   async backup(time: number): Promise<void> {
     const snapshot = await Effect.runPromise(
-      Effect.provideContext(readDirectorySnapshot, this.#database),
+      Effect.provideContext(readBackupSnapshot, this.#database),
     );
     await saveBackup(this.env.BACKUPS, scheduledBackupKey(directoryBackupPrefix, time), snapshot);
   }

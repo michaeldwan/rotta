@@ -78,7 +78,37 @@ it("rejects other projects' keys and backups at older migrations", async () => {
   expect(await exports.BackupAdmin.restoreProject(name, key)).toMatchObject({
     refused: { status: 409, code: "migrations_differ", detail: { behind: "snapshot" } },
   });
+  const incomplete = `${projectBackupPrefix(name)}incomplete.json`;
+  await env.BACKUPS.put(incomplete, JSON.stringify(snapshot({ sequences: [] })));
+  expect(await exports.BackupAdmin.restoreProject(name, incomplete)).toMatchObject({
+    refused: { status: 400, code: "validation" },
+  });
+  const missing = `${projectBackupPrefix(name)}missing.json`;
+  expect(await exports.BackupAdmin.restoreProject(name, missing)).toMatchObject({
+    refused: { status: 404, code: "not_found" },
+  });
+  const { objects } = await env.BACKUPS.list({ prefix: projectBackupPrefix(name) });
+  expect(objects.map(({ key }) => key)).not.toContainEqual(expect.stringContaining("-prerestore-"));
   expect(await project.exportSnapshot()).toEqual(before);
+});
+
+it("includes tables introduced by a newer build in the backup", async () => {
+  const name = "newer-backup";
+  const project = env.Project.getByName(name);
+  await project.importSnapshot(snapshot());
+  await runInDurableObject(project, (_instance, state) => {
+    state.storage.sql.exec('CREATE TABLE "future table" (id INTEGER PRIMARY KEY, value TEXT)');
+    state.storage.sql.exec('INSERT INTO "future table" VALUES (1, ?)', "future data");
+    state.storage.sql.exec(
+      "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (99, 'future')",
+    );
+  });
+  const time = Date.now();
+  await project.backup(time);
+  const saved = await backup(scheduledBackupKey(projectBackupPrefix(name), time));
+  expect(saved.migrations).toContainEqual([99, "future"]);
+  expect(saved.tables["future table"]?.rows).toEqual([[1, "future data"]]);
+  expect(saved.tables["effect_sql_migrations"]).toBeUndefined();
 });
 
 it("keeps a write that lands during the pre-restore save", async () => {
@@ -135,6 +165,19 @@ it("saves the original schema and rows before opening a project with pending mig
       "INSERT INTO things (id, type, title, created_at, updated_at) VALUES (1, 'note', 'prior', 0, 0)",
     );
     state.storage.sql.exec("UPDATE counters SET value = 1 WHERE name = 'things'");
+  });
+  await runInDurableObject(project, async (instance, state) => {
+    const put = vi.spyOn(env.BACKUPS, "put").mockRejectedValue(new Error("R2 unavailable"));
+    try {
+      await expect(instance.exportSnapshot()).rejects.toThrow(
+        /pre-migration backup.*R2 unavailable/,
+      );
+      expect(
+        state.storage.sql.exec("SELECT migration_id FROM effect_sql_migrations").toArray(),
+      ).toEqual([{ migration_id: 1 }]);
+    } finally {
+      put.mockRestore();
+    }
   });
   const result = await project.exportSnapshot();
   expect(result).toHaveProperty("snapshot");

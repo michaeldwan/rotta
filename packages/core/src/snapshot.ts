@@ -17,7 +17,7 @@ import { Base64, Hex } from "effect/encoding";
 import { SqlClient } from "effect/sql/SqlClient";
 import { sha256 } from "./contentDigest.ts";
 import { isObject } from "./isObject.ts";
-import { recordedMigrations, type MigrationKey } from "./schema/migrate.ts";
+import { migrationsTable, recordedMigrations, type MigrationKey } from "./schema/migrate.ts";
 
 /** The project tables, in an order that inserts every row after the rows it references. */
 const snapshotTables = [
@@ -126,11 +126,12 @@ const readTable = (table: string) =>
       .filter((column) => column.pk > 0)
       .toSorted((a, b) => a.pk - b.pk)
       .map((column) => quote(column.name));
+    const columns = info.map((column) => column.name);
     const rows = yield* sql.unsafe(
-      `SELECT * FROM ${quote(table)} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
+      `SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
     ).values;
     return {
-      columns: info.map((column) => column.name),
+      columns,
       rows: rows.map((row) =>
         row.map((cell): SnapshotValue =>
           cell instanceof Uint8Array
@@ -178,23 +179,32 @@ const stateOf = (
  * to `each` as it is read.
  */
 const readDatabase = <A>(
-  included: ReadonlyArray<string>,
+  included: ReadonlyArray<string> | undefined,
   each: (table: string, data: SnapshotTable | undefined) => A,
 ) =>
   Effect.gen(function* () {
     const names = yield* tableNames;
+    const selected =
+      included ??
+      names.filter(
+        (name) =>
+          name !== migrationsTable &&
+          name !== "__miniflare_do_name" &&
+          !name.startsWith("sqlite_") &&
+          !name.startsWith("_cf_"),
+      );
     const tables: Array<A> = [];
-    for (const table of included) {
+    for (const table of selected) {
       tables.push(each(table, names.includes(table) ? yield* readTable(table) : undefined));
     }
     return {
       migrations: yield* recordedMigrations,
-      sequences: yield* readSequences(names, included),
+      sequences: yield* readSequences(names, selected),
       tables,
     };
   });
 
-const readTables = (included: ReadonlyArray<string>) =>
+const readTables = (included?: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const { migrations, sequences, tables } = yield* sql.withTransaction(
@@ -215,8 +225,8 @@ const readTables = (included: ReadonlyArray<string>) =>
  */
 export const readSnapshot = readTables(snapshotTables);
 
-/** The directory's users, projects and aliases, in the project snapshot format. */
-export const readDirectorySnapshot = readTables(["users", "projects", "aliases"]);
+/** Backs up every application table as it exists at the recorded migrations. */
+export const readBackupSnapshot = readTables();
 
 /**
  * The state of a snapshot `readSnapshot` returned: a SHA-256, in hex, over
@@ -292,6 +302,41 @@ const shapeProblem = (snapshot: unknown): string | undefined => {
   return undefined;
 };
 
+const snapshotCompatibility = (snapshot: Snapshot, recorded: Snapshot["migrations"]) => {
+  const behind = compareMigrations(snapshot.migrations, recorded);
+  if (behind !== "same") {
+    return new SnapshotRefused({
+      reason: "migrations_differ",
+      message: `the snapshot's migrations (${migrationNames(snapshot.migrations).join(", ")}) aren't the destination's (${migrationNames(recorded).join(", ")})${behind === "neither" ? "" : `: the ${behind} is behind`}`,
+      behind,
+      destination: recorded,
+    });
+  }
+  const unknown = Object.keys(snapshot.tables).filter((table) => !isProjectTable(table));
+  if (unknown.length > 0) {
+    return new SnapshotRefused({
+      reason: "unknown_tables",
+      message: `the snapshot has unknown tables: ${unknown.join(", ")}`,
+    });
+  }
+  return undefined;
+};
+
+/** Refuses a backup that can't replace all of the current project's tables. */
+export const validateRestoreSnapshot = (snapshot: Snapshot, current: Snapshot) => {
+  const problem = shapeProblem(snapshot);
+  if (problem !== undefined) return invalid(problem);
+  const incompatible = snapshotCompatibility(snapshot, current.migrations);
+  if (incompatible !== undefined) return incompatible;
+  if (snapshot.sequences === undefined) return invalid("its sequences are missing");
+  for (const [table, data] of Object.entries(current.tables)) {
+    if (JSON.stringify(snapshot.tables[table]?.columns) !== JSON.stringify(data.columns)) {
+      return invalid(`its columns for ${table} don't match the destination`);
+    }
+  }
+  return undefined;
+};
+
 /**
  * Makes a migrated project database's rows the snapshot's, in one
  * transaction: every project row is deleted and the snapshot's inserted as
@@ -328,22 +373,8 @@ export const loadSnapshot = (snapshot: Snapshot, replace?: string | undefined) =
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const recorded = yield* recordedMigrations;
-        const behind = compareMigrations(snapshot.migrations, recorded);
-        if (behind !== "same") {
-          return yield* new SnapshotRefused({
-            reason: "migrations_differ",
-            message: `the snapshot's migrations (${migrationNames(snapshot.migrations).join(", ")}) aren't the destination's (${migrationNames(recorded).join(", ")})${behind === "neither" ? "" : `: the ${behind} is behind`}`,
-            behind,
-            destination: recorded,
-          });
-        }
-        const unknown = Object.keys(snapshot.tables).filter((table) => !isProjectTable(table));
-        if (unknown.length > 0) {
-          return yield* new SnapshotRefused({
-            reason: "unknown_tables",
-            message: `the snapshot has unknown tables: ${unknown.join(", ")}`,
-          });
-        }
+        const incompatible = snapshotCompatibility(snapshot, recorded);
+        if (incompatible !== undefined) return yield* incompatible;
         if (replace === undefined) {
           if ((yield* sql`SELECT 1 FROM things LIMIT 1`).length > 0) {
             return yield* new SnapshotRefused({

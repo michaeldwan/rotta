@@ -20,7 +20,8 @@
 //
 // The Worker copies a whole project in and out through `exportSnapshot` and
 // `importSnapshot`, each one RPC call carrying every row, which bounds the
-// size of a project it can copy (`carrying` in worker.ts).
+// size of a project it can copy (`carrying` in worker.ts). Backup and restore
+// read and write R2 from this object.
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import {
   CommitListener,
@@ -31,10 +32,12 @@ import {
   makeMigrate,
   migrate,
   migrations,
+  readBackupSnapshot,
   readSnapshot,
   snapshotState,
+  validateRestoreSnapshot,
   type Snapshot,
-  type SnapshotRefused,
+  SnapshotRefused,
 } from "@things/core";
 import {
   isCrossSite,
@@ -178,7 +181,7 @@ export class Project extends DurableObject<Env> {
     if (!this.#hasDatabase()) throw new Error(`no database for project ${project}`);
     // Read what's on disk even if this build can't migrate it.
     const snapshot = await Effect.runPromise(
-      Effect.provideContext(readSnapshot, await this.#openClient()),
+      Effect.provideContext(readBackupSnapshot, await this.#openClient()),
     );
     await saveBackup(
       this.env.BACKUPS,
@@ -196,7 +199,9 @@ export class Project extends DurableObject<Env> {
     const snapshot = await object.json<Snapshot>();
 
     const database = await this.#open();
-    const current = await Effect.runPromise(Effect.provideContext(readSnapshot, database));
+    const current = await Effect.runPromise(Effect.provideContext(readBackupSnapshot, database));
+    const invalid = validateRestoreSnapshot(snapshot, current);
+    if (invalid !== undefined) return importRefusal(project, invalid);
     const saved = recoveryBackupKey(projectBackupPrefix(project), "prerestore");
     await saveBackup(bucket, saved, current);
     // A write during the R2 put must refuse the restore, leaving both the
@@ -208,7 +213,8 @@ export class Project extends DurableObject<Env> {
     );
     if (loaded._tag === "Failure") {
       const error = loaded.failure;
-      if (error._tag !== "SnapshotRefused") throw new Error(`restore ${project}`, { cause: error });
+      if (!(error instanceof SnapshotRefused))
+        throw new Error(`restore ${project}`, { cause: error });
       if (error.reason === "changed") {
         return refused(
           409,
@@ -282,7 +288,7 @@ export class Project extends DurableObject<Env> {
         return loaded.success;
       }
       const error = loaded.failure;
-      if (error._tag !== "SnapshotRefused") {
+      if (!(error instanceof SnapshotRefused)) {
         throw new Error(`import into ${project}: ${String(error)}`, { cause: error });
       }
       return importRefusal(project, error);
@@ -392,7 +398,7 @@ export class Project extends DurableObject<Env> {
 
   readonly #migrate = makeMigrate(migrations, {
     beforeMigrating: () =>
-      beforeMigrating(this.env.BACKUPS, projectBackupPrefix(this.#project), readSnapshot),
+      beforeMigrating(this.env.BACKUPS, projectBackupPrefix(this.#project), readBackupSnapshot),
   });
 
   /**

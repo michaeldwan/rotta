@@ -242,9 +242,11 @@ the users, projects and aliases. Each database is read in its own transaction.
 Keep a copy of your deployment settings and secrets separately.
 
 The nightly run deletes backup objects that are at least 30 days old, including
-copies saved before a migration or restore. It logs each failure and goes on to
-the next project. Check the Worker's **Observability** tab for the scheduled run
-and **Bindings → BACKUPS** for its bucket. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
+copies saved before a migration or restore. Expiry applies during backup failures
+too, so a project can lose its last copy after 30 days of failed backups. The
+run logs each failure and goes on to the next project. Check the Worker's
+**Observability** tab for the scheduled run and **Bindings → BACKUPS** for its
+bucket. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
 
 ### Restore a project from R2
 
