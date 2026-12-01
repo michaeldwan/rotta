@@ -29,7 +29,6 @@ sources = [
   "pnpm-lock.yaml",
   "package.json",
   "harness/pi/package.json",
-  "harness/pi-subagents/package.json",
   "tests/mcp/package.json",
   "tests/workerd/package.json",
   "packages/core/package.json",
@@ -41,7 +40,6 @@ sources = [
 outputs = [
   "node_modules/",
   "harness/pi/node_modules/",
-  "harness/pi-subagents/node_modules/",
   "tests/mcp/node_modules/",
   "tests/workerd/node_modules/",
   "packages/core/node_modules/",
@@ -191,7 +189,6 @@ mise run test:mcp:example:node
 mise run lint
 mise run --jobs 1 test
 mise run fmt-check
-mise run harness:pi-subagents:check
 mise run test:compiled
 """
 
@@ -201,7 +198,7 @@ run = "./scripts/release"
 
 [tasks.check]
 description = "Full check: lint + test"
-depends = ["lint", "test", "harness:pi-subagents:check"]
+depends = ["lint", "test"]
 
 [tasks.binstall]
 description = "Install this machine's compiled CLI as ~/bin/things"

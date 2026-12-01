@@ -341,8 +341,7 @@ pi extension and Codex installs for agents available on PATH. It names each
 agent it skips and leaves that agent's integration files alone. A failed
 integration command stops the task with its error. It updates user settings
 and the shared CLI/server, so use it only for an authorized install from
-`main`, never to verify a branch. The separate pi RPC worker package is
-described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
+`main`, never to verify a branch.
 
 `mise run binstall` builds the dashboard and compiles the CLI with bun into
 `~/bin/things`, one executable with the MCP prime text, version and dashboard

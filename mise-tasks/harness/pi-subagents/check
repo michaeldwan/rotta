@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Typecheck and test the RPC subagent package"
-set -euo pipefail
-cd harness/pi-subagents
-pnpm run typecheck
-pnpm run test
