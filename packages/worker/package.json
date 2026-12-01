@@ -2,6 +2,9 @@
   "name": "@things/worker",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "node scripts/primeModule.ts && tsc --noEmit && tsc --noEmit -p scripts",
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
