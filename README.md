@@ -412,10 +412,9 @@ and aliases share one namespace and are case-insensitive: an alias in any case
 names its project. Both write `directory.db`, so they can run while
 `things serve` does.
 
-Every write's user on the local server is the store owner: `config.json`'s
-`owner`, else `$USER`. Dashboard status writes record that user alone. The owner
-is provenance, not authentication or project selection. This is a loopback
-service, not an authenticated remote endpoint.
+`things serve` records every write as the store owner, using `config.json`'s
+`owner` or falling back to `$USER`. Dashboard status writes record that user
+alone. The command serves requests on loopback without credentials.
 
 The hosted server (`packages/worker`) is the authenticated one: it records the
 person GitHub signed in, matched by a verified email against its deployment's

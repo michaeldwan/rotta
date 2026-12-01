@@ -4,7 +4,7 @@ import * as Dashboard from "@things/core/dashboard";
 import { projectPath } from "@things/server";
 import { Data, Effect, Schema } from "effect";
 import { spawn } from "node:child_process";
-import { liveServer } from "./lock.ts";
+import { liveServer, serverOrigin } from "./lock.ts";
 import { openCommand } from "./openCommand.ts";
 import { paths, resolveProjectName } from "./StoreDirectory.ts";
 
@@ -28,7 +28,9 @@ export const dashboardUrl = (dir: string, name: string | undefined) =>
         message: `no server is running on ${dir}; start one with things serve`,
       });
     }
-    const origin = `http://127.0.0.1:${server.port}`;
+    const host =
+      server.host === "::" ? "::1" : server.host === "0.0.0.0" ? "127.0.0.1" : server.host;
+    const origin = serverOrigin(host ?? "127.0.0.1", server.port);
     if (name === undefined) return `${origin}/`;
     const project = yield* resolveProjectName(dir, name);
     const { projects } = yield* Effect.tryPromise(() =>

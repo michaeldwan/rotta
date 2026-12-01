@@ -124,7 +124,7 @@ export const waitForServer = async (server: Spawned, dir: string) => {
     if (server.child.exitCode !== null || server.child.signalCode !== null) break;
     if (existsSync(lock)) {
       const info = JSON.parse(await readFile(lock, "utf8")) as { pid: number; port: number };
-      if (info.pid === server.child.pid) return;
+      if (info.pid === server.child.pid && info.port > 0) return;
     }
     await delay(25);
   }
