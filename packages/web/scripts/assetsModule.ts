@@ -1,4 +1,11 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -31,16 +38,18 @@ export const writeAssetsModule = (dir: string, out: string): void => {
         ? `  [${key}, base64(${JSON.stringify(bytes.toString("base64"))})],`
         : `  [${key}, text(${JSON.stringify(text)})],`;
     });
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(
-    out,
-    `// The dashboard's build, written by packages/web/scripts/assetsModule.ts.
+  const module = `// The dashboard's build, written by packages/web/scripts/assetsModule.ts.
 const encoder = new TextEncoder();
 const text = (value) => encoder.encode(value);
 const base64 = (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 export const files = new Map([
 ${entries.join("\n")}
 ]);
-`,
-  );
+`;
+  // A Worker may read the existing bundle while another build publishes it.
+  if (existsSync(out) && readFileSync(out, "utf8") === module) return;
+  mkdirSync(dirname(out), { recursive: true });
+  const partial = `${out}.${process.pid}.tmp`;
+  writeFileSync(partial, module);
+  renameSync(partial, out);
 };

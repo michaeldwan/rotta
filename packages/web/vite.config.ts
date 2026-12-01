@@ -26,7 +26,7 @@ export default defineConfig({
     {
       name: "things-assets-module",
       apply: "build",
-      writeBundle: () => writeAssetsModule(site, assetsModule),
+      writeBundle: ({ dir }) => writeAssetsModule(dir ?? site, assetsModule),
     },
   ],
   build: {

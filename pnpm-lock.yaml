@@ -232,6 +232,9 @@ importers:
       '@things/web':
         specifier: workspace:*
         version: link:../web
+      cf:
+        specifier: 1.0.0-beta.12
+        version: 1.0.0-beta.12(@types/node@26.6.3)
       effect:
         specifier: 'catalog:'
         version: 4.0.0

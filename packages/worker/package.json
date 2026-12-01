@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./access": "./src/access.ts",
+    "./config": "./src/config.ts"
   },
   "scripts": {
     "typecheck": "node scripts/primeModule.ts && tsc --noEmit && tsc --noEmit -p scripts",
@@ -15,6 +17,7 @@
     "@things/core": "workspace:*",
     "@things/server": "workspace:*",
     "@things/web": "workspace:*",
+    "cf": "1.0.0-beta.12",
     "effect": "catalog:"
   },
   "devDependencies": {
