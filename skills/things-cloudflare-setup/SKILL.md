@@ -116,4 +116,12 @@ Update the linked checkout to the newer clean `main` commit, reinstall its depen
 
 Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](../../docs/CLOUDFLARE.md#recover-from-a-migration)
 
+## Preserve rollback when taking over a GitHub deployment
+
+Before switching an existing Worker from GitHub sign-in, record its active Worker version ID and the `BACKUPS` and `OAUTH_KV` resource IDs. Keep the GitHub OAuth app, Worker secrets and OAuth namespace until the owner accepts the move. Verify that the Access deployment keeps the same backup bucket. Cloudflare drops the unused `OAUTH_KV` binding from the new version while leaving the namespace in place.
+
+If the move needs rollback and the database schema is compatible, use the recorded GitHub version. With approval, remove the new hostname Access application so GitHub OAuth discovery can reach the Worker, then run `pnpm exec wrangler rollback "$legacy_version" --name "$worker_name" --yes` from the deployment repo. Check GitHub sign-in and compare project exports against the saved baseline. A fresh legacy deploy tries to provision `OAUTH_KV` again and can fail because the namespace title is already taken. The recorded version retains the original binding. [Cloudflare rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings)
+
+## Clean up a throwaway deployment
+
 For a throwaway deployment, record the resource names and IDs as you create them. With approval, delete the Worker before lifting Access protection, then delete its dedicated Access application and policy and any storage created for that deployment, including the R2 bucket. In non-interactive sessions, `cf` delete commands can silently cancel without `--force`. Use it only for a specifically approved deletion and read the account inventory back to confirm the resources are gone.
