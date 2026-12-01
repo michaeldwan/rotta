@@ -51,7 +51,9 @@ if [[ -n "$ui_pid" ]]; then
 	exit 1
 fi
 
-# Use the running server named in the store lock. Its supervisor manages it.
+# Read the store lock to find the running server. Its supervisor handles
+# starts, stops and restarts. An earlier attempt to identify the server by
+# inspecting processes misidentified it and killed the running dashboard.
 api_pid="$(lock_field pid)"
 port="$(lock_field port)"
 if [[ -z "$api_pid" ]] || [[ "$api_pid" -le 0 ]] || ! kill -0 "$api_pid" 2>/dev/null ||

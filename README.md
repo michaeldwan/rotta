@@ -182,6 +182,12 @@ This installs the newest release for your platform and adds the tool to
 "github:michaeldwan/things" = "latest"
 ```
 
+If you used the earlier macOS setup, remove the `postinstall` entry from
+your global mise config before upgrading. Run `things service uninstall`
+with the previous release's executable to stop and remove its LaunchAgent
+before starting a replacement supervisor. If you've already upgraded, use a
+copy of the previous release's executable for that step.
+
 `mise upgrade github:michaeldwan/things` installs the next release.
 `latest` skips prereleases.
 

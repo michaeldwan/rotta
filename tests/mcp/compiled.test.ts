@@ -1,12 +1,14 @@
 // What a compiled things does beyond serving MCP, run only against the one
 // THINGS_TEST_SERVER names: the dashboard it carries, backups on bun's SQLite,
 // a project's rows read and loaded by push and pull, and store defaults.
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
 import { compiled, startLocalServer, things, type TestServer } from "./launcher.js";
@@ -141,24 +143,35 @@ describe.skipIf(compiled === undefined)("a compiled things", () => {
     }
   });
 
-  test("uses THINGS_DIR as the default store only in production", async () => {
-    // Serve uses a scratch store, so meta marks it as live only in production.
-    const response = await fetch(new URL(`/${server.project}/-/api/meta`, server.url));
-    expect(response.status).toBe(200);
-    const { store } = (await response.json()) as { store: { live: boolean } };
+  test("is recognized as an earlier install by install-cli", async () => {
+    const bin = await mkdtemp(join(tmpdir(), "things-compiled-install-"));
+    scratch.push(bin);
+    await copyFile(compiled!, join(bin, "things"));
+    // The installer checks the existing binary before the staging path.
+    // Occupy staging so this test reaches recognition without recompiling.
+    await writeFile(join(bin, "things.new"), "");
+    const install = fileURLToPath(new URL("../../scripts/install-cli", import.meta.url));
+    const result = spawnSync(install, [bin], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("things.new already exists");
+  });
 
-    const dir = await mkdtemp(join(tmpdir(), "things-compiled-default-"));
-    scratch.push(dir);
-    const backups = join(dir, "backups", "example");
-    await mkdir(backups, { recursive: true });
-    const backup = join(backups, "things-20260101T000000Z-manual.db");
-    await writeFile(backup, "");
+  test("selects the default store for the build mode", async () => {
+    const version = await things(["--version"], server.store);
+    expect(version.code, version.stderr).toBe(0);
+    // A release is production. Set THINGS_TEST_BUILD=production when
+    // testing an installer build that has `--production` and a dev version.
+    const production =
+      process.env["THINGS_TEST_BUILD"] === "production" ||
+      !version.stdout.startsWith("things dev ");
+    const developmentStore = fileURLToPath(new URL("../../storage/dev", import.meta.url));
+    const expectedStore = production ? server.store : developmentStore;
+    const env = { HOME: server.store, THINGS_DIR: server.store };
 
-    // With no project argument, list reads only backup files, including when
-    // a development build resolves to its checkout's store.
-    const result = await things(["backup", "list"], dir, { HOME: dir, THINGS_DIR: dir });
-    expect(result.code, result.stderr).toBe(0);
-    if (store.live) expect(result.stdout).toContain(backup);
-    else expect(result.stdout).not.toContain(backup);
+    // Without a project, dash reads only the lock and checks server liveness.
+    // Its error names the chosen directory when that store has no server.
+    const expected = await things(["dash", "--print", "--dir", expectedStore], server.store, env);
+    const result = await things(["dash", "--print"], server.store, env);
+    expect(result).toEqual(expected);
   });
 });

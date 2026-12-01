@@ -14,9 +14,8 @@ const script = fileURLToPath(new URL("../../../scripts/install-cli", import.meta
 
 const tempDir = () => makeTempDir("things-install-");
 
-/** A stub bearing the marker compile.ts embeds in a standalone executable. */
-const stubThings = '#!/bin/sh\n# // things standalone executable\necho "things stub"\n';
 const olderThings = "#!/bin/sh\n# dev.things.serve\n";
+const stubThings = olderThings + 'echo "things stub"\n';
 
 const launcher =
   "#!/bin/sh\n# things launcher, written by scripts/install-cli\nexec node main.js\n";
