@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { dashboardUrl, openUrl } from "./dash.ts";
-import { serve } from "./serve.ts";
+import { defaultPort, serve } from "./serve.ts";
 import { openDirectory, resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 
@@ -45,7 +45,7 @@ const serveCommand = Command.make("serve", { dir: dirFlag }, ({ dir }) =>
   withDirectory(dir, (dir) => serve({ dir, version })),
 ).pipe(
   Command.withDescription(
-    "Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or 7719, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Keeps the store's projects and owner registered in directory.db.",
+    `Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or ${defaultPort}, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Keeps the store's projects and owner registered in directory.db.`,
   ),
 );
 

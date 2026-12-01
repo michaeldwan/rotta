@@ -57,7 +57,7 @@ export function StatusControl(props: StatusControlProps) {
   const [meta] = createResource(() => fetchMeta(props.project));
   // metaData guards the read (reading an errored resource re-throws); the readers
   // below tolerate an absent vocabulary, so undefined-on-error degrades gracefully
-  // rather than taking down the detail pane. Same pattern as App's metaData.
+  // rather than taking down the detail pane.
   const metaData = () => (meta.error ? undefined : meta());
 
   // pending is the optimistic target while the write is in flight; the select

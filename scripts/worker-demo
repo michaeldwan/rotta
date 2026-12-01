@@ -42,7 +42,15 @@ for _ in $(seq 1 120); do
     exit 1
   fi
   # A concurrent launch on the same port must answer with its own identity.
-  if curl -sf --max-time 1 "$base/_/me" | grep -qF "\"email\":\"$email\""; then
+  if identity="$(curl -sf --max-time 1 "$base/_/me")" &&
+    node -e '
+      try {
+        const identity = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        process.exitCode = identity.email === process.argv[1] ? 0 : 1;
+      } catch {
+        process.exitCode = 1;
+      }
+    ' "$email" <<< "$identity"; then
     ready=1
     break
   fi

@@ -1,0 +1,4 @@
+# Intel macOS uses the npm distribution of the pinned pnpm version.
+# Select this config with MISE_ENV=darwin-x64.
+[tool_alias]
+pnpm = "npm:pnpm"

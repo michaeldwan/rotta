@@ -2,14 +2,6 @@ import type { WorkCounts } from "../forest";
 import { projectPath, type ProjectRef } from "../route";
 import styles from "./Header.module.css";
 
-// DEV_PILL is the label beside the wordmark on a vite page. It answers the two
-// questions you have with several dashboards open — is this the hot-reloading UI
-// or the built one, and is it real data or dev data.
-//
-// The first is answered by the pill existing: it renders only in a dev build, so
-// a page without one is the built UI. The second is what it says, red for real.
-// `unknown` is its own state rather than folding into `dev`, because a page that
-// might be on real data must not read as the safe one.
 // Header is the shell's top bar: the wordmark, which leads back to the project
 // list, the project, the search-and-jump button, the capture button and the live
 // counters. It holds no state of its own — the shell owns the forest, the route

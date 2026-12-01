@@ -20,11 +20,12 @@ You work through agents now. The work you want done — "fix the pi extension", 
 
 ## The project and the interfaces
 
-One project is one SQLite database served by the local server. It can span
-several repos, but its graph can't cross into another project. The harness sends
-the project as the `X-Things-Project` header to `/mcp`: `THINGS_PROJECT`, else the
-repo's `things.project` git config, else its `origin` repository name. Thing IDs are integers within the project, written `#42` in
-prose and `42` in tool input. An imported thing's legacy ID is its `thing_oid`
+Each project has its own SQLite database. On Cloudflare, it lives in a
+Durable Object. A project can span several repos, and its graph is confined
+to that project. The harness sends the project in the `X-Things-Project`
+header to `/mcp`. Claude Code and pi use `THINGS_PROJECT`, the repo's `things.project` Git
+config, or its `origin` repository name, in that order. Codex uses the Git settings. Thing IDs are integers
+within the project, written `#42` in prose and `42` in tool input. An imported thing's legacy ID is its `thing_oid`
 property, which `list`'s properties filter finds; the dashboard still resolves
 legacy IDs as aliases.
 

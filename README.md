@@ -170,8 +170,9 @@ claude plugin marketplace update things
 claude plugin update things@things
 ```
 
-`claude plugin update` alone checks the marketplace copy Claude Code already
-has, so it reports no update until the marketplace is refreshed.
+Claude Code checks the marketplace copy it already has when you run
+`claude plugin update`. Refresh the marketplace first. GitHub installations
+pick up a new plugin copy when its manifest version changes.
 
 ### pi
 
@@ -304,6 +305,9 @@ copy. The separate pi RPC worker package has [its own setup](harness/pi-subagent
 ## Try it locally
 
 Clone the repository and run `mise install`, then `mise run worker-demo`.
+On Intel macOS, export `MISE_ENV=darwin-x64` in your shell before running mise
+to install pnpm from npm.
+
 Open the printed dashboard URL and use the printed agent commands to connect
 to the `things` project. With Codex, the checkout's Git project must resolve to
 `things` to see the demo snapshot. The Worker starts with an empty store. The
@@ -371,10 +375,10 @@ plus `--help` and `--version`. Agents use MCP for graph operations and prime.
 
 Verify behavior on a dev or scratch store. If you need hosted project data
 for development, a person can run `pull` and sign in through the browser.
-Use explicit server and destination arguments:
+Name the server and project to pull into this checkout's dev store.
 
 ```sh
-node packages/cli/src/main.ts pull <project> https://<hostname> --dir storage/dev
+node packages/cli/src/main.ts pull <project> https://<hostname>
 ```
 
 To refresh the project, add `--replace`. This saves a local recovery snapshot

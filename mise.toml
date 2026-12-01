@@ -163,7 +163,6 @@ run = """
 # A second one on the same store, or anything else on the port, stops it with an error.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
-export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7719}"
 exec node "$root/packages/cli/src/main.ts" serve
 """
 

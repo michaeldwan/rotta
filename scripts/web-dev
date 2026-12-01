@@ -17,7 +17,15 @@ export THINGS_WEB_PORT="$port"
 # session fails on the busy port instead of drifting to 5174 and leaving two
 # dashboards up, one of them pointed at a server this run is about to stop.
 ui_port=5173
-store="$root/storage/dev"
+store="$(cd "$root" && node --input-type=module -e '
+import { developmentStorePath } from "./packages/cli/src/StoreDirectory.ts";
+try {
+  process.stdout.write(developmentStorePath());
+} catch (error) {
+  console.error(`web-dev: ${error.message}`);
+  process.exitCode = 1;
+}
+')"
 lock="$store/server.lock"
 
 listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true; }
@@ -54,8 +62,8 @@ if [[ -n "$ui_pid" ]]; then
 fi
 
 # Check the store path before reading its lock.
-if [[ -L "$root/storage" || -L "$store" || -L "$lock" ]]; then
-	echo "web-dev: refusing a symlink in the dev store path or lock: $lock" >&2
+if [[ -L "$lock" ]]; then
+	echo "web-dev: refusing a symlink at the dev store lock: $lock" >&2
 	exit 1
 fi
 

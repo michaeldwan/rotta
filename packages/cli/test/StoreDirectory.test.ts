@@ -538,6 +538,27 @@ describe("resolveDirectory", () => {
     assert.include(error.message, "--dir");
   });
 
+  it.effect("refuses overlap with a legacy store, even through a symlink", () =>
+    Effect.gen(function* () {
+      const base = yield* tempDir;
+      const storage = join(base, "storage");
+      const dev = join(storage, "dev");
+      mkdirSync(storage);
+      const alias = join(base, "alias");
+      symlinkSync(storage, alias);
+
+      for (const legacy of [storage, dev, join(dev, "old"), join(alias, "dev")]) {
+        vi.stubEnv("THINGS_DIR", legacy);
+        const error = yield* Effect.flip(checkDevelopmentStore(dev));
+        assert.include(error.message, "overlaps the legacy store");
+      }
+
+      vi.stubEnv("THINGS_DIR", join(storage, "dev-other"));
+      assert.strictEqual(yield* checkDevelopmentStore(dev), dev);
+      assert.isFalse(existsSync(dev));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses a symlink at or immediately above the development store", () =>
     Effect.gen(function* () {
       const base = yield* tempDir;

@@ -326,7 +326,7 @@ that wrote it (`generated_by`); it is current while that digest equals the
 thing's `content_digest`. Summaries are derived data: no tool writes one.
 
 Reads send `summary` as the text while it is current and `null` otherwise:
-none generated yet, out of date, failing, no command configured, or no body.
+no current summary has been generated for that thing.
 Ancestors in `show` carry it, and `list`, `tree` and `ready` rows by default. A thing's
 own summary is a `show` field sent only when named, and the dashboard's thing
 detail carries it. Edge entries carry it in `show`, and in `list`, `tree` and

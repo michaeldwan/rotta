@@ -301,4 +301,4 @@ with the integration installed.
 
 The transfer commands use HTTP without sign-in on loopback. For example, to
 copy a project from the trial to a local dev store, run
-`node packages/cli/src/main.ts pull <project> http://127.0.0.1:8787 --dir storage/dev`.
+`node packages/cli/src/main.ts pull <project> http://127.0.0.1:8787`.

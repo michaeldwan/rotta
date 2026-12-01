@@ -3,10 +3,10 @@ import { Identity, makeStoreDirectory, Store, StoreError } from "@things/server"
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   layerDirectoryDatabase,
@@ -67,9 +67,24 @@ export const projectFromFileName = (name: string): string | undefined => {
 
 const developmentStore = fileURLToPath(new URL("../../../storage/dev", import.meta.url));
 
+// Resolve existing ancestors even if the final store has not been created.
+const canonical = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    return join(canonical(dirname(path)), basename(path));
+  }
+};
+
+const contains = (parent: string, path: string): boolean => {
+  const child = relative(parent, path);
+  return child !== ".." && !child.startsWith(`..${sep}`);
+};
+
 /**
  * The checkout's default store must be local to the checkout. Refuse symlinks
- * in its path beneath the checkout root, even when the target is missing.
+ * in its path beneath the checkout root and overlap with a legacy store.
  */
 export const checkDevelopmentStore = (dir: string): Effect.Effect<string, StoreError> =>
   Effect.try({
@@ -79,10 +94,24 @@ export const checkDevelopmentStore = (dir: string): Effect.Effect<string, StoreE
           throw new Error(`${path} is a symlink. Pass --dir to select a development store.`);
         }
       }
+      const legacy = process.env["THINGS_DIR"]?.trim();
+      if (legacy) {
+        const dev = canonical(dir);
+        const old = canonical(resolve(legacy));
+        if (contains(old, dev) || contains(dev, old)) {
+          throw new Error(
+            `${dir} overlaps the legacy store in THINGS_DIR. Pass --dir to select a separate development store.`,
+          );
+        }
+      }
       return dir;
     },
     catch: (cause) => new StoreError({ message: describeCause(cause), cause }),
   });
+
+/** Lets web-dev find the same checked store that source serve will open. */
+export const developmentStorePath = (): string =>
+  Effect.runSync(checkDevelopmentStore(developmentStore));
 
 /** A test must name its scratch store explicitly. */
 export const resolveDirectory = (flag: string | undefined): Effect.Effect<string, StoreError> => {
