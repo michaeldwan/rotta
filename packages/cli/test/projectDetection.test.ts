@@ -127,10 +127,7 @@ const cases: ReadonlyArray<Case> = [
   {
     name: "a subdirectory of a repository with an origin",
     session: async (make) => {
-      const dir = join(
-        await make.repository({ origin: "git@github.com:me/things.git" }),
-        "src",
-      );
+      const dir = join(await make.repository({ origin: "git@github.com:me/things.git" }), "src");
       await mkdir(dir);
       return dir;
     },
@@ -138,8 +135,7 @@ const cases: ReadonlyArray<Case> = [
   },
   {
     name: "things.project overriding origin",
-    session: (make) =>
-      make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
+    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
     project: "fizz",
   },
   {
@@ -173,8 +169,7 @@ const cases: ReadonlyArray<Case> = [
   },
   {
     name: "a non-ASCII things.project",
-    session: (make) =>
-      make.repository({ origin: "git@github.com:me/things.git", config: "café" }),
+    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "café" }),
     project: undefined,
   },
   {
@@ -199,8 +194,7 @@ const cases: ReadonlyArray<Case> = [
   },
   {
     name: "THINGS_PROJECT overriding things.project and origin",
-    session: (make) =>
-      make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
+    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
     thingsProject: "buzz",
     project: "buzz",
   },
