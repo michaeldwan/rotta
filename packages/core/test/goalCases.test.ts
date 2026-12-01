@@ -1,5 +1,5 @@
 // Goal, stamp, claim and provenance behavior the MCP suite can't reach: stamps
-// written at the same instant, goal rows as an import can leave them (a blank
+// written at the same instant, goal rows as imported data has them (a blank
 // half, duplicate stored positions), and columns no read returns (deleted_by,
 // a deleted thing's claim row).
 import { assert, describe } from "@effect/vitest";
@@ -134,7 +134,7 @@ describe("goal text and approval", () => {
     }));
 });
 
-/** A goal written straight to the table with this text, as an import can leave one. */
+/** A goal written straight to the table with this text, as imported data can hold. */
 const importedGoal = (thing: number, id: number, outcome: string, verification: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

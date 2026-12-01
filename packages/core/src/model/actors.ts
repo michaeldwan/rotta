@@ -57,34 +57,3 @@ export const actorField = <K extends string>(field: K, json: string | null | und
   const actor = readActor(json);
   return (actor === undefined ? {} : { [field]: actor }) as Partial<Record<K, Actor>>;
 };
-
-/** Agents the Go store recorded by bare name, with no version. */
-const bareAgents = new Set(["claude-code", "codex", "opencode", "pi"]);
-
-/**
- * The actor a text writer value from before the actors table stood for: the
- * values the TS store recorded, and the ones the Go store did, which the
- * importer brings in. Read in this order:
- *
- * - '' and `unknown`: no actor.
- * - The Go store's `$AI_AGENT` form, `claude-code_2-1-207_agent`: agent
- *   `claude-code`.
- * - An MCP `clientInfo` as `name/version` (`claude-code/2.1.289`, `curl/0`):
- *   agent `name`; the version is dropped.
- * - A bare agent name (`pi`, `codex`): that agent.
- * - The Go store's own migrations (`migration`, `migration_013`): agent.
- * - A 26-character ULID the Go store wrote: session.
- * - Anything else, such as the store owner a dashboard write recorded (`md`)
- *   or the Go store's `$USER`: user.
- */
-export const legacyActor = (value: string): Actor | undefined => {
-  const text = value.trim();
-  if (text === "" || text === "unknown") return undefined;
-  const go = /^(.+?)_\d+(?:-\d+)*_agent$/.exec(text);
-  if (go !== null) return { agent: go[1]! };
-  const slash = text.lastIndexOf("/");
-  if (slash > 0) return { agent: text.slice(0, slash) };
-  if (bareAgents.has(text) || /^migration(?:_\d+)?$/.test(text)) return { agent: text };
-  if (/^[0-9a-hjkmnp-tv-z]{26}$/i.test(text)) return { session: text };
-  return { user: text };
-};

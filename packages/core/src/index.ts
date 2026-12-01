@@ -1,18 +1,11 @@
 export { Actor, agentOfClient, normalizeActor } from "./Actor.ts";
 export { Caller } from "./Caller.ts";
-export { contentDigest, digestFields } from "./contentDigest.ts";
+export { contentDigest } from "./contentDigest.ts";
 export * as Directory from "./directory/index.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
 export { isObject } from "./isObject.ts";
-export { actorJson, legacyActor, recordActor, type ActorId } from "./model/actors.ts";
-export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
-export {
-  refreshDigests,
-  saveSummary,
-  summarySource,
-  type SummarySource,
-} from "./model/summaries.ts";
+export { saveSummary, summarySource, type SummarySource } from "./model/summaries.ts";
 export { frontierReasonTypes } from "./model/things.ts";
 export { CommitListener } from "./model/transaction.ts";
 export {
@@ -60,6 +53,6 @@ export {
 } from "./SummaryGenerator.ts";
 export { ConfigFile, Hooks, Models, Summaries, ThingsConfig } from "./ThingsConfig.ts";
 export { projectNameError } from "./projectName.ts";
-export { oldIdProperty, parseThingId, ThingId } from "./ThingId.ts";
+export { parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";
 export * as Outputs from "./tools/outputs.ts";

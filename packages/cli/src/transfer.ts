@@ -357,8 +357,8 @@ const inWalMode = (file: string) => {
  * as a live one: a project database is in WAL from the first time a server
  * or a command opens it (`layerClient`), and then a server may be writing it
  * and part of it may be in the `-wal` file beside it. `VACUUM INTO` writes a
- * backup in rollback-journal mode. So is a project database that pull or
- * import has just created and nothing has opened (`writeProject`): it is
+ * backup in rollback-journal mode. So is a project database that pull
+ * has just created and nothing has opened (`writeProject`): it is
  * accepted like a backup, which it is as good as, since nothing is writing it.
  */
 const snapshotFile = (path: string) =>

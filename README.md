@@ -451,7 +451,7 @@ MCP refresh grants last 30 days and slide while used. Stand-up steps are in the
 [Copying a project to or from a hosted server](#copying-a-project-to-or-from-a-hosted-server).
 
 The supported commands are `serve`, `service install|uninstall`, `dash`,
-`backup create|list|prune`, `import`, `push`, `pull`, `alias`, `unalias`,
+`backup create|list|prune`, `push`, `pull`, `alias`, `unalias`,
 `--help` and `--version`. Agents use MCP for graph operations and prime; there
 are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
 
@@ -577,21 +577,6 @@ the browser, and no token is stored. A Worker under `cf dev` on loopback needs
 no sign-in. Each command prints one JSON line with the project, the server and
 the row count per table. A refusal prints a message on stderr and exits
 non-zero.
-
-## Migrating from the Go version
-
-If your things live in the old Go store (`~/.config/things/things.db`), clone
-or pull this repo, check out `main`, start an agent in it, and give it this
-prompt:
-
-```text
-Follow scripts/migrate/SKILL.md to migrate this machine's Go things store.
-```
-
-The agent installs the TS server, proposes how to split your scopes into
-projects and waits for your answer, does a dry run, imports, and verifies every
-imported thing against a snapshot of the Go store. The Go store isn't modified,
-so rolling back means restoring the old `~/bin/things` binary.
 
 ## Execution config
 

@@ -230,7 +230,7 @@ export const refuseApply = (ops: ReadonlyArray<Json>, code: string) =>
     return refusal;
   });
 
-/** Gives things imported ids, as the importer does: a `thing_oid` property each. */
+/** Gives things imported ids: a `thing_oid` property each. */
 export const importedIds = (...pairs: ReadonlyArray<readonly [old: string, id: number]>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

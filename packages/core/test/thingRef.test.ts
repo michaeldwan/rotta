@@ -43,7 +43,7 @@ describe("parseThingRef", () => {
   });
 });
 
-/** Gives a thing an imported id, as the importer does. */
+/** Gives a thing an imported id. */
 const alias = (old: string, id: number) => importedIds([old, id]);
 
 describe("lookupAlias", () => {

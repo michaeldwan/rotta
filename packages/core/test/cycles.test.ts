@@ -1,5 +1,5 @@
-// child_of cycles in stored data. link refuses one, but an import can carry
-// one, so each test writes the closing edge straight to the table. The reads
+// child_of cycles in stored data. link refuses one, but imported data can
+// carry one, so each test writes the closing edge straight to the table. The reads
 // that walk child_of must finish and must not make a thing its own relative.
 import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
