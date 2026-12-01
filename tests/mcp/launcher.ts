@@ -26,7 +26,8 @@ const [command, ...args]: readonly [string, ...string[]] =
 
 /**
  * Runs the things CLI with `cliArgs` in `cwd` until it exits, without the
- * caller's THINGS_ settings. Every store command needs `--dir`.
+ * caller's THINGS_ settings. Pass `--dir` to store commands except when a
+ * read-only test is specifically checking default store selection.
  */
 export function things(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>

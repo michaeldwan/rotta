@@ -20,8 +20,8 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
   Darwin targets build only on macOS. A clean tree at a release tag's exact
   commit gets the tag's version and is production; anything else is a dev
   build, development unless `--production`. Don't pass it to test a branch.
-- `mise run test:compiled` compiles this machine's executable and runs the
-  black-box MCP suite against it.
+- `mise run test:compiled` compiles this machine's executable in a temporary
+  directory and runs the black-box MCP suite against it.
 - `mise run lint` typechecks the workspace and runs oxlint.
 - `mise run test` runs package, workerd, Worker and web tests, and the black-box
   MCP suite against both the Node server and the Worker under `cf dev`
@@ -53,9 +53,10 @@ depend on them as `catalog:`. The core, server and CLI tests use
 project's backlog is the live `things` project. Read task specs with MCP `show`.
 Never create test records there: deletion is irreversible, not cleanup with undo.
 
-The installed `~/bin/things` serves the live store on port 7720 under the
-`dev.things.serve` LaunchAgent. The store defaults to `$THINGS_DIR`, else
-`~/.config/things`. One project is one database in `projects/`; backups are in
+The installed `~/bin/things serve` serves the live store on port 7720 by
+default. Run it under a supervisor of your choice to keep it running.
+The store defaults to `$THINGS_DIR`, else `~/.config/things`. One project
+is one database in `projects/`; backups are in
 `backups/<project>/`. A slash in a project name becomes `+` in both file paths.
 `directory.db` holds the store's users, projects and aliases; its backups are in
 `backups/@directory/`. `backups/@hosted/<project>/` holds the hosted rows a
@@ -66,16 +67,15 @@ which picks the store without `--dir`. A release build, or one compiled with
 `--production` as binstall does, is production: `$THINGS_DIR`, else
 `~/.config/things`. Source and any other build are development: the build
 checkout's `storage/dev`, ignoring `THINGS_DIR`. Under vitest it's test, with no
-default. Only production manages the LaunchAgent. `--dir` isn't permission to
-pass a live path:
+default. `--dir` isn't permission to pass a live path:
 opening an existing database can migrate it or replace its derived views.
 Never open live project databases with branch code. Backups, not live database
 files or WAL sidecars, are the source for dev copies.
 
 **No branch installs over the live installation.** `mise run binstall` refuses
-outside `main`; it replaces the shared `~/bin/things` with a fresh compile and
-restarts the LaunchAgent if loaded. `mise run dogfood` also updates harness
-integrations for agents on PATH, naming and skipping absent agents without changing
+outside `main`; it replaces the shared `~/bin/things` with a fresh compile.
+`mise run dogfood` also updates harness integrations for agents on PATH,
+naming and skipping absent agents without changing
 their integration files, and `scripts/install-codex` alone rewrites `~/.codex/config.toml`
 unless `CODEX_HOME` names a scratch directory. Don't use any of them to test a
 branch. Don't restart or replace the live server to inspect branch behavior. A bounded task can forbid these actions
@@ -84,9 +84,7 @@ on `main` too -- follow its boundaries.
 For scratch installation verification, `scripts/install-cli` takes an explicit
 bin directory. Keep it isolated, and give the installed `things` `--dir` on a
 scratch store for every store command, since it defaults to the live store.
-Never run its `service` commands against the real launchd domain. The installer
-refuses an unrelated `things` or a symlink; it doesn't preserve another binary
-under a second name.
+The installer refuses an unrelated `things` or a symlink.
 
 **Deployment and secrets change a real Cloudflare account.** Ask the human before
 running `mise run worker-deploy` (including `--bootstrap`) or `cf workers
