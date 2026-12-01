@@ -8,7 +8,7 @@
 // into each. Tests that read or write the store's files have no hosted
 // counterpart and are skipped (`skipIf(hosted)`).
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -37,7 +37,13 @@ export function inheritedEnv(): Record<string, string | undefined> {
 export interface HostedServer {
   url: string;
   store: string;
+  operatorUrl?: string;
   stop(): Promise<void>;
+}
+
+interface DevPorts {
+  port: number;
+  inspectorPort: number;
 }
 
 /**
@@ -61,11 +67,20 @@ export async function startHosted(
   projects: string[],
   config: Record<string, unknown>,
   register: (stop: () => Promise<void>) => void,
+  operator?: DevPorts,
 ): Promise<HostedServer> {
   const store = await mkdtemp(join(tmpdir(), "things-hosted-store-"));
+  const running: Array<() => Promise<void>> = [];
+  let stopping: Promise<void> | undefined;
+  const stop = () =>
+    (stopping ??= (async () => {
+      await Promise.all(running.map((close) => close()));
+      await rm(store, { recursive: true, force: true });
+    })());
+  register(stop);
+
   // No THINGS_ variable reaches cf dev, THINGS_DEV_AI included, so it binds
   // no Workers AI and touches no Cloudflare account.
-  const env = inheritedEnv();
   await promisify(execFile)(process.execPath, [
     join(worker, "scripts", "devProject.ts"),
     store,
@@ -76,11 +91,94 @@ export async function startHosted(
     `PEOPLE=${JSON.stringify({ [hostedEmail]: hostedUser })}`,
     `THINGS_CONFIG=${JSON.stringify(config)}`,
   ]);
-  // cf dev listens on loopback only: wrangler's default address, localhost.
+
+  const run = (cwd: string, port: number) => {
+    if (stopping !== undefined) throw new Error("the test file ended before its server started");
+    return startDev(cwd, port, store, (close) => running.push(close));
+  };
+  const base = await run(store, port);
+  const snapshot = { migrations: await migrations(), tables: {} };
+  for (const project of projects) {
+    const response = await fetch(`${base}/_/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project, snapshot }),
+    });
+    if (!response.ok) {
+      throw new Error(`import ${project}: HTTP ${response.status}: ${await response.text()}`);
+    }
+  }
+  const operatorUrl =
+    operator === undefined
+      ? undefined
+      : await run(await makeOperator(store, operator.inspectorPort), operator.port);
+  return {
+    url: `${base}/mcp`,
+    store,
+    stop,
+    ...(operatorUrl === undefined ? {} : { operatorUrl }),
+  };
+}
+
+/** A second local Worker exercises the same service binding as an operator. */
+async function makeOperator(store: string, inspectorPort: number): Promise<string> {
+  const dir = join(store, "operator");
+  await mkdir(dir);
+  await Promise.all([
+    symlink(
+      fileURLToPath(new URL("../../node_modules", import.meta.url)),
+      join(dir, "node_modules"),
+    ),
+    writeFile(
+      join(dir, "package.json"),
+      '{"private":true,"type":"module","devDependencies":{"wrangler":"*"}}',
+    ),
+    writeFile(
+      join(dir, "cloudflare.config.ts"),
+      `import { bindings, defineConfig } from "cf/config";
+export default defineConfig({
+  worker: () => ({
+    name: "backup-operator",
+    entrypoint: "./worker.js",
+    compatibilityDate: "2026-08-15",
+    env: { ADMIN: bindings.worker({ worker: "things", exportName: "BackupAdmin" }) },
+  }),
+});`,
+    ),
+    writeFile(
+      join(dir, "wrangler.config.ts"),
+      `export default { types: { generate: false }, dev: { inspectorPort: ${inspectorPort} } };`,
+    ),
+    writeFile(
+      join(dir, "worker.js"),
+      `export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/_/health") return new Response("ok");
+    const { project, key } = await request.json();
+    return Response.json(await env.ADMIN.restoreProject(project, key));
+  },
+};`,
+    ),
+  ]);
+  return dir;
+}
+
+async function startDev(
+  cwd: string,
+  port: number,
+  store: string,
+  register: (stop: () => Promise<void>) => void,
+): Promise<string> {
+  // Both configs keep every binding local. cf dev defaults to loopback.
   const child = spawn(cf, ["dev", "--port", String(port)], {
+    cwd,
+    env: {
+      ...inheritedEnv(),
+      WRANGLER_REGISTRY_PATH: join(store, "registry"),
+      WRANGLER_LOG_PATH: join(cwd, "wrangler.log"),
+      WRANGLER_SEND_METRICS: "false",
+    },
     // Its own process group, so stopping it stops workerd too.
-    cwd: store,
-    env,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -94,28 +192,24 @@ export async function startHosted(
   const closed = new Promise<void>((resolve) =>
     child.once("close", () => ((ended = true), resolve())),
   );
-  let stopping: Promise<void> | undefined;
-  const stop = () =>
-    (stopping ??= (async () => {
-      const signal = (name: NodeJS.Signals) => {
-        try {
-          if (child.pid !== undefined) process.kill(-child.pid, name);
-        } catch {
-          /* Already gone. */
-        }
-      };
-      if (!ended) signal("SIGTERM");
-      const timer = setTimeout(() => {
-        if (!ended) signal("SIGKILL");
-      }, 6_000);
+  register(async () => {
+    const signal = (name: NodeJS.Signals) => {
       try {
-        await closed;
-      } finally {
-        clearTimeout(timer);
-        await rm(store, { recursive: true, force: true });
+        if (child.pid !== undefined) process.kill(-child.pid, name);
+      } catch {
+        /* Already gone. */
       }
-    })());
-  register(stop);
+    };
+    if (!ended) signal("SIGTERM");
+    const timer = setTimeout(() => {
+      if (!ended) signal("SIGKILL");
+    }, 6_000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 
   const base = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 60_000;
@@ -123,23 +217,10 @@ export async function startHosted(
     if (ended) throw new Error(`cf dev exited before readiness:\n${logs}`);
     if (Date.now() > deadline) throw new Error(`cf dev wasn't ready within 60 seconds:\n${logs}`);
     try {
-      if ((await fetch(`${base}/_/health`)).ok) break;
+      if ((await fetch(`${base}/_/health`)).ok) return base;
     } catch {
       /* Not listening yet. */
     }
     await delay(100);
   }
-
-  const snapshot = { migrations: await migrations(), tables: {} };
-  for (const project of projects) {
-    const response = await fetch(`${base}/_/import`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ project, snapshot }),
-    });
-    if (!response.ok) {
-      throw new Error(`import ${project}: HTTP ${response.status}: ${await response.text()}`);
-    }
-  }
-  return { url: `${base}/mcp`, store, stop };
 }

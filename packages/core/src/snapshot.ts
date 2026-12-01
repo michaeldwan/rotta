@@ -17,7 +17,7 @@ import { Base64, Hex } from "effect/encoding";
 import { SqlClient } from "effect/sql/SqlClient";
 import { sha256 } from "./contentDigest.ts";
 import { isObject } from "./isObject.ts";
-import { recordedMigrations, type MigrationKey } from "./schema/migrate.ts";
+import { migrationsTable, recordedMigrations, type MigrationKey } from "./schema/migrate.ts";
 
 /** The project tables, in an order that inserts every row after the rows it references. */
 const snapshotTables = [
@@ -57,7 +57,7 @@ export interface Snapshot {
    * them leaves each sequence at the highest id loaded.
    */
   readonly sequences?: ReadonlyArray<SnapshotSequence>;
-  /** Each project table's rows, by table name, in primary key order. */
+  /** Each included table's rows, by table name, in primary key order. */
   readonly tables: Readonly<Record<string, SnapshotTable>>;
 }
 
@@ -116,21 +116,22 @@ const tableNames = Effect.gen(function* () {
  * One table's columns and rows, in primary key order so the same rows always
  * read the same. Every host's `SqlClient` returns a BLOB as a `Uint8Array`.
  */
-const readTable = (table: TableName) =>
+const readTable = (table: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const info = yield* sql.unsafe<{ readonly name: string; readonly pk: number }>(
-      `SELECT name, pk FROM pragma_table_info('${table}') ORDER BY cid`,
-    );
+    const info = yield* sql<{ readonly name: string; readonly pk: number }>`
+      SELECT name, pk FROM pragma_table_info(${table}) ORDER BY cid
+    `;
     const key = info
       .filter((column) => column.pk > 0)
       .toSorted((a, b) => a.pk - b.pk)
       .map((column) => quote(column.name));
+    const columns = info.map((column) => column.name);
     const rows = yield* sql.unsafe(
-      `SELECT * FROM ${table} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
+      `SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
     ).values;
     return {
-      columns: info.map((column) => column.name),
+      columns,
       rows: rows.map((row) =>
         row.map((cell): SnapshotValue =>
           cell instanceof Uint8Array
@@ -141,8 +142,8 @@ const readTable = (table: TableName) =>
     } satisfies SnapshotTable;
   });
 
-/** The project tables' sequences, by table name; none in a database without `sqlite_sequence`. */
-const readSequences = (tables: ReadonlyArray<string>) =>
+/** The included tables' sequences, by table name. */
+const readSequences = (tables: ReadonlyArray<string>, included: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     if (!tables.includes("sqlite_sequence")) return [];
     const sql = yield* SqlClient;
@@ -150,7 +151,7 @@ const readSequences = (tables: ReadonlyArray<string>) =>
       SELECT name, seq FROM sqlite_sequence ORDER BY name
     `;
     return rows
-      .filter((row) => isProjectTable(row.name))
+      .filter((row) => included.includes(row.name))
       .map((row): SnapshotSequence => [row.name, row.seq]);
   });
 
@@ -174,46 +175,58 @@ const stateOf = (
 };
 
 /**
- * What both `readSnapshot` and a load's state check read: the database's
- * migrations, sequences and project tables, each table handed to `each` as
- * it is read. Tables that aren't a project's are ignored.
+ * Reads migrations, sequences and the selected tables, handing each table
+ * to `each` as it is read.
  */
-const readDatabase = <A>(each: (table: TableName, data: SnapshotTable | undefined) => A) =>
+const readDatabase = <A>(
+  included: ReadonlyArray<string> | undefined,
+  each: (table: string, data: SnapshotTable | undefined) => A,
+) =>
   Effect.gen(function* () {
     const names = yield* tableNames;
+    const selected =
+      included ??
+      names.filter(
+        (name) =>
+          name !== migrationsTable &&
+          name !== "__miniflare_do_name" &&
+          !name.startsWith("sqlite_") &&
+          !name.startsWith("_cf_"),
+      );
     const tables: Array<A> = [];
-    for (const table of snapshotTables) {
+    for (const table of selected) {
       tables.push(each(table, names.includes(table) ? yield* readTable(table) : undefined));
     }
     return {
       migrations: yield* recordedMigrations,
-      sequences: yield* readSequences(names),
+      sequences: yield* readSequences(names, selected),
       tables,
     };
   });
 
+const readTables = (included?: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const { migrations, sequences, tables } = yield* sql.withTransaction(
+      readDatabase(included, (table, data) => [table, data] as const),
+    );
+    return {
+      migrations,
+      sequences,
+      tables: Object.fromEntries(
+        tables.flatMap(([table, data]) => (data === undefined ? [] : [[table, data] as const])),
+      ),
+    } satisfies Snapshot;
+  });
+
 /**
- * Reads a project's database into a snapshot, in one transaction, so the rows
- * are those of one moment. It writes nothing and doesn't migrate: the
- * snapshot's migrations are the ones the database records. It reads the
- * project tables the database has and ignores any other table, so a database
- * that isn't a things project reads without failing, as a snapshot with no
- * tables and whatever migrations it records, usually none: telling a project
- * from another database is the caller's.
+ * Reads the project tables in one transaction, without migrating. A
+ * database without project tables yields an empty table map.
  */
-export const readSnapshot = Effect.gen(function* () {
-  const sql = yield* SqlClient;
-  const { migrations, sequences, tables } = yield* sql.withTransaction(
-    readDatabase((table, data) => [table, data] as const),
-  );
-  return {
-    migrations,
-    sequences,
-    tables: Object.fromEntries(
-      tables.flatMap(([table, data]) => (data === undefined ? [] : [[table, data] as const])),
-    ),
-  } satisfies Snapshot;
-});
+export const readSnapshot = readTables(snapshotTables);
+
+/** Backs up every application table as it exists at the recorded migrations. */
+export const readBackupSnapshot = readTables();
 
 /**
  * The state of a snapshot `readSnapshot` returned: a SHA-256, in hex, over
@@ -230,8 +243,9 @@ export const snapshotState = (snapshot: Snapshot): string =>
   );
 
 /** `snapshotState` of the database's rows as they are, hashing each table as it is read. */
-const databaseState = Effect.map(readDatabase(tableDigest), ({ migrations, sequences, tables }) =>
-  stateOf(migrations, sequences, tables),
+const databaseState = Effect.map(
+  readDatabase(snapshotTables, tableDigest),
+  ({ migrations, sequences, tables }) => stateOf(migrations, sequences, tables),
 );
 
 /** A snapshot value as a bound parameter: every host's client binds a `Uint8Array` as a BLOB. */
@@ -288,6 +302,41 @@ const shapeProblem = (snapshot: unknown): string | undefined => {
   return undefined;
 };
 
+const snapshotCompatibility = (snapshot: Snapshot, recorded: Snapshot["migrations"]) => {
+  const behind = compareMigrations(snapshot.migrations, recorded);
+  if (behind !== "same") {
+    return new SnapshotRefused({
+      reason: "migrations_differ",
+      message: `the snapshot's migrations (${migrationNames(snapshot.migrations).join(", ")}) aren't the destination's (${migrationNames(recorded).join(", ")})${behind === "neither" ? "" : `: the ${behind} is behind`}`,
+      behind,
+      destination: recorded,
+    });
+  }
+  const unknown = Object.keys(snapshot.tables).filter((table) => !isProjectTable(table));
+  if (unknown.length > 0) {
+    return new SnapshotRefused({
+      reason: "unknown_tables",
+      message: `the snapshot has unknown tables: ${unknown.join(", ")}`,
+    });
+  }
+  return undefined;
+};
+
+/** Refuses a backup that can't replace all of the current project's tables. */
+export const validateRestoreSnapshot = (snapshot: Snapshot, current: Snapshot) => {
+  const problem = shapeProblem(snapshot);
+  if (problem !== undefined) return invalid(problem);
+  const incompatible = snapshotCompatibility(snapshot, current.migrations);
+  if (incompatible !== undefined) return incompatible;
+  if (snapshot.sequences === undefined) return invalid("its sequences are missing");
+  for (const [table, data] of Object.entries(current.tables)) {
+    if (JSON.stringify(snapshot.tables[table]?.columns) !== JSON.stringify(data.columns)) {
+      return invalid(`its columns for ${table} don't match the destination`);
+    }
+  }
+  return undefined;
+};
+
 /**
  * Makes a migrated project database's rows the snapshot's, in one
  * transaction: every project row is deleted and the snapshot's inserted as
@@ -324,22 +373,8 @@ export const loadSnapshot = (snapshot: Snapshot, replace?: string | undefined) =
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const recorded = yield* recordedMigrations;
-        const behind = compareMigrations(snapshot.migrations, recorded);
-        if (behind !== "same") {
-          return yield* new SnapshotRefused({
-            reason: "migrations_differ",
-            message: `the snapshot's migrations (${migrationNames(snapshot.migrations).join(", ")}) aren't the destination's (${migrationNames(recorded).join(", ")})${behind === "neither" ? "" : `: the ${behind} is behind`}`,
-            behind,
-            destination: recorded,
-          });
-        }
-        const unknown = Object.keys(snapshot.tables).filter((table) => !isProjectTable(table));
-        if (unknown.length > 0) {
-          return yield* new SnapshotRefused({
-            reason: "unknown_tables",
-            message: `the snapshot has unknown tables: ${unknown.join(", ")}`,
-          });
-        }
+        const incompatible = snapshotCompatibility(snapshot, recorded);
+        if (incompatible !== undefined) return yield* incompatible;
         if (replace === undefined) {
           if ((yield* sql`SELECT 1 FROM things LIMIT 1`).length > 0) {
             return yield* new SnapshotRefused({

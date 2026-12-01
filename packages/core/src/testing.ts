@@ -8,8 +8,8 @@ import { contentDigest } from "./contentDigest.ts";
 import * as Directory from "./directory/index.ts";
 import { IdCounter } from "./IdCounter.ts";
 import { actorJson } from "./model/actors.ts";
-import { makeMigrate, migrate, type MigrationKey } from "./schema/migrate.ts";
-import { migrations } from "./schema/migrations/index.ts";
+import { makeMigrate, migrate } from "./schema/migrate.ts";
+import { migrationKeys, migrations } from "./schema/migrations/index.ts";
 import { loadSnapshot, readSnapshot, snapshotState, type Snapshot } from "./snapshot.ts";
 import type { ThingId } from "./ThingId.ts";
 
@@ -582,13 +582,7 @@ export const expectedDirectory: ReadonlyArray<readonly [string, unknown]> = [
 // refuses. Shared with the workerd test, so a snapshot reads and loads the
 // same on Durable Object SQLite.
 
-/** This build's project migrations as `[id, name]`, by id: what a database it migrated records. */
-export const migrationKeys: ReadonlyArray<MigrationKey> = Object.keys(migrations)
-  .map((key): MigrationKey => {
-    const [id, ...name] = key.split("_");
-    return [Number(id), name.join("_")];
-  })
-  .toSorted(([a], [b]) => a - b);
+export { migrationKeys };
 
 /**
  * Migrates a fresh database and fills it: the frontier fixture, an actor and

@@ -5,7 +5,7 @@ import { migrations } from "./migrations/index.ts";
 import { dropViews, makeSyncViews, views, type ViewDefinition } from "./views.ts";
 
 /** Where Effect's `Migrator` records the migrations it has run (its default table). */
-const migrationsTable = "effect_sql_migrations";
+export const migrationsTable = "effect_sql_migrations";
 
 /**
  * The database records a migration this build doesn't have: a newer build

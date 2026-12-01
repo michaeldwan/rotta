@@ -16,6 +16,7 @@ export interface Env {
   readonly GITHUB_CLIENT_ID?: string;
   readonly OAUTH_ORIGIN?: string;
   readonly OAUTH_KV: KVNamespace;
+  readonly BACKUPS: R2Bucket;
   readonly GITHUB_CLIENT_SECRET: string;
   readonly COOKIE_SECRET: string;
   /** Local development only: whose a loopback request without credentials is. */

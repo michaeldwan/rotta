@@ -2,7 +2,13 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { loadSnapshot, readSnapshot, snapshotState } from "../src/snapshot.ts";
+import {
+  loadSnapshot,
+  readBackupSnapshot,
+  readSnapshot,
+  snapshotState,
+  validateRestoreSnapshot,
+} from "../src/snapshot.ts";
 import {
   exerciseSnapshot,
   expectedNextCommentId,
@@ -19,6 +25,21 @@ const fixtureSnapshot = Effect.andThen(seedSnapshotFixture, readSnapshot).pipe(
 );
 
 describe("snapshot", () => {
+  it.effect("can restore every table discovered at the current project schema", () =>
+    Effect.gen(function* () {
+      yield* seedSnapshotFixture;
+      const backup = yield* readBackupSnapshot;
+      const transfer = yield* readSnapshot;
+      assert.deepStrictEqual(
+        backup,
+        transfer,
+        "keep the restore table inventory in sync with migrations",
+      );
+      assert.isUndefined(validateRestoreSnapshot(backup, backup));
+      yield* loadSnapshot(backup, snapshotState(backup));
+    }).pipe(Effect.provide(layerMemoryDatabase())),
+  );
+
   it.effect("reads, refuses and replaces as the shared cases expect", () =>
     Effect.gen(function* () {
       yield* seedSnapshotFixture;
