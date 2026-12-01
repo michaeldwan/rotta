@@ -4,12 +4,19 @@
 // own read of prime/ (packages/cli/src/primeFiles.ts), so both hosts key it
 // the same way. Every task that builds, typechecks or tests the Worker runs
 // this first; the file is ignored by git.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { primeFiles } from "../../cli/src/primeFiles.ts";
+import cli from "../../cli/package.json" with { type: "json" };
 
 const out = fileURLToPath(new URL("../src/prime.generated.ts", import.meta.url));
-const module = `// Written by scripts/primeModule.ts from prime/; don't edit.\nexport const primeFiles: Readonly<Record<string, string>> = ${JSON.stringify(Object.fromEntries(Object.entries(primeFiles).toSorted(([a], [b]) => a.localeCompare(b))), null, 2)};\n`;
+const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+  encoding: "utf8",
+}).trim();
+const version = `${cli.version} (${commit})`;
+const module = `// Written by scripts/primeModule.ts from prime/; don't edit.\nexport const version = ${JSON.stringify(version)};\nexport const primeFiles: Readonly<Record<string, string>> = ${JSON.stringify(Object.fromEntries(Object.entries(primeFiles).toSorted(([a], [b]) => a.localeCompare(b))), null, 2)};\n`;
 // cf dev rebuilds when src/ changes and runs this first: an unchanged module
 // isn't rewritten, or every build would start another. It's written whole by
 // a rename, since parallel servers (tests/mcp/hosted.ts) build at once and

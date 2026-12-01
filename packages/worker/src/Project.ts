@@ -59,7 +59,7 @@ import {
   saveScheduledBackup,
 } from "./backupStorage.ts";
 import { hostedDirectory, refused, type Refused } from "./Directory.ts";
-import type { Env } from "./env.ts";
+import type { WorkerEnv } from "./env.ts";
 import { layerWorkersAiSummaries } from "./summaries.ts";
 
 /**
@@ -146,7 +146,7 @@ const importRefusal = (project: string, error: SnapshotRefused): Refused => {
 type Client = SqlClient.SqlClient | IdCounter;
 type Database = Client | CommitListener;
 
-export class Project extends DurableObject<Env> {
+export class Project extends DurableObject<WorkerEnv> {
   #handler: ((request: Request) => Promise<Response>) | undefined;
   #client: Promise<Context.Context<Client>> | undefined;
   #database: Promise<Context.Context<Database>> | undefined;

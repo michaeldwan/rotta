@@ -14,8 +14,9 @@ import {
 import { files } from "@things/web/assets";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
-import type { Env } from "./env.ts";
+import type { WorkerEnv } from "./env.ts";
 import { primeFiles } from "./prime.generated.ts";
+export { version } from "./prime.generated.ts";
 
 /** The header the Worker names the request's user in. */
 export const userHeader = "x-things-user";
@@ -28,13 +29,10 @@ export const json = (body: unknown, status = 200) =>
 export const failure = (status: number, code: string, error: string, detail?: unknown) =>
   json({ error, code, ...(detail === undefined ? {} : { detail }) }, status);
 
-/** The software version the hosted server reports. */
-export const version = "hosted";
-
 const decodeConfig = Schema.decodeUnknownSync(Schema.fromJsonString(ConfigFile));
 
 /** The store's config from THINGS_CONFIG; a missing or empty one is `{}`. */
-export const readConfig = (env: Env) =>
+export const readConfig = (env: WorkerEnv) =>
   Effect.try({
     try: () => decodeConfig(env.THINGS_CONFIG?.trim() || "{}"),
     catch: (cause) => new StoreError({ message: `parse THINGS_CONFIG: ${String(cause)}`, cause }),

@@ -1,9 +1,10 @@
 import { projectNameError } from "@things/core";
-import { WorkerEntrypoint, exports } from "cloudflare:workers";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect } from "effect";
 import { directory, hostedDirectory, refused, type Refused } from "./Directory.ts";
 import { projectBackupPrefix, pruneBackups } from "./backupStorage.ts";
-import type { Env } from "./env.ts";
+import type { WorkerEnv } from "./env.ts";
+import { projectObject } from "./namespaces.ts";
 
 export const backUp = async (time: number, bucket: R2Bucket): Promise<void> => {
   let failures = 0;
@@ -20,15 +21,18 @@ export const backUp = async (time: number, bucket: R2Bucket): Promise<void> => {
   await attempt("project list", async () => {
     const projects = await Effect.runPromise(hostedDirectory.listProjects);
     for (const { name } of projects) {
-      await attempt(name, () => exports.Project.getByName(name).backup(time));
+      await attempt(name, () => projectObject(name).backup(time));
     }
   });
   await attempt("retention", () => pruneBackups(bucket, Date.now()));
   if (failures > 0) throw new Error(`Backup failed for ${failures} operation(s); see Worker logs`);
 };
 
+export const scheduledBackup = (controller: ScheduledController, env: WorkerEnv) =>
+  backUp(controller.scheduledTime, env.BACKUPS);
+
 /** Available to an account operator through a named Service binding. */
-export class BackupAdmin extends WorkerEntrypoint<Env> {
+export class BackupAdmin extends WorkerEntrypoint<WorkerEnv> {
   async restoreProject(
     project: string,
     key: string,
@@ -42,6 +46,6 @@ export class BackupAdmin extends WorkerEntrypoint<Env> {
 
     const canonical = await Effect.runPromise(hostedDirectory.resolveProject(project));
     if (canonical !== project) return refused(404, "not_found", `no project named ${project}`);
-    return exports.Project.getByName(project).restoreBackup(key);
+    return projectObject(project).restoreBackup(key);
   }
 }
