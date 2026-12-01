@@ -3,10 +3,8 @@ import { Effect, Layer } from "effect";
 
 /**
  * `DashboardAssets` over `@things/web/assets`, the module the dashboard's
- * build (`mise run web-build`) writes, which a compiled things carries. From
- * source with no build there is no module, and no
- * `DashboardAssets`: the API serves and the pages say the dashboard isn't
- * built. A build made while the server runs takes a restart.
+ * build (`mise run web-build`) writes. Without a build, the server serves
+ * the API and the pages ask for a build. Restart the server to load a build.
  */
 export const layerBuiltDashboard = Layer.unwrap(
   Effect.promise(() =>

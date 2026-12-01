@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { assert, describe, it } from "vitest";
@@ -51,7 +51,6 @@ describe("things serve", () => {
     ["a config.json that isn't JSON", "{bad", "parse"],
     ["a config.json key of the wrong type", '{"owner": 5}', '["owner"]'],
     ["a harness entry of the wrong shape", '{"harness": {"pi": {"models": "large"}}}', "harness"],
-    ["an empty summaries command", '{"summaries": {"command": []}}', "summaries"],
   ] as const) {
     it(`refuses to start on ${name}`, async () => {
       const dir = await tempDir();
@@ -64,71 +63,14 @@ describe("things serve", () => {
     });
   }
 
-  it("backs up each project when it starts", async () => {
-    const dir = await tempDir();
-    await mkdir(join(dir, "projects"));
-    await writeFile(join(dir, "projects", "alpha.db"), "");
-    await writeFile(join(dir, "projects", "beta.db"), "");
-    const server = await startServer(dir, await freePort());
-    for (const project of ["alpha", "beta"]) {
-      const files = await readdir(join(dir, "backups", project));
-      assert.lengthOf(files, 1);
-      assert.match(files[0] ?? "", /^things-\d{8}T\d{6}Z-periodic\.db$/);
-      assert.include(server.stderr(), `backed up ${project}`);
-    }
-  });
-
-  it("reports each project's backups, then directory.db's, at /_/status", async () => {
-    const dir = await tempDir();
-    await mkdir(join(dir, "projects"));
-    await writeFile(join(dir, "projects", "alpha.db"), "");
-    const port = await freePort();
-    await startServer(dir, port);
-    const response = await fetch(`http://127.0.0.1:${port}/_/status`);
-    assert.strictEqual(response.status, 200);
-    const body = (await response.json()) as {
-      version: string;
-      backups: Array<Record<string, unknown>>;
-    };
-    assert.deepStrictEqual(
-      body.backups.map(({ project, directory, error, stale }) => ({
-        project,
-        directory,
-        error,
-        stale,
-      })),
-      [
-        { project: "alpha", directory: undefined, error: undefined, stale: false },
-        { project: undefined, directory: true, error: undefined, stale: false },
-      ],
-    );
-    for (const backup of body.backups) {
-      assert.isString(backup["checked_at"]);
-      assert.isString(backup["newest_backup_at"]);
-    }
-  });
-
-  it("refuses to start when a project's backup fails", async () => {
-    const dir = await tempDir();
-    await mkdir(join(dir, "projects"));
-    await writeFile(join(dir, "projects", "alpha.db"), "");
-    await mkdir(join(dir, "backups", "alpha"), { recursive: true });
-    await chmod(join(dir, "backups", "alpha"), 0o500);
-    onCleanup(() => chmod(join(dir, "backups", "alpha"), 0o700));
-    const server = run(["serve", "--dir", dir], await freePort());
-    assert.strictEqual(await server.exited, 1);
-    assert.include(server.stderr(), "periodic backup of alpha");
-    assert.isFalse(existsSync(join(dir, "server.lock")));
-  });
-
-  it("keeps directory.db: registers the owner and existing projects, backs it up, and registers a project on its first write", async () => {
+  it("keeps directory.db: registers the owner and existing projects, and registers a project on its first write", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "tester" }));
     await mkdir(join(dir, "projects"));
     await writeFile(join(dir, "projects", "alpha.db"), "");
     await writeFile(join(dir, "projects", "scratch+demo.db"), "");
     const port = await freePort();
-    const server = await startServer(dir, port);
+    await startServer(dir, port);
 
     // Read while the server holds the directory open.
     const directory = () => {
@@ -146,11 +88,6 @@ describe("things serve", () => {
       projects: [{ name: "alpha" }, { name: "scratch/demo" }],
       users: [{ name: "tester" }],
     });
-    const backups = await readdir(join(dir, "backups", "@directory"));
-    assert.lengthOf(backups, 1);
-    assert.match(backups[0] ?? "", /^things-\d{8}T\d{6}Z-periodic\.db$/);
-    assert.include(server.stderr(), "backed up directory.db");
-
     const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: "POST",
       headers: {

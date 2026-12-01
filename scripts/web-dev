@@ -6,10 +6,6 @@
 # worktree's TS server (`things serve`, from source) on the dev store,
 # storage/dev — the server `mise run serve-dev` runs. Ctrl-C stops both.
 #
-# Without this, looking at a change cost `mise run web-build` plus a server
-# restart, and a restart that silently no-opped left the old build serving:
-# two sessions each spent a debugging round on it (recorded on things
-# bssyjqpdxe8jh3rb, the task the first version of this script came from).
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -30,8 +26,7 @@ listener() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true
 answers() { curl -sf -m 1 -o /dev/null "http://127.0.0.1:$port/_/version"; }
 
 # The pid the dev store's lock names, or "" if there is no lock. The lock, not
-# "something answers on the port", is what licenses a kill: any things server
-# answers the same, including the live one when THINGS_WEB_PORT=7720. `things
+# "something answers on the port", identifies this worktree's server. `things
 # serve` writes it (packages/cli/src/lock.ts) as {"pid":N,"port":M}; a rename
 # would make this read empty, and an empty read never kills anything.
 dev_server_pid() {
@@ -58,9 +53,11 @@ if [[ -n "$ui_pid" ]]; then
 	exit 1
 fi
 
-# Validate the seed destination before stopping anything. This also refuses
-# storage/dev when a symlink would point it at the live store.
-mise run data:seed >&2
+# Check the store path before reading its lock.
+if [[ -L "$root/storage" || -L "$store" || -L "$lock" ]]; then
+	echo "web-dev: refusing a symlink in the dev store path or lock: $lock" >&2
+	exit 1
+fi
 
 # Stop a dev-store server this worktree left running. Always stop and restart
 # rather than reuse: a leftover server runs that session's code, and quietly
@@ -104,11 +101,10 @@ trap cleanup EXIT
 # node runs the CLI's source directly, so the pid started here is the pid that
 # serves. Its stderr (the listening line, any error) stays on the terminal.
 echo "web-dev: starting the server on the dev store ($store)" >&2
-node "$root/packages/cli/src/main.ts" serve --dir "$store" >/dev/null &
+node "$root/packages/cli/src/main.ts" serve >/dev/null &
 api_pid=$!
 
-# Up means answering and holding the lock: the server binds, takes its first
-# backups, then writes the lock, so an answer alone can come a moment before.
+# Up means answering and holding the lock.
 # A lock naming another pid is another run's server on this store, which this
 # one then lost to — it exits on its own and the loop notices below.
 up=""

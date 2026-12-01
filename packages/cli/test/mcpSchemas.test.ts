@@ -24,7 +24,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "things-mcp-schemas-"));
   await mkdir(join(dir, "projects"));
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
-  const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
+  const app = layerApp({ version: "test" }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
     ),

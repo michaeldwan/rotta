@@ -2,25 +2,28 @@
 # Installs the Codex integration from a things checkout, in CODEX_HOME (default
 # ~/.codex):
 #
-# - the `things` MCP server at THINGS_MCP_URL (default
-#   http://127.0.0.1:7720/mcp), with harness/codex/scripts/project-header from
-#   the checkout as its headers helper, which names the session's project.
+# - the `things` MCP server at the required THINGS_MCP_URL, with the checkout's
+#   harness/codex/scripts/project-header as its headers helper.
 # - the `things` plugin, with the things:plan, things:execute and things:triage
 #   skills, from the checkout as the `things` marketplace. Codex installs a
 #   plugin by copying it, so this adds it again to pick up changes.
 #
 # A `things` marketplace registered from anywhere else is removed first, which
 # uninstalls its plugin. Running it again changes nothing.
-# Usage: scripts/install-codex [<checkout>]
+# Usage: THINGS_MCP_URL=<url> scripts/install-codex [<checkout>]
 set -euo pipefail
 
 repo="$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd -P)"
-url="${THINGS_MCP_URL:-http://127.0.0.1:7720/mcp}"
+url="${THINGS_MCP_URL:-}"
 helper="$repo/harness/codex/scripts/project-header"
 home="${CODEX_HOME:-$HOME/.codex}"
 
 if [ ! -x "$helper" ]; then
   echo "install-codex: $repo isn't a things checkout: no $helper" >&2
+  exit 1
+fi
+if [[ ! "$url" =~ [^[:space:]] ]]; then
+  echo "install-codex: Set THINGS_MCP_URL to your server's MCP URL and run scripts/install-codex again." >&2
   exit 1
 fi
 if [ ! -x "$(command -v codex)" ]; then

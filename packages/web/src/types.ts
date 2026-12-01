@@ -4,7 +4,6 @@
 export type {
   Actor,
   ApiError,
-  BackupStatus,
   Comment,
   EdgeRef,
   EffectEntry,
@@ -14,7 +13,6 @@ export type {
   Meta,
   ProjectsResponse,
   SearchResponse,
-  ServerStatus,
   StatusConflictDetail,
   StatusWriteRequest,
   StatusWriteResponse,

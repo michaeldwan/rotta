@@ -1,93 +1,74 @@
 #!/usr/bin/env bash
-# Serves the Cloudflare host locally with a copy of a real project in it:
-#
-#   mise run worker-demo [-- <backup snapshot>]
-#
-# It starts the Worker under cf dev on fresh local state in
-# storage/worker-demo (no Cloudflare account, nothing deployed), signs every
-# loopback request in as $USER (DEV_EMAIL, and PEOPLE naming it), creates the
-# project things by pushing a copy of the snapshot to it with `things push
-# --snapshot` from source (by default the newest backup of the things project
-# in $THINGS_DIR or ~/.config/things, never a live database), and prints how
-# to point the dashboard, Claude Code and pi at it. Ctrl-C stops it. Writes
-# land only in storage/worker-demo, which the next run replaces.
-# THINGS_DEMO_PORT picks another port than 8787.
+# Try the Worker on disposable local state. An optional SQLite project snapshot
+# is loaded into the things project. THINGS_DEMO_PORT overrides port 8787.
 set -euo pipefail
 
-repo="$(cd "$(dirname "$0")/.." && pwd)"
-state="$repo/storage/worker-demo"
-port="${THINGS_DEMO_PORT:-8787}"
-user="${USER:-demo}"
-project="things"
-email="$user@localhost"
-store="${THINGS_DIR:-$HOME/.config/things}"
-
-snapshot="${1:-}"
-if [ -z "$snapshot" ]; then
-  snapshot="$(ls -t "$store"/backups/things/things-*.db 2>/dev/null | head -1 || true)"
-  if [ -z "$snapshot" ]; then
-    echo "worker-demo: no backups in $store/backups/things; pass a snapshot" >&2
-    exit 1
-  fi
-fi
-
-# Only a directory this script made is replaced.
-if [ -e "$state" ] && [ ! -e "$state/.worker-demo" ]; then
-  echo "worker-demo: $state exists and isn't a worker-demo directory; move it aside" >&2
+if (( $# > 1 )); then
+  echo "usage: mise run worker-demo [-- <project snapshot>]" >&2
   exit 1
 fi
-rm -rf "$state"
-mkdir -p "$state"
-touch "$state/.worker-demo"
-cp "$snapshot" "$state/snapshot.db"
 
-# cf dev keeps local state and reads variables beside the config it serves,
-# so it serves the Worker from $state/worker (scripts/devProject.ts), on
-# loopback only.
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+port="${THINGS_DEMO_PORT:-8787}"
+snapshot="${1:-}"
+state="$(mktemp -d "${TMPDIR:-/tmp}/things-worker-demo.XXXXXX")"
+email="demo-${state##*.}@example.test"
+server=""
+cleanup() {
+  if [[ -n "$server" ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  rm -rf "$state"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The scratch wrapper selects test mode and supplies its own identity.
 node "$repo/packages/worker/scripts/devProject.ts" "$state/worker" \
-  "DEV_EMAIL=$email" "PEOPLE={\"$email\":\"$user\"}"
+  "DEV_EMAIL=$email" "PEOPLE={\"$email\":\"demo\"}"
+
+base="http://127.0.0.1:$port"
 (cd "$state/worker" && exec "$repo/node_modules/.bin/cf" dev --port "$port") \
   >"$state/cf-dev.log" 2>&1 &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT INT TERM
 
-base="http://127.0.0.1:$port"
 ready=""
 for _ in $(seq 1 120); do
-  if curl -sf "$base/_/health" >/dev/null; then
-    ready=1
-    break
-  fi
   if ! kill -0 "$server" 2>/dev/null; then
     echo "worker-demo: cf dev exited:" >&2
     tail -20 "$state/cf-dev.log" >&2
     exit 1
   fi
+  # A concurrent launch on the same port must answer with its own identity.
+  if curl -sf --max-time 1 "$base/_/me" | grep -qF "\"email\":\"$email\""; then
+    ready=1
+    break
+  fi
   sleep 0.5
 done
-if [ -z "$ready" ]; then
-  echo "worker-demo: cf dev wasn't ready within a minute; see $state/cf-dev.log" >&2
+if [[ -z "$ready" ]]; then
+  echo "worker-demo: cf dev wasn't ready:" >&2
+  tail -20 "$state/cf-dev.log" >&2
   exit 1
 fi
 
-# From source the CLI's store is this checkout's storage/dev unless --dir
-# names another, so the push gets one inside the demo's own directory.
-echo "worker-demo: pushing $(basename "$snapshot") into $project"
-node "$repo/packages/cli/src/main.ts" push "$project" "$base" \
-  --snapshot "$state/snapshot.db" --dir "$state/store"
+if [[ -n "$snapshot" ]]; then
+  node "$repo/packages/cli/src/main.ts" push things "$base" \
+    --snapshot "$snapshot" --dir "$state/store"
+fi
 
-cat <<EOF
+cat <<INFO
 
-The hosted things is running at $base (cf dev, state in $state).
+Try things at $base/. Every request is signed in as demo.
 
-  Every request is $user's, through DEV_EMAIL.
+  Claude Code: THINGS_PROJECT=things THINGS_MCP_URL=$base/mcp claude --plugin-dir harness/claude-code
+  pi:          THINGS_PROJECT=things THINGS_MCP_URL=$base/mcp pi -e ./harness/pi
+  Codex:       codex -c 'mcp_servers.things.url="$base/mcp"'
+               Uses the installed integration and the project from Git.
+               Select things to see the snapshot.
 
-  Dashboard:   $base/
-  Claude Code: THINGS_PROJECT=$project THINGS_MCP_URL=$base/mcp \\
-                 claude --plugin-dir $repo/harness/claude-code
-  pi:          THINGS_PROJECT=$project THINGS_MCP_URL=$base/mcp \\
-                 pi -e $repo/harness/pi
-
-Ctrl-C stops it.
-EOF
+Ctrl-C stops the Worker and discards the demo state.
+INFO
 wait "$server"

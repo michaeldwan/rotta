@@ -34,20 +34,14 @@ import {
   type Snapshot,
   type SnapshotRefused,
 } from "@things/core";
-import {
-  isCrossSite,
-  parseDashboardPath,
-  Store,
-  summaryBatchSize,
-  summaryConcurrency,
-} from "@things/server";
+import { isCrossSite, parseDashboardPath, Store } from "@things/server";
 import { DurableObject } from "cloudflare:workers";
 import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { appHandler, failure, readConfig, version } from "./app.ts";
 import { hostedDirectory, refused, type Refused } from "./Directory.ts";
 import type { Env } from "./env.ts";
-import { layerWorkersAiSummaries } from "./summaries.ts";
+import { layerWorkersAiSummaries, summaryBatchSize, summaryConcurrency } from "./summaries.ts";
 
 /**
  * Registers the project `name` in the Directory object before its database is
@@ -416,7 +410,6 @@ export class Project extends DurableObject<Env> {
       version,
       dataVersion: () => Effect.sync(() => this.#dataVersion),
       changes: "socket",
-      store: { path: project, live: true },
     });
   }
 }

@@ -13,7 +13,7 @@ import { writeAssetsModule } from "./scripts/assetsModule.ts";
 // project list, the version) and each project's API at /<project>/-/api — to a
 // running `things serve`. The default is 7719, the port `mise run serve-dev` binds, so
 // `mise run web-dev` and the dev server line up with no exported variable.
-// THINGS_WEB_PORT overrides it: `mise run web-live` points it at the live server.
+// THINGS_WEB_PORT overrides it when using another development port.
 const apiPort = process.env.THINGS_WEB_PORT ?? "7719";
 const target = `http://127.0.0.1:${apiPort}`;
 

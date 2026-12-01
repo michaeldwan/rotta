@@ -4,7 +4,6 @@ import type {
   Meta,
   ProjectsResponse,
   SearchResponse,
-  ServerStatus,
   StatusWriteRequest,
   StatusWriteResponse,
   Thing,
@@ -59,18 +58,6 @@ async function getJSON<T>(path: string): Promise<T> {
 // fetchProjects lists every project the server serves, for the page at /.
 export function fetchProjects(): Promise<ProjectsResponse> {
   return getJSON<ProjectsResponse>("/_/projects");
-}
-
-// BACKUP_POLL_MS is how often a page rereads /_/status for its backup warnings:
-// the server checks its backups every ten minutes, so a warning lags a check by
-// at most this.
-export const BACKUP_POLL_MS = 60_000;
-
-// fetchServerStatus reads /_/status: the server's version and the periodic
-// backups of each project and of directory.db, for the backup warnings in the
-// header and the project list.
-export function fetchServerStatus(): Promise<ServerStatus> {
-  return getJSON<ServerStatus>("/_/status");
 }
 
 // fetchForest loads the project's forest: every root and its child_of subtree.

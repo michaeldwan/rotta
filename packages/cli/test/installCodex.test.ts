@@ -13,6 +13,7 @@ import { tempDir as makeTempDir } from "./processes.ts";
 const script = fileURLToPath(new URL("../../../scripts/install-codex", import.meta.url));
 const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 const helper = join(checkout, "harness", "codex", "scripts", "project-header");
+const serverUrl = "http://127.0.0.1:7719/mcp";
 
 const tempDir = () => makeTempDir("things-install-codex-");
 
@@ -81,7 +82,7 @@ const setup = async (
     run,
     /** Runs the script, which must succeed, returning the codex commands it ran. */
     install: async (env: Record<string, string> = {}) => {
-      const { result, calls } = await run(env);
+      const { result, calls } = await run({ THINGS_MCP_URL: serverUrl, ...env });
       assert.strictEqual(result.status, 0, result.stderr);
       return calls;
     },
@@ -89,10 +90,27 @@ const setup = async (
   };
 };
 
-const thingsTable = (url = "http://127.0.0.1:7720/mcp") =>
+const thingsTable = (url = serverUrl) =>
   `[mcp_servers.things]\nurl = "${url}"\nhttp_headers_helper = "${helper}"\n`;
 
 describe("scripts/install-codex", () => {
+  it("requires an explicit URL before writing any configuration", async () => {
+    const fresh = await setup();
+    const missing = await fresh.run();
+    assert.strictEqual(missing.result.status, 1);
+    assert.include(missing.result.stderr, "Set THINGS_MCP_URL");
+    assert.deepStrictEqual(missing.calls, []);
+    assert.isFalse(existsSync(fresh.config));
+
+    const config = thingsTable();
+    const existing = await setup({ config });
+    const blank = await existing.run({ THINGS_MCP_URL: "  " });
+    assert.strictEqual(blank.result.status, 1);
+    assert.include(blank.result.stderr, "Set THINGS_MCP_URL");
+    assert.deepStrictEqual(blank.calls, []);
+    assert.strictEqual(await existing.read(), config);
+  });
+
   it("installs into a fresh CODEX_HOME", async () => {
     const codex = await setup();
     const calls = await codex.install();
@@ -110,11 +128,11 @@ describe("scripts/install-codex", () => {
       config: 'model = "gpt-5.5"\n\n[plugins."things@things"]\nenabled = true\n\n',
       marketplace: checkout,
     });
-    await codex.install({ THINGS_MCP_URL: "http://127.0.0.1:7719/mcp" });
+    const url = "http://127.0.0.1:8787/mcp";
+    await codex.install({ THINGS_MCP_URL: url });
     assert.strictEqual(
       await codex.read(),
-      'model = "gpt-5.5"\n\n[plugins."things@things"]\nenabled = true\n\n' +
-        thingsTable("http://127.0.0.1:7719/mcp"),
+      'model = "gpt-5.5"\n\n[plugins."things@things"]\nenabled = true\n\n' + thingsTable(url),
     );
   });
 
@@ -198,7 +216,7 @@ describe("scripts/install-codex", () => {
   it("puts back a config codex can't load after the edit, without installing the plugin", async () => {
     const config = '[mcp_servers]\nthings = { url = "http://old.example/mcp" }\n';
     const codex = await setup({ config, unloadable: true });
-    const { result, calls } = await codex.run();
+    const { result, calls } = await codex.run({ THINGS_MCP_URL: serverUrl });
     assert.strictEqual(result.status, 1);
     assert.match(result.stderr, /left as it was[\s\S]*duplicate key/);
     assert.deepStrictEqual(calls, ["mcp get things"]);

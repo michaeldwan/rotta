@@ -63,16 +63,6 @@
   color: var(--fg-dim);
 }
 
-.directory {
-  margin: 0 0 var(--sp-3);
-}
-
-.directoryName {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--fg-dim);
-}
-
 .note {
   margin: 0;
   color: var(--fg-dim);

@@ -548,7 +548,6 @@ export const primeTopics = [
   "goal-verification",
   "delivery-review",
   "triage",
-  "operating",
   "reference",
 ] as const;
 

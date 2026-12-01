@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,21 +16,12 @@ import { join } from "node:path";
 import {
   backupName,
   create,
-  due,
   list,
   parseName,
   prune,
-  runPeriodic,
   type Reason,
   writeStamped,
 } from "../src/backup.ts";
-import { failures, makeBackupMonitor, staleAfter } from "../src/backupStatus.ts";
-import {
-  listBackups,
-  periodicBackups,
-  projectsWithBackups,
-  pruneBackups,
-} from "../src/storeBackups.ts";
 
 const hour = 60 * 60 * 1000;
 const now = Date.UTC(2026, 6, 10, 12, 0, 0);
@@ -40,10 +30,6 @@ const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-backup-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
-
-/** The project a backup or periodic result is of, or `directory.db` for the directory's. */
-const of = (item: { readonly project: string } | { readonly directory: true }) =>
-  "project" in item ? item.project : "directory.db";
 
 /** A backup file with only a name's worth of meaning: list and prune never open it. */
 const place = (dir: string, time: number, reason: Reason) => {
@@ -235,209 +221,6 @@ describe("prune and a prepull backup", () => {
         (yield* list(dir)).map((file) => file.path),
         [dayOnePrepull, dayOnePeriodic, expired],
       );
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("periodic backups", () => {
-  it.effect("are due when none is newer than 2h; a manual one doesn't count", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      assert.isTrue(yield* due(join(dir, "missing"), now));
-      place(dir, now - hour, "manual");
-      assert.isTrue(yield* due(dir, now));
-      place(dir, now - 2 * hour, "periodic");
-      assert.isFalse(yield* due(dir, now));
-      assert.isTrue(yield* due(dir, now + 1000));
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("take a backup when due, then prune either way", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      database(join(dir, "project.db")).close();
-      const backups = join(dir, "backups");
-      const expired = place(backups, now - 80 * hour, "manual");
-
-      const first = yield* runPeriodic(join(dir, "project.db"), backups, now);
-      assert.strictEqual(first?.reason, "periodic");
-      assert.isFalse(existsSync(expired));
-
-      const again = yield* runPeriodic(join(dir, "project.db"), backups, now + hour);
-      assert.isUndefined(again);
-      assert.lengthOf(yield* list(backups), 1);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("report a project whose backups directory can't be written, and back up the rest", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      mkdirSync(join(dir, "projects"));
-      database(join(dir, "projects", "demo.db")).close();
-      database(join(dir, "projects", "other.db")).close();
-      mkdirSync(join(dir, "backups", "demo"), { recursive: true });
-      chmodSync(join(dir, "backups", "demo"), 0o500);
-
-      const results = yield* periodicBackups(dir, now);
-      chmodSync(join(dir, "backups", "demo"), 0o700);
-      const [demo, other] = results;
-      assert.strictEqual(demo && of(demo), "demo");
-      assert.include(
-        demo !== undefined && "error" in demo ? demo.error.message : "",
-        "periodic backup of demo",
-      );
-      assert.strictEqual(
-        other !== undefined && "created" in other ? other.created?.reason : undefined,
-        "periodic",
-      );
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("backup status", () => {
-  const setUp = (dir: string) => {
-    mkdirSync(join(dir, "projects"));
-    database(join(dir, "projects", "demo.db")).close();
-    return makeBackupMonitor(dir);
-  };
-  const demoStatus = (monitor: ReturnType<typeof makeBackupMonitor>, at: number) =>
-    Effect.map(monitor.status(at), (all) => {
-      assert.deepStrictEqual(
-        all.map((status) => ("project" in status ? status.project : "directory.db")),
-        ["demo"],
-      );
-      return all[0]!;
-    });
-
-  it.effect("reports nothing wrong before the first check and after one that backs up", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      const monitor = setUp(dir);
-      assert.deepStrictEqual(yield* demoStatus(monitor, now), { project: "demo", stale: false });
-
-      const results = yield* monitor.check(now);
-      assert.isUndefined(failures(results));
-      assert.deepStrictEqual(yield* demoStatus(monitor, now), {
-        project: "demo",
-        checked_at: new Date(now).toISOString(),
-        newest_backup_at: new Date(now).toISOString(),
-        stale: false,
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "reports a failed check and a stale backup, then clears both once a check succeeds",
-    () =>
-      Effect.gen(function* () {
-        const dir = yield* tempDir;
-        const monitor = setUp(dir);
-        yield* monitor.check(now);
-        const backups = join(dir, "backups", "demo");
-
-        // Due again after two hours; the directory refuses the new file.
-        chmodSync(backups, 0o500);
-        const failedAt = now + 3 * hour;
-        const results = yield* monitor
-          .check(failedAt)
-          .pipe(Effect.ensuring(Effect.sync(() => chmodSync(backups, 0o700))));
-        assert.include(failures(results), "periodic backup of demo");
-        const failed = yield* demoStatus(monitor, failedAt);
-        assert.include(failed.error, "periodic backup of demo");
-        assert.strictEqual(failed.checked_at, new Date(failedAt).toISOString());
-        assert.strictEqual(failed.newest_backup_at, new Date(now).toISOString());
-        assert.isFalse(failed.stale);
-
-        // Past twice the interval, the old backup is stale as well.
-        assert.isTrue((yield* demoStatus(monitor, now + staleAfter + 1000)).stale);
-        assert.isFalse((yield* demoStatus(monitor, now + staleAfter)).stale);
-
-        const recoveredAt = now + 5 * hour;
-        assert.isUndefined(failures(yield* monitor.check(recoveredAt)));
-        assert.deepStrictEqual(yield* demoStatus(monitor, recoveredAt), {
-          project: "demo",
-          checked_at: new Date(recoveredAt).toISOString(),
-          newest_backup_at: new Date(recoveredAt).toISOString(),
-          stale: false,
-        });
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("reports a project with no backup after a check as stale", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      const monitor = setUp(dir);
-      yield* monitor.check(now);
-      rmSync(join(dir, "backups", "demo"), { recursive: true });
-      const status = yield* demoStatus(monitor, now + hour);
-      assert.isUndefined(status.newest_backup_at);
-      assert.isTrue(status.stale);
-    }).pipe(Effect.scoped),
-  );
-});
-
-describe("store backups", () => {
-  it.effect("ignore top-level files when listing and pruning project backups", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      const root = join(dir, "backups");
-      // A top-level file with a backup name old enough to prune must stay untouched.
-      const topLevelBackup = place(root, now - 80 * hour, "periodic");
-      writeFileSync(join(root, "archive.db"), "unrelated");
-      const things = place(join(root, "things"), now - 80 * hour, "manual");
-      const other = place(join(root, "other"), now - hour, "manual");
-
-      assert.deepStrictEqual(yield* projectsWithBackups(dir), ["other", "things"]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, undefined)).map((file) => [of(file), file.path]),
-        [
-          ["other", other],
-          ["things", things],
-        ],
-      );
-      const deleted = yield* pruneBackups(dir, undefined, now);
-      assert.deepStrictEqual(
-        deleted.map((file) => [of(file), file.path]),
-        [["things", things]],
-      );
-      assert.isTrue(existsSync(topLevelBackup));
-      assert.isTrue(existsSync(join(root, "archive.db")));
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("keep a slash-named project's backups in its '+' directory, listed by name", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      const root = join(dir, "backups");
-      mkdirSync(join(dir, "projects"));
-      database(join(dir, "projects", "scratch+demo.db")).close();
-      const things = place(join(root, "things"), now - hour, "manual");
-      // Directories no usable project name maps to.
-      place(join(root, "a++b"), now - hour, "manual");
-      place(join(root, "_"), now - hour, "manual");
-
-      const created = yield* periodicBackups(dir, now);
-      assert.strictEqual(created.length, 1);
-      assert.strictEqual(created[0] && of(created[0]), "scratch/demo");
-      const backup =
-        created[0] !== undefined && "created" in created[0] ? created[0].created : undefined;
-      assert.strictEqual(backup?.path.startsWith(join(root, "scratch+demo") + "/"), true);
-
-      assert.deepStrictEqual(yield* projectsWithBackups(dir), ["scratch/demo", "things"]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, "scratch/demo")).map((file) => [of(file), file.path]),
-        [["scratch/demo", backup?.path]],
-      );
-      assert.deepStrictEqual((yield* listBackups(dir, undefined)).map(of), [
-        "scratch/demo",
-        "things",
-      ]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, "things")).map((file) => file.path),
-        [things],
-      );
-      const refused = yield* Effect.flip(listBackups(dir, "a+b"));
-      assert.include(refused.message, "isn't usable as a project name");
     }).pipe(Effect.scoped),
   );
 });

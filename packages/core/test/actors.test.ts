@@ -10,7 +10,6 @@ import { Caller } from "../src/Caller.ts";
 import { Thing } from "../src/dashboard/schema.ts";
 import { ClaimHeldError, toRefusal } from "../src/errors.ts";
 import { IdCounter } from "../src/IdCounter.ts";
-import { legacyActor } from "../src/model/actors.ts";
 import { legacyActorCount, legacyWriters, migrateLegacyWriters } from "../src/testing.ts";
 import { ShowOutput } from "../src/tools/outputs.ts";
 import { author, create, type Json, run, runAs, show, test } from "./helpers.ts";
@@ -18,31 +17,6 @@ import { author, create, type Json, run, runAs, show, test } from "./helpers.ts"
 const actorRows = Effect.gen(function* () {
   const sql = yield* SqlClient;
   return yield* sql<Json>`SELECT user, host, agent, model, session FROM actors ORDER BY id`;
-});
-
-describe("legacyActor", () => {
-  it("maps each form of text writer value to its part", () => {
-    const cases: ReadonlyArray<readonly [string, Json | undefined]> = [
-      ["", undefined],
-      ["  ", undefined],
-      ["unknown", undefined],
-      ["claude-code_2-1-207_agent", { agent: "claude-code" }],
-      ["claude-code/2.1.289", { agent: "claude-code" }],
-      ["pi/1.0.0", { agent: "pi" }],
-      ["curl/0", { agent: "curl" }],
-      ["pi", { agent: "pi" }],
-      ["codex", { agent: "codex" }],
-      ["migration", { agent: "migration" }],
-      ["migration_013", { agent: "migration_013" }],
-      ["01krqnn2mjq1pnf4g7xyzgxbwh", { session: "01krqnn2mjq1pnf4g7xyzgxbwh" }],
-      ["md", { user: "md" }],
-      ["mdwan", { user: "mdwan" }],
-      [" md ", { user: "md" }],
-    ];
-    for (const [value, actor] of cases) {
-      assert.deepStrictEqual(legacyActor(value), actor, JSON.stringify(value));
-    }
-  });
 });
 
 describe("agentOfClient", () => {

@@ -13,16 +13,15 @@ import type { ThingId } from "./ThingId.ts";
 // and one pass over a project's summary_queue, which records the failures that
 // put a summary off.
 
-/** A generator couldn't summarize a thing: its command failed, say. */
+/** A generator couldn't summarize a thing: the model returned no text, say. */
 export class SummaryGenerationError extends Data.TaggedError("SummaryGenerationError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
 
 /**
- * Writes a summary of a thing's contents. The host provides it: the Node host
- * runs `config.json`'s `summaries.command` on `summaryPrompt(source)`. A host
- * without one generates no summaries.
+ * Writes a summary of a thing's contents. The Cloudflare host provides it
+ * through Workers AI.
  */
 export class SummaryGenerator extends Context.Service<
   SummaryGenerator,

@@ -23,8 +23,6 @@ import {
 
 export { Actor, Ancestor, ChildRef, Comment, EdgeRef, Edges, EffectEntry, FrontierReason, Goal };
 
-/** An ISO 8601 UTC timestamp with milliseconds. */
-const Timestamp = Schema.String;
 const optional = Schema.optionalKey;
 
 /**
@@ -79,9 +77,8 @@ export const ApiError = Schema.Struct({
 export type ApiError = typeof ApiError.Type;
 
 /**
- * GET api/meta: the project, the vocabularies the controls offer, the store
- * behind the server, and how the page learns of a write. `store.live` says
- * whether writes land in real data. `changes` is `poll` when the page reads
+ * GET api/meta: the project, the vocabularies the controls offer, and how
+ * the page learns of a write. `changes` is `poll` when the page reads
  * api/version on a timer, and `socket` when the server pushes each new data
  * version over the api/changes WebSocket, beginning with the current one.
  */
@@ -91,7 +88,6 @@ export const Meta = Schema.Struct({
   frontiers: Schema.Array(Frontier),
   /** The statuses a change to needs a message. */
   terminal: Schema.Array(Status),
-  store: Schema.Struct({ path: Schema.String, live: Schema.Boolean }),
   changes: Schema.Literals(["poll", "socket"]),
 });
 export type Meta = typeof Meta.Type;
@@ -127,39 +123,3 @@ export const ProjectsResponse = Schema.Struct({
   ),
 });
 export type ProjectsResponse = typeof ProjectsResponse.Type;
-
-const backupStateFields = {
-  /** When the server last checked the backups; left out before its first check. */
-  checked_at: optional(Timestamp),
-  /** Why that check failed, or why the backups can't be read; left out when neither. */
-  error: optional(Schema.String),
-  /** When the newest backup, of any reason, was taken; left out when there is none. */
-  newest_backup_at: optional(Timestamp),
-  /**
-   * The newest backup is older than twice the periodic interval, or there is
-   * none after a check.
-   */
-  stale: Schema.Boolean,
-};
-
-/**
- * The periodic backups of one project, or of the store's directory,
- * `directory.db`, which has `directory: true` in place of `project`, as the
- * server that takes them sees them. A check backs the database up when a
- * backup is due, then applies retention.
- */
-export const BackupStatus = Schema.Union([
-  Schema.Struct({ project: Schema.String, ...backupStateFields }),
-  Schema.Struct({ directory: Schema.Literal(true), ...backupStateFields }),
-]);
-export type BackupStatus = typeof BackupStatus.Type;
-
-/**
- * GET /_/status: the server's version and the backups of each project, then
- * of the directory. A host that takes no periodic backups lists none.
- */
-export const ServerStatus = Schema.Struct({
-  version: Schema.String,
-  backups: Schema.Array(BackupStatus),
-});
-export type ServerStatus = typeof ServerStatus.Type;

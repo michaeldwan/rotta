@@ -1,7 +1,6 @@
 // `things push` and `things pull` between a local store and the Cloudflare
 // host. They need the Worker under cf dev, so they run with the hosted suite
-// only; the CLI and the local server are the compiled things when
-// THINGS_TEST_SERVER names one, else the source.
+// only.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

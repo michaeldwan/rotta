@@ -1,16 +1,13 @@
 // The HTTP app: `/mcp`, serving the project the request's `X-Things-Project`
 // header names, by its own name when the header names one of its aliases (a
 // request naming none gets a server offering only `prime`),
-// `/_/version`, `/_/status` (the version and the backups of each project and
-// the directory), and the
-// dashboard (dashboard.ts): `/` lists the projects, `/<project>/` is a
-// project's dashboard and `/<project>/-/api` its API.
+// `/_/version`, and the dashboard (dashboard.ts): `/` lists the projects,
+// `/<project>/` is a project's dashboard and `/<project>/-/api` its API.
 // Runtime-agnostic: a host serves it with Node's HTTP server or as a Workers
 // fetch handler.
-import { type BackupStatus, type Meta, ServerStatus } from "@things/core/dashboard";
-import { Cause, Duration, Effect, Layer, Option, RcMap } from "effect";
+import type { Meta } from "@things/core/dashboard";
+import { Cause, Duration, Effect, Layer, RcMap } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { Backups } from "./Backups.ts";
 import { addDashboard } from "./dashboard.ts";
 import { errorResponse, refuseHost, refuseWrite } from "./guard.ts";
 import { headerProject } from "./project.ts";
@@ -25,12 +22,6 @@ export interface AppOptions {
    * every host (a host with no fixed address to defend).
    */
   readonly allowHost?: ((host: string) => boolean) | undefined;
-  /**
-   * The store behind the server, as the dashboard reports it: its path, and
-   * whether writes land in real data. Omitted, it reports live, the side a
-   * warning about irreversible writes should err on.
-   */
-  readonly store?: { readonly path: string; readonly live: boolean } | undefined;
   /**
    * A project's data version, which the dashboard polls to see a change: any
    * write moves it. Omitted, it's `PRAGMA data_version` on a second
@@ -75,28 +66,7 @@ export const layerApp = (options: AppOptions) =>
           "/_/version",
           HttpServerResponse.jsonUnsafe({ version: options.version }),
         );
-        const backups = yield* Effect.serviceOption(Backups);
-        const encodeStatus = HttpServerResponse.schemaJson(ServerStatus);
-        yield* router.add(
-          "GET",
-          "/_/status",
-          Option.match(backups, {
-            onNone: () => Effect.succeed<ReadonlyArray<BackupStatus>>([]),
-            onSome: (service) => service.status,
-          }).pipe(
-            Effect.flatMap((list) =>
-              encodeStatus(
-                { version: options.version, backups: list },
-                { headers: { "cache-control": "no-store" } },
-              ),
-            ),
-            Effect.catch((error) =>
-              Effect.succeed(errorResponse(500, { error: error.message, code: "internal" })),
-            ),
-          ),
-        );
         const dashboard = yield* addDashboard({
-          store: options.store,
           dataVersion: options.dataVersion,
           changes: options.changes,
         });

@@ -1,3 +1,4 @@
+import { SqliteClient } from "@effect/sql-sqlite-node";
 import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -30,32 +31,14 @@ const olderThan = (found: string, minimum: string) => {
   return false;
 };
 
-/**
- * The SQLite client for the runtime this process runs on: bun:sqlite's under
- * bun, node:sqlite's under Node. node:sqlite's client opens with extension
- * loading allowed, which bun's macOS build (the system SQLite) refuses, so
- * under bun every open would fail. Both are imported here, when the first
- * database opens, so neither runtime loads the other's module. Each client's
- * own WAL switch is off: `layerClient` sets WAL and checks it took.
- */
 const layerSqlite = (filename: string, readonly = false) =>
-  Layer.unwrap(
-    Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
-      process.versions.bun !== undefined
-        ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true }),
-          )
-        : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true }),
-          ),
-    ),
-  );
+  SqliteClient.layer({ filename, readonly, disableWAL: true });
 
 /**
  * A read-only client on a database file as it is: nothing is migrated or set,
  * and a missing file isn't created. It writes nothing to a file in
  * rollback-journal mode, which a backup is, and a project database that pull
- * or import has just created. Beside a file in WAL mode, which a project
+ * has just created. Beside a file in WAL mode, which a project
  * database is once a server or a command has opened it (`layerClient`),
  * SQLite makes `-wal` and `-shm` files to read it and leaves them.
  */

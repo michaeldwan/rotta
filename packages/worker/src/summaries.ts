@@ -1,8 +1,5 @@
-// Summaries on Cloudflare: the core's SummaryGenerator over Workers AI. The
-// local host runs `summaries.command` per summary; a Worker can't run a
-// process, so the hosted store asks a Workers AI text model through the
-// Worker's AI binding, when it has one, with the system prompt of the README's
-// example command. SUMMARY_MODEL (cloudflare.config.ts) names the model.
+// Summaries on Cloudflare: the core's SummaryGenerator over the Worker's AI
+// binding. SUMMARY_MODEL (cloudflare.config.ts) names the model.
 //
 // The model takes `messages` and `max_tokens` and answers as an OpenAI chat
 // completion (`choices[0].message.content`). It reasons before answering,
@@ -10,6 +7,12 @@
 import { SummaryGenerationError, SummaryGenerator, summaryPrompt } from "@things/core";
 import type { SummarySource } from "@things/core";
 import { Effect, Layer } from "effect";
+
+/** The most summaries a pass generates. */
+export const summaryBatchSize = 6;
+
+/** How many summaries a pass generates at once. */
+export const summaryConcurrency = 3;
 
 /** What summaries need of the Worker's AI binding: running a model on some inputs. */
 export interface TextModels {

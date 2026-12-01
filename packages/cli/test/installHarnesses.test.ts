@@ -1,4 +1,4 @@
-// Exercise the production dogfood flow with only runtime utilities and selected
+// Exercise the dogfood flow with only runtime utilities and selected
 // stub harnesses on PATH. Every home/config and installation artifact is scratch.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -114,6 +114,7 @@ const setup = async (available: readonly string[], existing = true, executable =
         XDG_CONFIG_HOME: join(home, ".config"),
         TMPDIR: dir,
         STUB_STATE: state,
+        THINGS_MCP_URL: "http://127.0.0.1:7719/mcp",
         ...env,
       },
       encoding: "utf8",
@@ -137,6 +138,24 @@ const setup = async (available: readonly string[], existing = true, executable =
 };
 
 describe("dogfood harness installation", () => {
+  it("requires an explicit URL before installing when Codex is available", async () => {
+    const flow = await setup(harnesses);
+    const result = flow.run({ THINGS_MCP_URL: "" });
+    assert.strictEqual(result.status, 1);
+    assert.include(result.stderr, "Set THINGS_MCP_URL");
+    assert.deepStrictEqual(await flow.calls(), []);
+    assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
+  });
+
+  it("installs Claude Code and pi without a URL when Codex is absent", async () => {
+    const flow = await setup(["claude", "pi"]);
+    const result = flow.run({ THINGS_MCP_URL: "" });
+    assert.strictEqual(result.status, 0, result.stderr);
+    const calls = await flow.calls();
+    assert.deepInclude(calls, ["claude", "plugin", "install", "things@things"]);
+    assert.deepInclude(calls, ["pi", "install", join(checkout, "harness/pi")]);
+  });
+
   for (let mask = 0; mask < 8; mask++) {
     const available = harnesses.filter((_, index) => mask & (1 << index));
     it(`installs and repeats with ${available.join(", ") || "no harnesses"}`, async () => {
@@ -268,10 +287,9 @@ describe("dogfood harness installation", () => {
     }
   }
 
-  it("wires the tested flow after binstall", async () => {
+  it("wires dogfood to the harness installer", async () => {
     const mise = await readFile(join(checkout, "mise.toml"), "utf8");
     const dogfood = mise.split("[tasks.dogfood]")[1]!;
-    assert.match(dogfood, /depends = \["binstall"\]/);
     assert.match(dogfood, /run = "\.\/scripts\/install-harnesses"/);
   });
 });

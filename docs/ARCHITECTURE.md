@@ -23,12 +23,10 @@ the agent.
   prime rendering and dashboard routes. `Store` supplies project databases,
   project names and configuration, and `Identity` each request's user (see
   Protocol and identity). Hosts also supply `PrimeText`,
-  `DashboardAssets`, optional `Backups` monitoring and an optional summary
-  worker (`layerSummaryWorker`).
-- `packages/cli` (`@michaeldwan/things`) is the CLI host, shipped compiled with bun. It opens
-  project databases with `@effect/sql-sqlite-node` over `node:sqlite`, or with
-  `@effect/sql-sqlite-bun` when it runs on bun, reads files and serves HTTP on
-  loopback.
+  and `DashboardAssets`.
+- `packages/cli` (`@michaeldwan/things`) serves HTTP on loopback for
+  development and tests and provides project transfers. It runs from source
+  and opens project databases with `@effect/sql-sqlite-node` over `node:sqlite`.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
 - `packages/worker` (`@things/worker`) is the Cloudflare host. GitHub sign-in
@@ -79,11 +77,8 @@ the agent.
 
 ## Store and project boundary
 
-The installed CLI resolves its store from `--dir`, then `THINGS_DIR`, then
-`~/.config/things`. A CLI whose module is inside a git checkout refuses without
-`--dir`, even when `THINGS_DIR` is set (`StoreDirectory.ts`). Explicit paths
-remain the caller's responsibility -- the CLI doesn't make a live path safe
-for branch code.
+The source CLI uses `--dir` or the checkout's `storage/dev`. Test processes
+require `--dir`.
 
 ```text
 <store>/
@@ -95,7 +90,6 @@ for branch code.
   backups/@hosted/<hosted project>/things-<UTC time>-replaced.db
                             # hosted rows a push --replace replaced
   server.lock
-  summary-command/          # empty; the summary command's working directory
 ```
 
 A project is a database, not a row, repo or scope. Every graph operation runs
@@ -126,15 +120,13 @@ of them, and renames any project whose file's name changed case. A file
 whose name the directory refuses (one taken by an alias), or one of several
 whose names differ only in case other than the one kept, is left out and
 logged, and the store still opens. `layerStoreDirectory` keeps it open. A project's first
-write, or an import or pull that creates it (`writeProject`), registers it
+write, or a pull that creates it (`writeProject`), registers it
 before creating its database, so a name the directory refuses gets no
-database; if the database then fails to open, or the import or pull fails,
-the registration is removed (`Directory.unregisterProject`). An import or
-pull builds a new project's database in memory, writes it to a temporary
+database; if the database then fails to open, or the pull fails,
+the registration is removed (`Directory.unregisterProject`). A pull builds a new project's database in memory, writes it to a temporary
 file in `projects/` whose name doesn't end in `.db`, and hard-links it to
 the project's path, so the database is there only once it is complete and
-the link fails if a server's first write created one meanwhile. Neither ever
-removes a file at a project's path. A database the
+the link fails if a server's first write created one meanwhile. Pull never removes a file at a project's path. A database the
 directory lacks, such as one
 another process created while the server runs, is registered by the server's
 next request that names a project or lists them (`registerDatabases`), unless
@@ -240,7 +232,7 @@ row for the `Caller`'s actor inside the write that records it.
 Reads turn a reference into an object of the set parts with `actorJson`, so
 tool results and the dashboard API show `created_by`, `updated_by`,
 `claimed_by` and a goal's `stamp_actor` (its latest stamp's `created_by`) as,
-for example, `{"user":"md","host":"laptop","agent":"claude-code"}`.
+for example, `{"user":"alex","host":"laptop","agent":"claude-code"}`.
 `summaries.generated_by` names the summary model, not a writer, and stays text.
 
 Migration 0004 added the table and turned each text writer column into a
@@ -253,11 +245,8 @@ keeps to itself, so it does the same thing on a store migrated later:
 - A bare agent name (`claude-code`, `codex`, `opencode`, `pi`) and the Go
   store's `migration` or `migration_NNN`: that agent.
 - A 26-character ULID the Go store wrote: session.
-- Anything else, such as the store owner a dashboard write recorded (`md`):
+- Anything else, such as the store owner a dashboard write recorded (`alex`):
   user.
-
-The legacy importer maps Go writer values by the same rules, through
-`legacyActor` (`model/actors.ts`).
 
 There are no scope columns. An actor's `session` is the harness's session, sent
 in `X-Things-Session`, never the MCP protocol session. Properties don't
@@ -371,28 +360,10 @@ out an entry until then. New contents or another generator count from one
 again, and a saved summary clears the row. An entry whose body was emptied
 after the pass took it is skipped.
 
-The server's summary worker (`packages/server/src/summaries.ts`) runs passes
-one project at a time. A pass generates at most `summaryBatchSize` summaries,
-`summaryConcurrency` at once; when it generated some and more can be taken, it
-asks for another pass behind the projects already waiting, so one project's
-backlog doesn't hold up another's fresh writes. After the outermost
-`writeTransaction` commits it runs the host's `CommitListener`; the MCP and
-dashboard connections, opened through `notifyingDatabase`, point it at the
-worker. MCP, the dashboard and the worker all run on the project's one shared
-connection (`Store.connection`), so the client's lock orders their
-transactions; a second connection writing would wait for SQLite's lock
-synchronously and block the process. The worker also sweeps every project when
-it starts and every `summarySweepInterval`. It opens only existing projects. A
-pass that generated nothing asks for no other, so a broken command fails one
-pass per write or sweep, not the whole queue. Failures are logged and never
-fail the write that asked for the pass, or a read. The Node host runs the
-worker only with `summaries.command` configured (README, Execution config).
-`runCommand` (`summaryCommand.ts`) runs it per summary in its own process
-group, killed when the program exits or the run ends; a non-zero exit, a failure to start, more than
-`summaryOutputLimit` characters on stdout, or a run past
-`summaryCommandTimeout` is a failed generation, and the command as JSON names
-the generator. The hosted Worker runs passes from each project's Durable
-Object instead (`packages/worker` above). The workerd tests provide no generator.
+After a write commits, the Worker's commit listener schedules the project's
+summary pass through a Durable Object alarm. Each pass processes at most
+`summaryBatchSize` items, with up to `summaryConcurrency` concurrent generations
+through Workers AI. Failures don't fail the write that scheduled the pass.
 
 ## Derived frontier and ready work
 
@@ -616,13 +587,13 @@ project with no database holds no claims, and `ready` must not create one.
 ### Prime and integrations
 
 `prime/` is the single source of instructions and procedures. The host
-provides its `.md` files as `PrimeText`, built into the bundled CLI; `prime.ts`
+provides its `.md` files as `PrimeText`. The Node host reads them from
+the checkout, and the Worker includes them in its build. `prime.ts`
 renders Mustache partials, substitutions and optional `<topic>.<harness>.md`
-fragments, without HTML escaping. A footer explains operation calls on every
-topic except `operating`.
+fragments, without HTML escaping. A footer explains operation calls.
 
 Topics are `planning`, `implementing`, `executing`, `goal-verification`,
-`delivery-review`, `triage`, `operating` and `reference`. The server exposes
+`delivery-review`, `triage` and `reference`. The server exposes
 `planning`, `execute` and `triage` as MCP prompts too; execute takes an `ids`
 string with comma-separated IDs. Tool `prime` takes the topic name, an enum of
 the topics. Planning
@@ -633,16 +604,13 @@ those overrides, though the MCP renderer reads store config before rendering.
 Claude Code's MCP-only plugin under `harness/claude-code` adds the server and
 skills `/things:plan`, `/things:execute`, `/things:triage`. Its `headersHelper`
 prints the project, host and session headers it has values for (README,
-Project selection and integrations); its URL defaults to loopback 7720, overridable
-with `THINGS_MCP_URL`. Installed from GitHub, the plugin is a copy Claude Code
-replaces only when plugin.json's `version` changes, which `mise run release`
-sets; from a checkout's marketplace, Claude Code reads it in place. pi's extension
-under `harness/pi` registers the server, skills and prompt templates only when the
-session has a project, and loads in place. It registers the server on
+Project selection and integrations). Claude Code and pi read the server URL
+from `THINGS_MCP_URL`. pi registers the server, skills and prompt templates
+when it has a project and a URL. It registers the server on
 `session_start` and again on a session or model change, since pi sets the
 host, session and model headers when it connects. A worktree copy claims registration
 before another copy. Codex's server is an entry in `~/.codex/config.toml` that
-`scripts/install-codex` writes, with `harness/codex/scripts/project-header` as its
+`scripts/install-codex` writes from `THINGS_MCP_URL`, with `harness/codex/scripts/project-header` as its
 headers helper; the plugin under `harness/codex` carries only skills, since Codex
 doesn't expand a plugin-relative path in a helper. None runs CLI agent commands or
 session-start hooks.
@@ -684,7 +652,6 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 | `GET /_/projects` | the directory's projects that have a database, each with its aliases |
 | `GET /_/assets/*` | built frontend assets |
 | `GET /_/version` | server software version |
-| `GET /_/status` | software version and the backup health of each project, then of `directory.db` |
 | `GET /<project>/` | SPA project forest |
 | `GET /<project>/-/<id>` | SPA detail, or 301 from a resolvable imported alias |
 | `GET /<project>/-/api/forest` | whole project forest |
@@ -692,7 +659,7 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 | `POST /<project>/-/api/things/<id>/status` | guarded status update |
 | `GET /<project>/-/api/search?q=` | bounded title/ID search or recent activity |
 | `GET /<project>/-/api/version` | database `data_version`, not software version |
-| `GET /<project>/-/api/meta` | project, vocabularies, store path/live flag and how the page follows changes |
+| `GET /<project>/-/api/meta` | project, vocabularies and how the page follows changes |
 
 Dashboard search spans statuses, returns at most fifty items and `has_more`,
 and accepts integer IDs or imported aliases. A blank query returns recent
@@ -717,155 +684,42 @@ require `Content-Type: application/json` for unsafe methods. A bodyless DELETE
 can end a legacy MCP session without a content type but still gets the origin
 check. These guards aren't remote authentication.
 
-Assets come from `@things/web/assets`: from source, the module `web-build` last
-wrote, loaded when the server starts; in a compiled things, the copy built
-into the executable. Without a build, APIs still work and pages return 503. Production
-assets aren't HMR. `web-dev` runs Vite 5173 over source serve on the dev store;
-`web-live` runs Vite 5174 over the installed live server already running. The latter never builds or
-restarts that server, and any writes are real. Dev-only pills show `REAL DATA`
-or `dev data` from `api/meta`; they aren't present in the built SPA.
+The Node server loads the `@things/web/assets` module from the last
+`web-build` at startup. Without a build, APIs work and pages return 503.
+`web-dev` runs Vite on port 5173 in front of the Node server.
 
-## Node CLI and installation
+## Node CLI
 
-`packages/cli/src/main.ts` uses `effect/cli`. Supported commands:
+`node packages/cli/src/main.ts` runs the CLI. Supported commands:
 
-- `serve [--dir <store>]` -- foreground daemon, no browser launch.
-- `backup create|list|prune [project] [--dir <store>]`.
-- `import <project> --scope <scope> ... [--dir <store>] <legacy-backup>`.
-- `push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
-  [--dir <store>]` and `pull <project> <server> [--as <name>] [--replace]
-  [--dir <store>]` -- copy a whole project to or from a hosted server (see
-  Copying a project between stores).
-- `alias <project> <alias>` and `unalias <alias> [--dir <store>]` -- add or
-  remove an alias in `directory.db` through `openDirectory`, beside a running
-  server if there is one.
-- `service install [--dir <store>]` and `service uninstall` -- the macOS
-  LaunchAgent `dev.things.serve` (see below).
-- `--help`, `--version` and command-specific help.
+- `serve [--dir <store>]` serves in the foreground on loopback port 7719.
+  `THINGS_WEB_PORT` overrides it. It records `{pid, port}` in `server.lock`.
+  A running lock holder or held port stops a second launch. SIGINT and
+  SIGTERM release the server's lock.
+- `dash [project]` opens the dashboard using the address in `server.lock`.
+- `push` and `pull` copy a project between stores.
+- `alias <project> <alias>` and `unalias <alias>` update aliases in
+  `directory.db`. They can run beside an active Node server.
+- `--help` and command-specific help.
 
-The project arguments of `dash`, `backup`, `import` and `push` take an alias,
-or a name in any case: `resolveProjectName` resolves them through
-`directory.db`, when it exists, by the rule the server resolves
-`X-Things-Project` by. Pull resolves its destination the same way, and the
-server resolves the hosted project it names. Backup, import, push, pull and
-alias results are JSON lines on stdout, naming a project by its own name.
-Operational failures print
-messages on stderr and exit nonzero; parser/help output belongs to effect/cli.
-There's no graph-command CLI or CLI prime surface.
-
-serve uses `THINGS_WEB_PORT`, default 7720, and records `{pid, port}` in
-`server.lock`. A running lock holder or held port stops a second launch with
-an error. SIGINT/SIGTERM cleanly release owned resources and lock. It doesn't
-handoff, silently succeed, restart another server or bind an ephemeral fallback.
-
-`mise run compile` builds the SPA and compiles source with bun into one
-executable per platform, with no checkout needed at runtime (`scripts/compile.ts`,
-`scripts/embed.ts`). The version is a release tag's on a clean tree at the
-tag's commit, else a dev build (`src/buildVersion.ts`). `src/primeFiles.ts` reads
-`prime/` when it loads, so from source a prime edit shows up the next time the
-CLI or a test starts; the compile replaces that module with one holding the
-text. `dashboardAssets.ts` imports `@things/web/assets`, which the compile
-builds in; from source with no build the import fails and the server goes
-without assets.
-
-The build also fixes the environment (`src/environment.ts`), which picks the
-store when there's no `--dir`. A release build, or one compiled with
-`--production` (binstall's), is production and defaults to `THINGS_DIR`, else
-`~/.config/things`. Source and any other build are development and default to
-the build checkout's `storage/dev`, ignoring `THINGS_DIR`. Source under vitest,
-and any process a test starts, which inherits `VITEST`, is test and has no
-default.
-
-`mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`,
-then restarts `dev.things.serve` when loaded. `dogfood` also refreshes the
-Claude Code plugin, the pi things extension and the Codex integration through
-`scripts/install-harnesses`, only for agents on PATH. It names absent agents
-and skips their integration files; available agents' command errors stop the
-task. Neither
-task is a branch test. The installer compiles this machine's executable with `--production` and renames it over
-`<bin>/things`. It accepts an explicit isolated bin path for scratch
-verification, and refuses a symlink or a `things` that isn't an earlier
-install. It doesn't install a supervisor or publish a package.
-
-`service.ts` is the supervisor command. `service install` writes
-`~/Library/LaunchAgents/dev.things.serve.plist`, whose `ProgramArguments` are
-the executable's own path (`process.execPath`) and `serve`, with `RunAtLoad`,
-`KeepAlive` and `~/Library/Logs/things-serve.log` for both streams. It sets
-`THINGS_DIR` and `THINGS_WEB_PORT` in the plist only when the store or port
-differs from the defaults. It then boots out the label from `gui/<uid>` when
-`launchctl print` finds it loaded, and bootstraps the plist. `service
-uninstall` boots it out the same way and removes the plist. Both refuse outside
-production and off macOS. Tests pass the host (platform, environment, path,
-home, uid, launchctl runner) in, so they run against a scratch home with
-launchctl calls recorded.
+Local project arguments accept aliases and resolve names case-insensitively
+via `directory.db`, the same way the server resolves `X-Things-Project`. The
+hosted server resolves the hosted project name during transfer.
 
 ## Backups and recovery
 
-`backup.ts` uses `VACUUM INTO` through a read-only source connection to make
-self-contained consistent snapshots while a server writes. Filename reasons
-are `manual`, `periodic`, `premigrate` and `prepull`: `things push` takes a
-`manual` one to send, and `things pull --replace` a `prepull` one of the rows
-it replaces. Listing reads directories, not
-databases. Per-project commands use `backups/<project>/`; list and prune still
-find backups after the database is gone. Historical legacy backups stored as
-files directly under `backups/` are ignored, never pruned by TS project policy.
-The directory's backups are in `backups/@directory/`; no project's file name
-has an `@`, so they're never listed as a project's. Every command and the
-periodic check take in the directory when no project is named, and print its
-backups with `directory: true` in place of `project`.
-`backups/@hosted/<hosted project>/` holds the hosted rows each
-`things push --replace` replaced, one project database per replace, named
-`things-<UTC time>-replaced.db`. No backup command lists or prunes them.
+`backup.ts` uses `VACUUM INTO` through a separate SQLite connection for
+consistent local snapshots. Project snapshots go in `backups/<project>/` and directory
+snapshots in `backups/@directory/`. SQLite databases with pending migrations
+get a `premigrate` snapshot before migration. A failed snapshot stops the
+migration. Project transfers use snapshots for sending rows and saving the
+destination before replacement.
 
-Manual create snapshots then applies retention. serve checks at start and
-every ten minutes: when the newest periodic snapshot is more than two hours
-old or absent, it takes one, then prunes. Every reason but `prepull` shares
-retention: keep every snapshot younger than 24 hours, then the newest per UTC
-day while younger than 72 hours; delete the rest. Retention never deletes what
-a replace saved: a `prepull` backup takes no part in it, neither deleted nor
-the one kept for its day, and nothing prunes `backups/@hosted/`. Both stay
-until someone deletes them.
-
-A startup backup failure stops serve. A runtime failure is logged, retried on
-the next check and exposed through `/_/status`, where the directory's entry has
-`directory: true` in place of `project`, and on the dashboard: a project's in
-its header and on the project list, the directory's on the project list. A
-failed pre-migration backup
-prevents that project from being migrated or served.
-
-For recovery, stop the server and any supervisor that would restart it. Choose
-a snapshot, keeping in mind that a `prepull` one holds the rows a pull
-replaced, not the rows the project had after it. Replace only that project's
-database, remove its old `-wal` and
-`-shm` sidecars, then restart the authorized build. Sidecars belong to the old
-database and mustn't accompany a replacement. There's no restore command;
-exercise recovery on a scratch copy before changing real data.
-
-## Legacy import
-
-`importer.ts` reads a retired Go-store snapshot read-only; it refuses a basename
-of `things.db`. This is compatibility for historical backups, not ongoing
-sync or an importer for current TS project databases.
-
-Repeated `--scope` selects live things carrying any named legacy scope, plus
-unscoped descendants through `child_of`. Deleted things and unrelated roots
-aren't selected. New rows take IDs after the destination project's counter,
-with their old IDs preserved as `thing_oid`. Goals are numbered within plans;
-comments and stamps are inserted in historical order. Legacy scopes and session
-columns aren't copied. Existing imported IDs are skipped, even if later deleted,
-so rerunning adds only unseen things and doesn't overwrite edits made in TS.
-
-Edges with an end outside the imported/destination set are dropped and reported.
-Whole-word old IDs, or unique prefixes of at least eight characters, in titles,
-bodies, comments and goal text become `#N` when resolvable within the project;
-others remain as written and are reported. Legacy `thing_oid` properties are
-reported and omitted so they can't replace the actual alias. Imported cycles
-are preserved and reported, not silently repaired.
-
-Import writes selected rows in one transaction, and removes a newly created
-destination database if it fails. It can run beside serve on the destination.
-Use an isolated destination for verification; never rename a live database to
-get around the snapshot-only boundary.
+To recover a replaced local project, stop the Node server on that store.
+Copy the `prepull` snapshot over that project's database and remove the old
+database's `-wal` and `-shm` sidecars before serving again. Exercise recovery
+with a scratch copy first. See the [transfer guide](CLOUDFLARE.md#restore-from-a-saved-file)
+for restoring a project on the Worker from a transfer snapshot.
 
 ## Copying a project between stores
 
@@ -881,7 +735,7 @@ database has run, each project table's rows, and SQLite's comment and stamp
 sequences, so a copy never reuses a deleted row's id. `loadSnapshot` makes a migrated
 database's rows the snapshot's in one transaction. `snapshotState` is a
 SHA-256 over a snapshot's migrations, sequences and rows. All three run on
-node:sqlite, bun:sqlite and Durable Object SQLite. A load is refused, writing
+node:sqlite and Durable Object SQLite. A load is refused, writing
 nothing, when the database has things and the load names no state to replace,
 when the snapshot was taken at other migrations or has a table that isn't a
 project's, and when its rows don't load or leave no usable id counter.
@@ -900,12 +754,12 @@ to more than the RPC limit, 32 MiB, answers 413. So does an import whose
 `{error, code, detail?}`; the header of `packages/worker/src/worker.ts` lists
 each route's codes.
 
-Push sends a `manual` backup it takes with `createBackups`, or the file
+Push sends a fresh `manual` snapshot, or the file
 `--snapshot` names, read through a read-only connection. It never opens or
 migrates the local project. A `--snapshot` file whose SQLite header says WAL
 mode is refused as a live database: a project database is in WAL from the
 first time a server or a command opens it, and `VACUUM INTO` writes a backup
-in rollback-journal mode. A project database that pull or import has just
+in rollback-journal mode. A project database that pull has just
 created, and nothing has opened, is still in rollback-journal mode and is
 accepted like a backup: nothing is writing it. Pull loads
 the export through `writeProject`: into a project's database in place, on a
@@ -1015,7 +869,7 @@ parser reads `@/dev/stdin`, so secret JSON needn't be written to disk.
 ## Config and development stores
 
 `config.json` is optional at store level. Missing means `{}`; it contains
-`owner`, `models`, `hooks`, `harness` and `summaries`. Unknown keys are ignored, including
+`owner`, `models`, `hooks` and `harness`. Unknown keys are ignored, including
 legacy `projects`; they neither create nor route projects. Invalid JSON or
 invalid known field types fail decoding. Owner defaults to `$USER`; the Node
 host's `Identity` gives it as the user part of every write, MCP and dashboard
@@ -1029,21 +883,9 @@ are accepted when execution topics validate config, and model IDs must fit on
 one line. Hook prompts render verbatim inside their named tags. Project checks
 remain mandatory regardless of hooks.
 
-`data:seed` copies the newest recognized TS backup snapshot per project into
-an isolated dev store. It opens no source database, copies no config or locks,
-and records snapshot paths in a versioned `seeded-from` marker. A completed
-seed is unchanged on repeat. It stages all copies before replacing a destination.
-No snapshots is an error, not an empty successful seed.
+Development stores start empty. A person can populate one by running `pull`
+with an explicit server and dev destination and signing in through the
+browser. The dev tasks use only the worktree's local state.
 
-`data:reset` replaces a marked seed but refuses while its lock names a running
-process or can't be safely interpreted. Unmarked nonempty destinations aren't
-deleted. Canonical path checks reject symlinks and overlap with the backup
-source or live store. Default destination is `storage/dev`, source `THINGS_DIR`
-or `~/.config/things`; explicit arguments support fully scratch verification.
-Only the copied destination is opened by branch serve, so any migration or view
-changes stay isolated.
-
-See [AGENTS.md](../AGENTS.md) for commands and test conventions. Read specs from
-the live MCP backlog; verify behavior and goal outcomes on dev or scratch data.
-Never install a branch over the shared `~/bin/things`, restart live to inspect it,
-or use live records as disposable fixtures.
+See [AGENTS.md](../AGENTS.md) for commands and test conventions. Read specs
+from the production MCP backlog and verify behavior on dev or scratch data.

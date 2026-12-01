@@ -4,8 +4,7 @@
 #
 #   bin/things-dev <subcommand> [flags]
 #
-# A CLI run from source has no default store: pass --dir a dev or scratch
-# store, never ~/.config/things.
+# The CLI defaults to this checkout's storage/dev. Use --dir for a scratch store.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

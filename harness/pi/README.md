@@ -7,13 +7,13 @@ A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/t
 THINGS_PROJECT = "my-project"
 ```
 
-Without it, the extension looks in the session's git repository: its `things.project` git config (`git config things.project my-project`), else the repository name from the `origin` remote's URL, such as `things` for `git@github.com:me/things.git`. pi inherits `THINGS_PROJECT` from a shell with mise active. With a project, the extension adds:
+Without it, the extension looks in the session's git repository: its `things.project` git config (`git config things.project my-project`), else the repository name from the `origin` remote's URL, such as `things` for `git@github.com:me/things.git`. pi inherits `THINGS_PROJECT` from a shell with mise active. Export `THINGS_MCP_URL` with your server's MCP URL before starting pi. With both a project and a URL, the extension adds:
 
-- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header and the writer's host, session and model (below), with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
+- **MCP server** — `things`, sending the project as the `X-Things-Project` header and the writer's host, session and model (below), with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
 - **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
 - **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
 
-Each command and skill tells the model to load its procedure from the server's `prime` tool. Without a project the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
+Each command and skill tells the model to load its procedure from the server's `prime` tool. The repo needs no `.pi/mcp.json`. A `things` server in one takes precedence over the extension's.
 
 Besides the project, the server gets three headers that say who made each write:
 
@@ -27,13 +27,15 @@ Each value keeps printable ASCII only, up to 200 characters, and an empty one is
 
 ## Install
 
-Install a release from the repo's tag; the root `package.json` points pi at this directory:
+Install from the repository. The root `package.json` points pi at this directory:
 
 ```bash
-pi install git:github.com/michaeldwan/things@v<version>
+pi install git:github.com/michaeldwan/things
 ```
 
-To update, run it again with the new tag. The things README covers the private-repo login this needs.
+Run `pi update git:github.com/michaeldwan/things` to update the package.
+If you installed from a tag, remove the tagged source shown by `pi list`
+before installing from the repository.
 
 From a checkout, install it in place; pi loads it from the path without copying, so an edit takes effect at the next session or `/reload`:
 
@@ -41,4 +43,4 @@ From a checkout, install it in place; pi loads it from the path without copying,
 pi install /path/to/things/harness/pi
 ```
 
-`mise run dogfood` does this from the main checkout. To try a branch for one session against a dev server: `THINGS_MCP_URL=http://127.0.0.1:7719/mcp pi -e ./harness/pi`.
+`mise run dogfood` installs the integration from the checkout. To try a branch for one session against a dev server, run `THINGS_MCP_URL=http://127.0.0.1:7719/mcp pi -e ./harness/pi`.

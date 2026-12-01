@@ -17,8 +17,8 @@
 //                                  /<project>/-/api/changes the WebSocket
 //                                  its object pushes changes over
 //   /, /_/projects, /_/assets/*,   the dashboard's shell, assets and project
-//   /_/version, /_/status          list, the version and status, which the
-//                                  Directory object serves
+//   /_/version                    list, and the server version, all served
+//                                  by the Directory object
 //
 // Export and import copy a whole project, never merging: every project row
 // (things, edges, comments, goals, stamps, actors, claims, summaries and the

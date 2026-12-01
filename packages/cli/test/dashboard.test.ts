@@ -3,11 +3,10 @@ import { layerApp, layerDashboardAssets } from "@things/server";
 import { Effect, Layer } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { HttpRouter } from "effect/http";
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
-import { makeBackupMonitor } from "../src/backupStatus.ts";
 import { layerPrimeText } from "../src/primeText.ts";
 import { layerDirectoryDatabase } from "../src/ProjectDatabase.ts";
 import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
@@ -30,7 +29,7 @@ beforeEach(async () => {
     ["index.html", new TextEncoder().encode("<!doctype html><title>things</title>")],
     ["_/assets/index-abc.js", new TextEncoder().encode("console.log(1)")],
   ]);
-  const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
+  const app = layerApp({ version: "test" }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         layerStoreDirectory(dir),
@@ -105,113 +104,6 @@ const mcp = async (name: string, args: Json, project = "things") => {
   return envelope.result.structuredContent as Json;
 };
 
-describe("/_/status", () => {
-  it("lists no backups on a host that takes none", async () => {
-    assert.deepStrictEqual(await getJson("/_/status"), { version: "test", backups: [] });
-  });
-
-  /**
-   * Runs `test` with the app serving `/_/status` from a backup monitor of the
-   * store, whose checks it runs itself.
-   */
-  const withMonitor = async (
-    test: (monitor: ReturnType<typeof makeBackupMonitor>) => Promise<void>,
-  ) => {
-    const monitor = makeBackupMonitor(dir);
-    const app = layerApp({ version: "test" }).pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          layerStoreDirectory(dir),
-          layerOwnerIdentity(dir),
-          layerPrimeText,
-          monitor.layer,
-        ),
-      ),
-    );
-    const web = HttpRouter.toWebHandler(app, { disableLogger: true });
-    const previous = handler;
-    handler = (request) => web.handler(request);
-    try {
-      await test(monitor);
-    } finally {
-      handler = previous;
-      await web.dispose();
-    }
-  };
-
-  /** Runs a check, `at`, while `backups` can't be written. */
-  const checkUnwritable = (
-    monitor: ReturnType<typeof makeBackupMonitor>,
-    backups: string,
-    at: number,
-  ) =>
-    chmod(backups, 0o500).then(() =>
-      Effect.runPromise(monitor.check(at)).finally(() => chmod(backups, 0o700)),
-    );
-
-  const hours = 60 * 60 * 1000;
-
-  it("reports a failing backup, keeps MCP working, and clears it once a backup succeeds", () =>
-    withMonitor(async (monitor) => {
-      const start = Date.now();
-      await Effect.runPromise(monitor.check(start));
-      // A later check, once a backup is due again, can't write it.
-      await checkUnwritable(monitor, join(dir, "backups", "things"), start + 3 * hours);
-
-      const failing = (await getJson("/_/status")).backups as Array<Json>;
-      assert.strictEqual(failing[0]!.project, "things");
-      assert.include(failing[0]!.error, "periodic backup of things");
-      assert.isFalse(failing[0]!.stale);
-      const note = await mcp("create", { title: "written while backups fail" });
-      assert.isNumber(note.id);
-
-      await Effect.runPromise(monitor.check(start + 5 * hours));
-      const recovered = (await getJson("/_/status")).backups as Array<Json>;
-      assert.isUndefined(recovered[0]!.error);
-      assert.isFalse(recovered[0]!.stale);
-    }));
-
-  it("reports a failing backup of directory.db after the projects', and clears it once one succeeds", () =>
-    withMonitor(async (monitor) => {
-      // The first request opens the store's directory, creating directory.db.
-      await getJson("/_/projects");
-      const start = Date.now();
-      await Effect.runPromise(monitor.check(start));
-      await checkUnwritable(monitor, join(dir, "backups", "@directory"), start + 3 * hours);
-
-      const failing = (await getJson("/_/status")).backups as Array<Json>;
-      assert.strictEqual(failing.length, 2);
-      assert.strictEqual(failing[0]!.project, "things");
-      assert.isUndefined(failing[0]!.error);
-      assert.isTrue(failing[1]!.directory);
-      assert.notProperty(failing[1]!, "project");
-      assert.include(failing[1]!.error, "periodic backup of directory.db");
-      assert.isFalse(failing[1]!.stale);
-      assert.isString(failing[1]!.checked_at);
-      assert.isString(failing[1]!.newest_backup_at);
-
-      await Effect.runPromise(monitor.check(start + 5 * hours));
-      const recovered = (await getJson("/_/status")).backups as Array<Json>;
-      assert.isTrue(recovered[1]!.directory);
-      assert.isUndefined(recovered[1]!.error);
-      assert.isFalse(recovered[1]!.stale);
-    }));
-
-  it("reports directory.db stale once a check finds it has no backup", () =>
-    withMonitor(async (monitor) => {
-      await getJson("/_/projects");
-      const unchecked = (await getJson("/_/status")).backups as Array<Json>;
-      assert.deepStrictEqual(unchecked[1], { directory: true, stale: false });
-
-      await mkdir(join(dir, "backups"));
-      await checkUnwritable(monitor, join(dir, "backups"), Date.now());
-      const failing = (await getJson("/_/status")).backups as Array<Json>;
-      assert.isTrue(failing[1]!.directory);
-      assert.isTrue(failing[1]!.stale);
-      assert.include(failing[1]!.error, "periodic backup of directory.db");
-    }));
-});
-
 describe("the dashboard API", () => {
   it("serves the forest, a thing's detail and search for the project in the path", async () => {
     const plan = await mcp("create", { title: "a plan", type: "plan" });
@@ -247,14 +139,13 @@ describe("the dashboard API", () => {
     assert.strictEqual(missing.code, "not_found");
   });
 
-  it("answers meta with the project, the vocabularies, the store and polling for changes", async () => {
+  it("answers meta with the project, the vocabularies and polling for changes", async () => {
     const meta = await getJson("/things/-/api/meta");
     assert.deepStrictEqual(meta, {
       project: "things",
       statuses: ["open", "done", "canceled"],
       frontiers: ["ready", "blocked", "reviewable", "open", "done", "canceled"],
       terminal: ["done", "canceled"],
-      store: { path: dir, live: false },
       changes: "poll",
     });
   });

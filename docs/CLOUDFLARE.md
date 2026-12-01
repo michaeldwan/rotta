@@ -142,33 +142,36 @@ deploy also creates the storage the sign-in server needs. Open
   export THINGS_MCP_URL="https://<hostname>/mcp"
   ```
 
-  The agent opens a browser to sign in with GitHub. After that it renews its
-  own access, and asks again after 30 days without use. A project is created
-  by its first write.
+  Sign in with GitHub in the browser. In pi, run `/mcp login things` inside the
+  session to start sign-in. The agent renews its access and asks again after
+  30 days without use. A project's first write creates it.
+- **Codex:** from the checkout, run
+  `THINGS_MCP_URL="https://<hostname>/mcp" scripts/install-codex` to save the
+  endpoint in your Codex user configuration. Start Codex and sign in.
 
 `https://<hostname>/_/me` shows who the server thinks you are.
 
 ## Copy a project to or from the server
 
-The installed `things` copies a whole project between a local store and the
-server: every thing, edge, comment and goal, with its history and its id.
-Nothing is merged, and aliases stay behind.
+From the checkout, `push` and `pull` copy a whole project between the store
+you name with `--dir` and the server. Things, edges, comments and goals retain
+their history and IDs. Project aliases stay behind.
 
 ```sh
-things push <project> https://<hostname>
-things pull <project> https://<hostname>
+node packages/cli/src/main.ts push <project> https://<hostname> --dir <store>
+node packages/cli/src/main.ts pull <project> https://<hostname> --dir <store>
 ```
 
 - `push` sends a local project to the server. It takes a fresh backup of the
-  project and sends that, so `things serve` can keep running.
+  project and sends that, so the Node server can keep running.
 - `pull` loads a hosted project into the local store. It can run while
-  `things serve` has the project open.
+  the Node server has the project open.
 - The destination takes the source project's name. `--as <name>` gives it
   another.
 - Each run opens a browser to sign in, on the machine you run it from. No
   token is stored.
 - The local things and the server must have run the same migrations. A refusal
-  says which is behind: update the local things or deploy the server, then run
+  says which is behind: update the checkout or deploy the server, then run
   it again.
 - The server copies a project in one request, and refuses a project whose rows
   come to more than 32 MiB.
@@ -179,8 +182,8 @@ A destination that already has things is refused and left unchanged. With
 `--replace` its rows are saved, then replaced:
 
 ```sh
-things push <project> https://<hostname> --replace
-things pull <project> https://<hostname> --replace
+node packages/cli/src/main.ts push <project> https://<hostname> --replace --dir <store>
+node packages/cli/src/main.ts pull <project> https://<hostname> --replace --dir <store>
 ```
 
 - `push --replace` downloads the hosted project's rows into a project database
@@ -190,8 +193,7 @@ things pull <project> https://<hostname> --replace
 
 Each prints the saved file's path as `saved`. The replace happens only if the
 destination hasn't changed since the save. If it has, the command is refused
-and nothing is replaced: run it again. Retention never deletes a saved file;
-delete it when you no longer need it.
+and nothing is replaced: run it again. Saved files stay until you delete them.
 
 ### Restore from a saved file
 
@@ -199,7 +201,7 @@ To put back what `push --replace` replaced on the server, push the file it
 saved, naming the same hosted project:
 
 ```sh
-things push <project> https://<hostname> --snapshot <saved file> --replace
+node packages/cli/src/main.ts push <project> https://<hostname> --snapshot <saved file> --replace --dir <store>
 ```
 
 That replace saves the rows it replaces too. `--snapshot` takes any backup
@@ -221,8 +223,8 @@ backup as a local store restores any backup: see
   people" and lists the addresses GitHub verified for them. Add one of those to
   `PEOPLE`, or have them verify the listed address on GitHub.
 - **Change the hostname:** update `THINGS_DOMAIN`, both URLs in the GitHub
-  OAuth app, and each agent's `THINGS_MCP_URL`, then deploy. Everyone signs in
-  again.
+  OAuth app, and the URL you pass to each integration, then deploy. Run the
+  Codex installer again with the new URL. Everyone signs in again.
 - **Replace the GitHub client secret:** generate a new one in the OAuth app and
   run the `GITHUB_CLIENT_SECRET` command from step 4.
 - **Replace `COOKIE_SECRET`:** run its command from step 4. Every dashboard
@@ -260,10 +262,9 @@ There are two callbacks in that path. GitHub returns to the Worker at
 returns to the address the agent registered.
 
 The Worker accepts only agents whose address is on your own computer
-(`localhost`, `127.0.0.1` or `::1`), which is what Claude Code, pi,
-`things push` and `things pull` use. Anyone on the internet can register an
-agent, and GitHub
-re-approves your OAuth app without asking, so an agent with an address on
+(`localhost`, `127.0.0.1` or `::1`). The integrations and transfer commands
+use loopback callbacks. Anyone on the internet can register an agent, and
+GitHub re-approves your OAuth app without asking, so an agent with an address on
 someone else's server could otherwise collect a token from a person who only
 clicked a link. Refusing those is why sign-in has no "allow this app?" page.
 Two consequences:
@@ -275,8 +276,13 @@ Two consequences:
 
 ## Local development
 
-`mise run worker-dev` serves the Worker on `http://127.0.0.1:8787` with local
-state and no sign-in. Put the person every request is treated as in
+Run `mise run worker-demo` to try things without an account or configuration.
+It starts a disposable Worker on `http://127.0.0.1:8787` and prints commands
+to connect your clients. Pass an explicit project snapshot with
+`mise run worker-demo -- /path/to/snapshot.db` to start with data.
+
+`mise run worker-dev` serves the Worker on the same loopback address and keeps
+its state in `packages/worker/.wrangler/state`. Put the local identity in
 `packages/worker/.dev.vars`:
 
 ```dotenv
@@ -289,5 +295,10 @@ Here `PEOPLE` is an object of names by email, not the deployment's list. Leave
 `.env.cloudflare` isn't read. `THINGS_DEV_AI=1 mise run worker-dev` turns on
 summaries, which run on the Cloudflare account cf is signed in to.
 
-`things push` and `things pull` need no sign-in against a loopback server, and
-reach it over http: `things push <project> http://127.0.0.1:8787`.
+Set `THINGS_MCP_URL=http://127.0.0.1:8787/mcp` for Claude Code and pi. For a
+Codex session, run `codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'`
+with the integration installed.
+
+The transfer commands use HTTP without sign-in on loopback. For example, to
+copy a project from the trial to a local dev store, run
+`node packages/cli/src/main.ts pull <project> http://127.0.0.1:8787 --dir storage/dev`.

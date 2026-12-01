@@ -5,12 +5,12 @@ import { SummaryGenerator, summaryPrompt } from "@things/core";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";
-import { summaryBatchSize } from "@things/server";
 import { describe, expect, it } from "vitest";
 import {
   layerWorkersAiSummaries,
   modelInputs,
   replyText,
+  summaryBatchSize,
   summaryMaxTokens,
   type TextModels,
 } from "../src/summaries.ts";

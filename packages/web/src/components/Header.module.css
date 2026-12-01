@@ -37,52 +37,6 @@
   color: var(--fg);
 }
 
-/* The dev pill, beside the wordmark: which UI you are on, and which data behind
- * it. devPill returns null in a production build, so nothing ever carries its
- * colour classes there — though the rules themselves do ship, since CSS modules
- * are not tree-shaken. A few hundred bytes of never-matched selectors. .pill
- * itself also shapes the backup warning, which renders in every build. */
-.pill {
-  flex: 0 0 auto;
-  padding: 1px 8px;
-  border: 1px solid;
-  border-radius: var(--r-pill);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  cursor: default;
-}
-
-/* Real data: the writes on this page cannot be undone. The only one that gets a
- * filled treatment — the others are outlines, because they are facts rather than
- * warnings. */
-.pillLive {
-  border-color: var(--state-snag);
-  background: var(--state-snag);
-  color: #1a0f0e;
-  font-weight: 600;
-}
-
-.pillDev {
-  border-color: color-mix(in srgb, var(--state-working) 55%, transparent);
-  color: var(--state-working-text);
-}
-
-.pillUnknown {
-  border-color: var(--border-strong);
-  color: var(--fg-faint);
-}
-
-/* The backup warning shares the pill's shape, in every build: the server's
- * periodic backup of this project is failing or stale. Outlined in the snag
- * red rather than filled, so it doesn't read as the REAL DATA pill. */
-.pillBackup {
-  border-color: var(--state-snag);
-  color: var(--state-snag);
-}
-
 /* Shared geometry for the header's controls: the search button, the capture
  * button and the counters pill all sit on the same 34px baseline. Background is set per control, not here — capture takes its hatch
  * from the global .not-wired class, and a background in this block would win

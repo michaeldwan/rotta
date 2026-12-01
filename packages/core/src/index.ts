@@ -5,7 +5,7 @@ export * as Directory from "./directory/index.ts";
 export * from "./errors.ts";
 export { IdCounter } from "./IdCounter.ts";
 export { isObject } from "./isObject.ts";
-export { actorJson, legacyActor, recordActor, type ActorId } from "./model/actors.ts";
+export { actorJson, recordActor, type ActorId } from "./model/actors.ts";
 export { CLAIM_LEASE_MS, mintClaimToken } from "./model/claims.ts";
 export {
   refreshDigests,
@@ -56,7 +56,7 @@ export {
   summaryPrompt,
   type SummaryFailure,
 } from "./SummaryGenerator.ts";
-export { ConfigFile, Hooks, Models, Summaries, ThingsConfig } from "./ThingsConfig.ts";
+export { ConfigFile, Hooks, Models, ThingsConfig } from "./ThingsConfig.ts";
 export { projectNameError } from "./projectName.ts";
 export { oldIdProperty, parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";

@@ -38,7 +38,6 @@ import { errorResponse } from "./guard.ts";
 import { Identity } from "./Identity.ts";
 import { projectPath, registerDatabases, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
-import { notifyingDatabase } from "./summaries.ts";
 
 /**
  * The SPA's build, which the host provides: the Node host serves `@things/web/assets`.
@@ -171,7 +170,6 @@ const noRoute = (request: HttpServerRequest.HttpServerRequest, what: string) =>
  * (`/mcp/`, the project `mcp`'s page) to hand it on.
  */
 export const addDashboard = (options: {
-  readonly store?: { readonly path: string; readonly live: boolean } | undefined;
   readonly dataVersion?: ((project: string) => Effect.Effect<number>) | undefined;
   readonly changes?: Dashboard.Meta["changes"] | undefined;
 }) =>
@@ -180,7 +178,6 @@ export const addDashboard = (options: {
     const store = yield* Store;
     const identity = yield* Identity;
     const assets = yield* Effect.serviceOption(DashboardAssets);
-    const storeInfo = options.store ?? { path: "", live: true };
 
     // Each project's database, opened on its first request and kept. Unless
     // the host counts its own data version, the watermark is a second
@@ -189,7 +186,7 @@ export const addDashboard = (options: {
     const connections = yield* RcMap.make({
       lookup: (project: string) =>
         Effect.gen(function* () {
-          const database = yield* Layer.build(notifyingDatabase(store, project));
+          const database = yield* store.connection(project);
           const version =
             options.dataVersion?.(project) ??
             Dashboard.dataVersion.pipe(
@@ -298,7 +295,6 @@ export const addDashboard = (options: {
             return json(Dashboard.Meta)({
               project,
               ...Dashboard.vocabulary,
-              store: storeInfo,
               changes: options.changes ?? "poll",
             });
         }

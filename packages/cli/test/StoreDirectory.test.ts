@@ -1,5 +1,5 @@
 // A store directory's projects: names with '/' stored flat with '+', and
-// listed by their names; and the store each environment defaults to.
+// listed by their names, plus selection of a default store.
 import { assert, describe, it } from "@effect/vitest";
 import { Directory } from "@things/core";
 import { Store } from "@things/server";
@@ -13,15 +13,15 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, vi } from "vitest";
-import { developmentStore, type Environment } from "../src/environment.ts";
 import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
 import {
-  isLiveStore,
+  checkDevelopmentStore,
   layerStoreDirectory,
   listProjects,
   openDirectory,
@@ -518,49 +518,42 @@ describe("resolveDirectory", () => {
     vi.unstubAllEnvs();
   });
 
-  const resolved = (flag: string | undefined, env: Environment) =>
-    Effect.runSync(resolveDirectory(flag, env));
-
-  it("takes --dir in every environment", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    for (const env of ["production", "development", "test"] as const) {
-      assert.strictEqual(resolved("/store", env), "/store");
+  it("takes --dir in development and in tests", () => {
+    for (const vitest of [undefined, "true"]) {
+      vi.stubEnv("VITEST", vitest);
+      assert.strictEqual(Effect.runSync(resolveDirectory("/store")), "/store");
     }
   });
 
-  it("defaults production to THINGS_DIR, else ~/.config/things", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    assert.strictEqual(resolved(undefined, "production"), "/elsewhere");
-    vi.stubEnv("THINGS_DIR", "");
-    assert.strictEqual(resolved(undefined, "production"), join(homedir(), ".config", "things"));
-  });
-
   it("defaults development to the checkout's storage/dev, ignoring THINGS_DIR", () => {
+    vi.stubEnv("VITEST", undefined);
     vi.stubEnv("THINGS_DIR", "/elsewhere");
-    const dir = resolved(undefined, "development");
-    assert.strictEqual(dir, developmentStore);
+    const dir = Effect.runSync(resolveDirectory(undefined));
     assert.isTrue(dir.endsWith(join("storage", "dev")));
   });
 
   it("gives test no default", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "test")));
+    vi.stubEnv("VITEST", "true");
+    const error = Effect.runSync(Effect.flip(resolveDirectory(undefined)));
     assert.include(error.message, "--dir");
   });
-});
 
-describe("isLiveStore", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
+  it.effect("refuses a symlink at or immediately above the development store", () =>
+    Effect.gen(function* () {
+      const base = yield* tempDir;
+      const storage = join(base, "storage");
+      const dev = join(storage, "dev");
+      const outside = join(base, "outside");
 
-  it("is every production store, and outside production only the store production defaults to", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    assert.isTrue(isLiveStore("/scratch", "production"));
-    for (const env of ["development", "test"] as const) {
-      assert.isFalse(isLiveStore("/scratch", env));
-      assert.isTrue(isLiveStore("/elsewhere", env));
-      assert.isTrue(isLiveStore(join(homedir(), ".config", "things"), env));
-    }
-  });
+      assert.strictEqual(yield* checkDevelopmentStore(dev), dev);
+
+      symlinkSync(outside, storage);
+      assert.include((yield* Effect.flip(checkDevelopmentStore(dev))).message, storage);
+      rmSync(storage);
+      mkdirSync(storage);
+      symlinkSync(outside, dev);
+      assert.include((yield* Effect.flip(checkDevelopmentStore(dev))).message, dev);
+      assert.isFalse(existsSync(outside));
+    }).pipe(Effect.scoped),
+  );
 });

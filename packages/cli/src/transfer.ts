@@ -53,7 +53,6 @@ import {
 } from "./ProjectDatabase.ts";
 import type { SignInOptions } from "./signIn.ts";
 import { openDirectory, paths, resolveProjectName, writeProject } from "./StoreDirectory.ts";
-import { createBackups } from "./storeBackups.ts";
 
 /** A push or pull that didn't happen, with why. */
 export class TransferError extends Data.TaggedError("TransferError")<{
@@ -357,9 +356,8 @@ const inWalMode = (file: string) => {
  * as a live one: a project database is in WAL from the first time a server
  * or a command opens it (`layerClient`), and then a server may be writing it
  * and part of it may be in the `-wal` file beside it. `VACUUM INTO` writes a
- * backup in rollback-journal mode. So is a project database that pull or
- * import has just created and nothing has opened (`writeProject`): it is
- * accepted like a backup, which it is as good as, since nothing is writing it.
+ * backup in rollback-journal mode. A project database that pull has just
+ * created (`writeProject`) is accepted too, as long as nothing has opened it.
  */
 const snapshotFile = (path: string) =>
   Effect.gen(function* () {
@@ -371,7 +369,7 @@ const snapshotFile = (path: string) =>
     });
     if (live) {
       return yield* refuse(
-        `${file} is a live database, not a backup: push the project by its name, or a backup of it (things backup create)`,
+        `${file} is a live database, not a backup: push the project by its name, or pass a self-contained snapshot`,
       );
     }
     return { file, snapshot: yield* readProjectFile(file) } satisfies Sent;
@@ -387,11 +385,14 @@ const localProject = (dir: string, name: string) =>
     return project;
   });
 
-/** A backup of `project` taken now, as `things backup create` takes one, read. */
+/** Takes and reads a fresh snapshot of `project`. */
 const freshBackup = (dir: string, project: string) =>
   Effect.gen(function* () {
-    const [backup] = yield* createBackups(dir, project, Date.now());
-    const file = backup!.path;
+    const store = paths(dir);
+    const backups = store.backups(project);
+    const now = Date.now();
+    const { path: file } = yield* Backup.create(store.database(project), backups, "manual", now);
+    yield* Backup.prune(backups, now);
     return { file, snapshot: yield* readProjectFile(file) } satisfies Sent;
   });
 
@@ -419,8 +420,7 @@ const removingUnlessSaved = <A, E, R>(
  * Writes the rows a hosted project had, `exported`, as a project database
  * under `backups/@hosted/<project>/`, by the hosted project's own name: one
  * self-contained file, migrated by this things, that `push --snapshot` can
- * send back. `@hosted` is no project's name, so no backup command, retention
- * or seed takes the file for a local project's backup, and nothing prunes it.
+ * send back. Project snapshot retention leaves these files in place.
  * Refuses, writing nothing, when the server has run other migrations than
  * this things, and when the file doesn't hold exactly the rows the server
  * sent.
@@ -531,10 +531,10 @@ export const settlingSave = <A, E, R>(
 
 /**
  * Copies a local project, or a snapshot file, to a hosted server
- * (`PushOptions`). The rows sent are a backup's: one `backup create` would
- * take, taken now, unless `snapshot` names a file. The hosted project is
- * `as`, or else named as the local project is by its own name; with
- * `snapshot`, as `project` is given.
+ * (`PushOptions`). The rows sent come from a fresh snapshot or the file
+ * `snapshot` names. The hosted project takes the name in `as`, if given.
+ * Otherwise it takes the local project's own name or, with `snapshot`, the
+ * name given in `project`.
  *
  * The hosted project is created when it's new, and refused when it has
  * things, unless `replace`: then its rows are exported and saved

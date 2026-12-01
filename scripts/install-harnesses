@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Install integrations for harnesses on PATH, after dogfood installs the CLI.
+# Install integrations for harnesses on PATH.
 # Each availability check precedes that harness's commands and file changes.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
+
+codex="$(command -v codex || true)"
+if [ -x "$codex" ] && [[ ! "${THINGS_MCP_URL:-}" =~ [^[:space:]] ]]; then
+  echo "install-harnesses: Set THINGS_MCP_URL to your server's MCP URL before installing the Codex integration." >&2
+  exit 1
+fi
 
 if [ -x "$(command -v claude)" ]; then
   # Local marketplaces load this checkout in place. Re-point an existing
@@ -48,7 +54,7 @@ else
   echo "Skipping pi integration: no executable pi on PATH"
 fi
 
-if [ -x "$(command -v codex)" ]; then
+if [ -x "$codex" ]; then
   "$repo/scripts/install-codex" "$repo"
 else
   echo "Skipping Codex integration: no executable codex on PATH"

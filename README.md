@@ -15,12 +15,10 @@ which 5% mattered. It has to live outside -- in something queryable and structur
 that hands the agent what's relevant to the work in front of it. The conversation
 is disposable; the store is what persists.
 
-`things` is a local task store driven by agents over MCP, with a dashboard for
-humans. A local server serves one SQLite database per project. No account or cloud
-service is required. A Cloudflare host (`packages/worker`) serves the same app
-from one Durable Object per project, with GitHub sign-in inside the Worker.
-Follow the [Cloudflare deployment guide](docs/CLOUDFLARE.md)
-for the GitHub OAuth app, secrets, deployment and client connections.
+`things` is a task store driven by agents over MCP, with a dashboard for
+humans. A Cloudflare Worker serves one Durable Object per project and signs
+people in with GitHub. Follow the [Cloudflare deployment guide](docs/CLOUDFLARE.md)
+to run a server, or [try it locally](#try-it-locally) without an account.
 
 ## The loop you drive by talking
 
@@ -149,74 +147,13 @@ and children; `show {"ids":[1]}` reads its body.
 `apply`, `tree`, `ready` and `show` return `{items:[...]}`. This is a shape
 example, not a request to file demo work in your real backlog.
 
-## Installing
+## Installing the integrations
 
-Each release is a standalone `things` executable, published on the repo's
-GitHub releases for macOS 13 or later (Apple Silicon and Intel) and Linux
-(x64 and arm64, glibc). You need [mise](https://mise.jdx.dev) installed and
-activated, the GitHub CLI, and `claude` or `pi` for the agent you use.
-
-The repo is private, so every install goes through your GitHub login:
-
-```sh
-gh auth login
-gh auth setup-git
-```
-
-mise finds the `gh` login token itself to download releases. `gh auth
-setup-git` makes git use the same login, which Claude Code and pi need to
-clone the repo over HTTPS. Claude Code can use an SSH key for github.com
-instead.
-
-### The server
-
-```sh
-mise use -g --postinstall "things service install" github:michaeldwan/things
-```
-
-This installs the newest release for your platform and adds the tool to
-`~/.config/mise/config.toml`:
-
-```toml
-[tools]
-"github:michaeldwan/things" = { version = "latest", postinstall = "things service install" }
-```
-
-mise runs the `postinstall` hook after each fresh install, with the new
-version's `things` first on PATH. The first install registers the server with
-launchd, and `mise upgrade github:michaeldwan/things` installs the next
-release and re-registers the server on the new binary. `latest` skips
-prereleases. On Linux, leave out `--postinstall` and run `things serve` under
-your system's supervisor.
-
-### Keeping the server running
-
-Agents reach `things serve` on port 7720, so something has to keep it running.
-On macOS, that's `things service install` -- the hook above runs it, and you
-can run it yourself:
-
-```sh
-things service install
-```
-
-It writes `~/Library/LaunchAgents/dev.things.serve.plist` and loads it, so
-launchd starts `things serve` at login and restarts it if it exits. The agent
-runs the `things` binary you ran the command with and logs to
-`~/Library/Logs/things-serve.log`. `http://127.0.0.1:7720/` then lists the
-store's projects, and the log says where it's serving. The store directory is
-created on first start.
-
-The agent serves the store and port `things serve` would use in the shell you
-ran the command from: `--dir`, else `THINGS_DIR`, else `~/.config/things`, and
-`THINGS_WEB_PORT`, else 7720. To change either, run `things service install`
-again with the new setting; it replaces the loaded agent, including one written
-by hand under the same label. The postinstall hook runs it in the shell you
-run mise from, so an upgrade uses that shell's `THINGS_DIR` and
-`THINGS_WEB_PORT`. `things service uninstall` stops the server and
-removes the agent, leaving the store and the log alone.
-
-Under another supervisor, run the installed `things serve` in the foreground
-and restart it after an update.
+Use the MCP endpoint of a server you have access to. Set
+`THINGS_MCP_URL=https://<hostname>/mcp` in the environment you launch Claude Code
+or pi from, or pass it to the Codex installer. Keep the URL in your shell or
+user configuration. If you install from a private GitHub repository, set up
+Git credentials first. For HTTPS, run `gh auth login` and `gh auth setup-git`.
 
 ### Claude Code
 
@@ -225,11 +162,8 @@ claude plugin marketplace add michaeldwan/things
 claude plugin install things@things
 ```
 
-The marketplace is `.claude-plugin/marketplace.json` on the repo's default
-branch. The plugin carries the release's version, so Claude Code takes a new
-copy only when a release bumps it, and that copy is the default branch's
-plugin at the time, which can be newer than the release. To update, refresh the marketplace, then
-the plugin, and restart Claude Code:
+The marketplace on the default branch lists the plugin. To update, refresh the
+marketplace, then the plugin, and restart Claude Code:
 
 ```sh
 claude plugin marketplace update things
@@ -241,17 +175,24 @@ has, so it reports no update until the marketplace is refreshed.
 
 ### pi
 
-pi installs from a release tag. Use the version of your installed `things`:
-
 ```sh
-things --version   # things 2026.10.1
-pi install git:github.com/michaeldwan/things@v2026.10.1
+pi install git:github.com/michaeldwan/things
 ```
 
-pi doesn't check the version before updating a git package, so it stays on the
-tag you name. To update, run `pi install` again with the new release's tag; it
-replaces the old entry. The repo's root `package.json` points pi at
+Run `pi update git:github.com/michaeldwan/things` to refresh the package.
+If `pi list` shows a tagged things package from an earlier install, remove
+that entry before installing this one. The root `package.json` points pi at
 `harness/pi`, which has no runtime dependencies.
+
+### Codex
+
+From a checkout, run:
+
+```sh
+THINGS_MCP_URL="https://<hostname>/mcp" scripts/install-codex
+```
+
+Run the installer again to change the saved URL or refresh the skills.
 
 ### Project selection and integrations
 
@@ -283,8 +224,7 @@ database and returns `created_project`. Connecting and reading create none.
 `THINGS_PROJECT` can also be one of a project's aliases, which reaches that
 project under its own name.
 
-Each integration sends the project as `X-Things-Project`. Claude Code and pi
-connect to `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`:
+Each integration sends the project as `X-Things-Project`.
 
 - **Claude Code:** the marketplace lists `harness/claude-code`. Its plugin adds
   the server and `/things:plan`, `/things:execute`, `/things:triage`. Tools are
@@ -293,13 +233,14 @@ connect to `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`:
   `headersHelper` in the plugin's directory, so the helper finds the session's
   repository from the working directory of its parent, the Claude Code process.
   A Claude Code-only repo can set the project in `.claude/settings.json` `env`;
-  set URL overrides in the shell.
+  set `THINGS_MCP_URL` in the shell before starting Claude Code. If unset,
+  Claude Code reports the missing variable in `claude mcp list`.
 - **pi:** the extension registers `mcp__things__<tool>` and the matching skills
-  and prompt templates only when the session has a project, with a `description`
-  that pi's system prompt lists the server by. Keep default codemode exposure,
-  which lets scripts read the server's instructions. A project-local `things`
-  MCP config takes precedence; remove stale entries pointing at an old endpoint
-  before using the extension's registration.
+  and prompt templates when the session has a project and `THINGS_MCP_URL`. Its
+  `description` names the server in pi's system prompt. Keep default codemode
+  exposure so scripts can read the server's instructions. pi reports a missing URL
+  when a project is selected. A project-local `things` MCP config takes
+  precedence. Remove stale entries before using the extension.
 - **Codex:** `scripts/install-codex [<checkout>]`, which `mise run dogfood`
   runs, writes the `things` server into `~/.codex/config.toml` at
   `THINGS_MCP_URL` as of installing, replacing any earlier one, with the
@@ -307,10 +248,8 @@ connect to `THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`:
   `http_headers_helper`, and installs the plugin in `harness/codex` for
   the `things:plan`, `things:execute` and `things:triage` skills. Codex runs the
   helper in the session's directory with a minimal environment, and its output
-  takes precedence over the server's other header settings. A trusted repo's
-  `.codex/config.toml` can point its `[mcp_servers.things]` at another server.
-  Codex installs a plugin by copying it, so run the script again after changing
-  the skills.
+  takes precedence over the server's other header settings. Run the script
+  again to update the saved URL or the copied skills.
 
 Each also sends who's writing, as far as it can see it. Values keep printable
 ASCII only, up to 200 characters, and a header without a value isn't sent.
@@ -346,56 +285,42 @@ like `{"user":"md","host":"laptop","agent":"pi","session":"…"}`. Claim
 ownership uses the opaque token returned by `claim`, not protocol-session
 identity.
 
-### Installing main from a checkout
+### Installing integrations from a checkout
 
-To run unreleased code from `main`, install from a checkout instead of a
-release. This needs mise. Put the agents you use (`claude`, `pi` or `codex`)
-on your PATH to install their integrations:
+Install [mise](https://mise.jdx.dev), then run these commands in the repository:
 
-```console
-$ git clone https://github.com/michaeldwan/things && cd things
-$ mise install           # installs Node 24, pnpm and bun
-$ mise run dogfood       # installs `things` into ~/bin, plus the agent plugins
+```sh
+mise install
+THINGS_MCP_URL="https://<hostname>/mcp" mise run dogfood
 ```
 
-`mise run dogfood` is `mise run binstall` followed by the Claude Code plugin,
-pi extension and Codex installs for agents available on PATH. It names each
-agent it skips and leaves that agent's integration files alone. A failed
-integration command stops the task with its error. It updates user settings
-and the shared CLI/server, so use it only for an authorized install from
-`main`, never to verify a branch. The separate pi RPC worker package is
-described in [harness/pi-subagents/README.md](harness/pi-subagents/README.md).
+`dogfood` updates the integrations in your user configuration. It installs for
+each of `claude`, `pi` and `codex` on PATH and reports any it skips. It points
+the Claude Code and Codex marketplaces at the checkout and installs pi from
+`harness/pi`. If you installed pi from GitHub, remove that package with
+`pi remove git:github.com/michaeldwan/things` before installing the checkout
+copy. The separate pi RPC worker package has [its own setup](harness/pi-subagents/README.md).
 
-`mise run binstall` builds the dashboard and compiles the CLI with bun into
-`~/bin/things`, one executable with the MCP prime text, version and dashboard
-built in. Like a release, it serves `THINGS_DIR`, or `~/.config/things`, by
-default; its version reads `dev <commit> <time>`. Dependencies install through
-mise with the frozen lockfile. The installer refuses an unrelated existing
-`~/bin/things` or a symlink -- it doesn't move it to a fallback name.
+## Try it locally
 
-binstall restarts a loaded `dev.things.serve` agent onto the new install, but
-doesn't change which binary the agent runs. Run `~/bin/things service install`
-once to move the agent from a release install to the checkout install, and
-`things service install` from the release to move it back.
+Clone the repository and run `mise install`, then `mise run worker-demo`.
+Open the printed dashboard URL and use the printed agent commands to connect
+to the `things` project. With Codex, the checkout's Git project must resolve to
+`things` to see the demo snapshot. The Worker starts with an empty store. The
+first MCP write creates the project. To start with data from a self-contained SQLite
+project snapshot you own, run `mise run worker-demo -- /path/to/snapshot.db`.
+Ctrl-C discards the demo state.
 
-dogfood points the `things` marketplace at the checkout, replacing a GitHub
-one, and installs pi from `harness/pi` in place, so pi edits reach the next
-session or `/reload`. It leaves a release install of pi alone: run
-`pi remove git:github.com/michaeldwan/things` first, so only the checkout copy
-loads. For Codex it runs `scripts/install-codex`, which writes the `things`
-server into `~/.codex/config.toml` with the checkout's headers helper and
-points Codex's `things` marketplace at the checkout.
+Use `mise run worker-dev` for a local Worker that keeps state between runs.
+[Set up the local identity](docs/CLOUDFLARE.md#local-development) before
+starting it. Both commands run on loopback without a Cloudflare account.
 
-## Serving and storage
+## Node development server
 
-The installed `things serve` binds `127.0.0.1:7720`; `THINGS_WEB_PORT` overrides
-the port. It serves until SIGINT or SIGTERM. A second server on the store, or
-another process holding the port, fails rather than replacing it or choosing
-another port.
-
-The store is `--dir`, else `$THINGS_DIR`, else `~/.config/things`. A CLI run
-from source, or compiled from a checkout without `--production`, defaults to
-that checkout's `storage/dev` instead, even with `THINGS_DIR` set.
+`mise run serve-dev` runs the Node server from source on `127.0.0.1:7719`.
+`THINGS_WEB_PORT` overrides the port. The store defaults to this checkout's
+`storage/dev` and starts empty. Pass `--dir` to the source CLI to use a
+different store. A second server on the same store or port fails.
 
 ```text
 config.json
@@ -405,7 +330,6 @@ backups/<project>/things-<UTC time>-<reason>.db
 backups/@directory/things-<UTC time>-<reason>.db
 backups/@hosted/<hosted project>/things-<UTC time>-replaced.db
 server.lock
-summary-command/
 ```
 
 `directory.db` holds the store's users, projects and project aliases. The
@@ -424,49 +348,37 @@ the name with its slashes:
   path under the project's own name.
 - `/mcp` -- MCP for the header-selected project.
 
-`things dash [project]` opens a project's dashboard on the server running on
+`node packages/cli/src/main.ts dash [project]` opens a project's dashboard on the server running on
 the store, found through `server.lock`. The project defaults to
 `THINGS_PROJECT`; with neither, it opens the project list. `--print` prints the
 URL without opening it.
 
-`things alias <project> <alias>` gives a project another name it answers to
+`node packages/cli/src/main.ts alias <project> <alias>` gives a project another name it answers to
 wherever a project is named: the `X-Things-Project` header, dashboard paths and
-the CLI's project arguments. `things unalias <alias>` removes it. Project names
+the CLI's project arguments. `node packages/cli/src/main.ts unalias <alias>` removes it. Project names
 and aliases share one namespace and are case-insensitive: an alias in any case
-names its project. Both write `directory.db`, so they can run while
-`things serve` does.
+names its project. Both write `directory.db` and can run beside the Node server.
 
 Every write's user on the local server is the store owner: `config.json`'s
 `owner`, else `$USER`. Dashboard status writes record that user alone. The owner
 is provenance, not authentication or project selection. This is a loopback
 service, not an authenticated remote endpoint.
 
-The hosted server (`packages/worker`) is the authenticated one: it records the
-person GitHub signed in, matched by a verified email against its deployment's
-people. Point a harness at it with `THINGS_MCP_URL=https://<domain>/mcp`;
-Claude Code and pi sign in through GitHub in a browser. Dashboard sessions and
-MCP refresh grants last 30 days and slide while used. Stand-up steps are in the
-[Cloudflare deployment guide](docs/CLOUDFLARE.md). `things push` and
-`things pull` copy a project between this store and a hosted server; see
-[Copying a project to or from a hosted server](#copying-a-project-to-or-from-a-hosted-server).
-
-The supported commands are `serve`, `service install|uninstall`, `dash`,
-`backup create|list|prune`, `import`, `push`, `pull`, `alias`, `unalias`,
-`--help` and `--version`. Agents use MCP for graph operations and prime; there
-are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
+The source CLI supports `serve`, `dash`, `push`, `pull`, `alias`, `unalias`
+plus `--help` and `--version`. Agents use MCP for graph operations and prime.
 
 ## Development and scratch verification
 
-Never test branch code against the live store or install it over the live
-`~/bin/things`. Opening a database can migrate it or update its views. Read the real
-backlog over MCP, but verify behavior on a dev or scratch store.
+Verify behavior on a dev or scratch store. If you need hosted project data
+for development, a person can run `pull` and sign in through the browser.
+Use explicit server and destination arguments:
 
-`mise run serve-dev` seeds `storage/dev` from each project's newest TS backup
-snapshot, and the directory's newest, then serves source on port 7719.
-`mise run data:seed` is idempotent; `mise run data:reset` replaces a marked
-seed with fresh snapshots and refuses while it may be served. Seeding reads
-backup files, never source databases, and copies no config or lockfile. The optional arguments let both tasks use
-scratch destinations and scratch backup sources -- see [AGENTS.md](AGENTS.md).
+```sh
+node packages/cli/src/main.ts pull <project> https://<hostname> --dir storage/dev
+```
+
+To refresh the project, add `--replace`. This saves a local recovery snapshot
+before replacing the project's rows. See [copying a project](#copying-a-project-to-or-from-a-hosted-server).
 
 For an empty scratch store, from a checkout:
 
@@ -485,57 +397,21 @@ THINGS_PROJECT=demo THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
   pi -e ./harness/pi
 ```
 
-Without the URL override, both connect to live. Check for additional MCP
-configurations pointing there; don't use `--strict-mcp-config` to isolate the
-Claude Code plugin, since it drops its server too. Restrict shell access in
-test agent sessions. The pi worktree extension registers before an installed
-copy, which then adds nothing.
+Use `codex -c 'mcp_servers.things.url="http://127.0.0.1:7719/mcp"'` with the
+installed Codex integration. Its Git project selection still applies. Check
+for additional MCP configurations pointing at production. The pi worktree extension registers before an installed copy.
 
 `mise run web-dev` gives frontend HMR on 5173 over the worktree's dev server.
-`mise run web-live` gives HMR on 5174 over the installed live server already
-running. It never starts, stops or replaces that server, and its status writes
-are real. Use it only for authorized inspection of real-data layouts, never
-for branch backend verification. Dev pages carry a data-source pill; built
-pages don't.
-
-Checks: `mise run ci` mirrors CI; `mise run compile` produces this machine's
-executable. Individual suites and scratch-install guidance are in
-[AGENTS.md](AGENTS.md).
-
-## Backups
-
-The installed CLI can create, list and prune project backups; each command
-accepts a project or operates on all projects when omitted. For a scratch
-store with a project created through MCP:
-
-```sh
-node packages/cli/src/main.ts backup create demo --dir "$scratch/store"
-node packages/cli/src/main.ts backup list demo --dir "$scratch/store"
-node packages/cli/src/main.ts backup prune demo --dir "$scratch/store"
-```
-
-Each emits JSON lines with project, path, reason, time and size. Listing opens
-no database. Snapshots are self-contained, including writes in WAL. serve
-checks at startup and every ten minutes, taking a periodic snapshot when the
-newest periodic backup is more than two hours old. Existing databases with
-pending migrations get a `premigrate` backup before migration.
-`things pull --replace` takes a `prepull` backup of the rows it replaces.
-
-Retention keeps all backups younger than 24 hours, then the newest per UTC day
-until 72 hours old. Older backups are deleted. A `prepull` backup is the
-exception: retention never deletes it. A startup backup failure stops
-serve; a runtime failure is retried and appears in `/_/status` and the dashboard.
-Recovery and legacy-file handling are in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#backups-and-recovery).
+`mise run ci` mirrors CI. Individual suites are listed in [AGENTS.md](AGENTS.md).
 
 ## Copying a project to or from a hosted server
 
-`things push` copies a whole project from this store to a hosted server.
-`things pull` copies a hosted project into this store.
+Run `push` and `pull` from the checkout to copy a whole project between
+a local store and a hosted server.
 
 ```sh
-things push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
-things pull <project> <server> [--as <name>] [--replace]
+node packages/cli/src/main.ts push <project> <server> [--as <name>] [--replace] [--snapshot <file>] [--dir <store>]
+node packages/cli/src/main.ts pull <project> <server> [--as <name>] [--replace] [--dir <store>]
 ```
 
 `<project>` is the source: a local project for push, a hosted one for pull, by
@@ -552,18 +428,18 @@ since the save, so a write that lands in between refuses the run:
 
 - `push --replace` downloads the hosted rows into a project database under
   `backups/@hosted/<hosted project>/`. To put them back, push that file:
-  `things push <project> <server> --snapshot <file> --replace`.
+  `node packages/cli/src/main.ts push <project> <server> --snapshot <file> --replace`.
 - `pull --replace` backs the local project up into `backups/<project>/` with
-  reason `prepull`. It can run while `things serve` has the project open; the
+  reason `prepull`. It can run while the Node server has the project open; the
   server reads the new rows from then on. To put the old rows back, restore
   that backup as [recovery](docs/ARCHITECTURE.md#backups-and-recovery)
   describes.
 
-Each prints the saved file's path as `saved`. Retention never deletes either
-file: it stays until you delete it.
+Each prints the saved file's path as `saved`. Both files stay until you delete
+them.
 
-Push sends a fresh backup of the project, taken as `backup create` takes one,
-so it can run while `things serve` does. `--snapshot <file>` sends an existing
+Push takes a fresh SQLite snapshot, so it can run while the Node server has
+the project open. `--snapshot <file>` sends an existing
 backup file instead; `<project>` then names the hosted project unless `--as`
 does, and the store needs no project by that name. A database in WAL mode,
 which one in `projects/` is once a server or a command has opened it, is
@@ -578,36 +454,16 @@ no sign-in. Each command prints one JSON line with the project, the server and
 the row count per table. A refusal prints a message on stderr and exits
 non-zero.
 
-## Migrating from the Go version
-
-If your things live in the old Go store (`~/.config/things/things.db`), clone
-or pull this repo, check out `main`, start an agent in it, and give it this
-prompt:
-
-```text
-Follow scripts/migrate/SKILL.md to migrate this machine's Go things store.
-```
-
-The agent installs the TS server, proposes how to split your scopes into
-projects and waits for your answer, does a dry run, imports, and verifies every
-imported thing against a snapshot of the Go store. The Go store isn't modified,
-so rolling back means restoring the old `~/bin/things` binary.
-
 ## Execution config
 
-Optional store-level `config.json` sets model tiers, prompt hooks and the
-summary command:
+Optional `config.json` in the Node store sets model tiers and prompt hooks:
 
 ```json
 {
-  "owner": "md",
+  "owner": "alex",
   "models": {"standard": "provider/standard-model"},
   "hooks": {"after_task": "Run the project's per-unit review", "after_run": "Review the combined final diff"},
-  "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}},
-  "summaries": {"command": ["/usr/bin/env", "MAX_THINKING_TOKENS=0",
-    "/abs/path/claude", "-p", "--model", "sonnet",
-    "--system-prompt", "You write summaries.", "--tools", "",
-    "--strict-mcp-config", "--no-session-persistence"]}
+  "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}}
 }
 ```
 
@@ -616,21 +472,6 @@ an empty harness value suppresses its global value. Absent or empty hooks
 render no step, but project checks still run. Supported harness keys are
 `claude-code`, `codex` and `pi`. Execution-topic rendering refuses unsupported harness
 overrides and multiline model IDs. Missing config means no overrides.
-
-`summaries.command` turns on summaries: `serve` runs it to summarize every
-thing with a body, writing the prompt on stdin and keeping stdout. Reads send
-each summary while it matches the thing's title, body and goal outcomes: on
-`list`, `tree` and `ready` rows, ancestors in `show`, edge entries, and in the
-dashboard's detail pane. Otherwise `summary` is null. Without the command,
-nothing is generated, and only summaries already stored and current are sent.
-`serve` reads it at startup, and launchd's PATH lacks mise installs, so
-give the program as an absolute path. The command runs in the store's empty
-`summary-command/` directory, so Claude Code doesn't take the server's working
-directory, `/` under launchd, as its project and set off macOS privacy prompts. The flags above keep each run to a few
-seconds and out of Claude's session history: without them Claude Code thinks
-first, loads its own prompt and tools, and saves every run as a session.
-Sonnet rather than Haiku: checked against the source text, Haiku's summaries
-got state wrong, such as reporting unmerged work as merged.
 
 ## Going deeper
 

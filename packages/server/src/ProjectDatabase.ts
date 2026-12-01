@@ -3,10 +3,9 @@
 // connecting or reading: until then the server holds no database, reads run on
 // an empty one, and the first write creates the project's.
 import type { Directory, IdCounter } from "@things/core";
-import { Context, Effect, Layer, Semaphore } from "effect";
+import { Context, Effect, Layer, Scope, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { Store } from "./Store.ts";
-import { notifyingDatabase } from "./summaries.ts";
 
 type Database = SqlClient | IdCounter;
 
@@ -59,7 +58,7 @@ export const layerProjectDatabase = (project: string) =>
       const scope = yield* Effect.scope;
       const opening = yield* Semaphore.make(1);
       const exists = Effect.map(store.projects, (projects) => projects.includes(project));
-      const open = Layer.buildWithScope(notifyingDatabase(store, project), scope);
+      const open = store.connection(project).pipe(Scope.provide(scope));
 
       let database: Context.Context<Database> | undefined = (yield* exists)
         ? yield* open

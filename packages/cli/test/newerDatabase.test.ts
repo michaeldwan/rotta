@@ -47,7 +47,7 @@ beforeEach(async () => {
   `);
   db.close();
 
-  const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
+  const app = layerApp({ version: "test" }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
     ),

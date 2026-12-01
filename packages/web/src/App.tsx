@@ -2,7 +2,6 @@ import {
   createSignal,
   createMemo,
   createEffect,
-  createResource,
   on,
   onMount,
   onCleanup,
@@ -11,16 +10,8 @@ import {
   ErrorBoundary,
 } from "solid-js";
 import { Router, Route, useLocation, useSearchParams, useNavigate } from "@solidjs/router";
-import type { BackupStatus, Forest } from "./types";
-import {
-  BACKUP_POLL_MS,
-  fetchForest,
-  fetchVersion,
-  fetchMeta,
-  fetchServerStatus,
-  fetchThing,
-  changesUrl,
-} from "./api";
+import type { Forest } from "./types";
+import { fetchForest, fetchVersion, fetchMeta, fetchThing, changesUrl } from "./api";
 import {
   listRows,
   buildRow,
@@ -150,22 +141,6 @@ function Shell(props: { project: ProjectRef }) {
   // Set when the Shell goes, so a load still in flight schedules nothing more.
   let disposed = false;
 
-  const [meta] = createResource(() => fetchMeta(project));
-  // metaData reads the meta resource guarded: reading an errored resource
-  // re-throws, so a transient /api/meta failure would otherwise crash through the
-  // controls that read it. undefined while loading or after a failure — every
-  // reader already tolerates an absent vocabulary.
-  const metaData = () => (meta.error ? undefined : meta());
-  // backup is this project's entry in /_/status. A failed read keeps the last
-  // one: the disconnected banner already says when the server is gone.
-  const [backup, setBackup] = createSignal<BackupStatus | undefined>();
-  function pollBackup() {
-    fetchServerStatus()
-      .then((status) =>
-        setBackup(status.backups.find((b) => "project" in b && b.project === project)),
-      )
-      .catch(() => undefined);
-  }
   const [showHelp, setShowHelp] = createSignal(false);
   const [showPalette, setShowPalette] = createSignal(false);
 
@@ -332,8 +307,6 @@ function Shell(props: { project: ProjectRef }) {
         });
       });
     const redrawTimer = setInterval(() => setClock((c) => c + 1), REDRAW_MS);
-    pollBackup();
-    const backupTimer = setInterval(pollBackup, BACKUP_POLL_MS);
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
       disposed = true;
@@ -341,7 +314,6 @@ function Shell(props: { project: ProjectRef }) {
       clearTimeout(expiryTimer);
       clearTimeout(gapTimer);
       clearInterval(redrawTimer);
-      clearInterval(backupTimer);
       window.removeEventListener("keydown", onKeyDown);
     });
   });
@@ -461,13 +433,7 @@ function Shell(props: { project: ProjectRef }) {
 
   return (
     <div class={styles.app}>
-      <Header
-        project={project}
-        counts={counts()}
-        store={metaData()?.store}
-        backup={backup()}
-        onOpenPalette={openPalette}
-      />
+      <Header project={project} counts={counts()} onOpenPalette={openPalette} />
       <Show when={error()}>
         {(message) => (
           <div class={styles.disconnected} role="status" aria-live="polite">

@@ -9,9 +9,6 @@ catalogs:
     '@effect/platform-node':
       specifier: 4.0.0
       version: 4.0.0
-    '@effect/sql-sqlite-bun':
-      specifier: 4.0.0
-      version: 4.0.0
     '@effect/sql-sqlite-do':
       specifier: 4.0.0
       version: 4.0.0
@@ -78,9 +75,6 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.0.0(effect@4.0.0)(redis@6.2.1(@opentelemetry/api@1.9.0))
-      '@effect/sql-sqlite-bun':
-        specifier: 'catalog:'
-        version: 4.0.0(effect@4.0.0)
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.0.0(effect@4.0.0)
@@ -709,11 +703,6 @@ packages:
     peerDependencies:
       effect: ^4.0.0
       redis: '>=5.0.0 <7.0.0'
-
-  '@effect/sql-sqlite-bun@4.0.0':
-    resolution: {integrity: sha512-tUDqqNq4lZMLQkp8YDQej2uuy8BBjmqfMXcJU/KOmrK/WWbzudC8oabZ1TEs1lLSuKzhBEPhnE0cRtAOYe05ew==}
-    peerDependencies:
-      effect: ^4.0.0
 
   '@effect/sql-sqlite-do@4.0.0':
     resolution: {integrity: sha512-XkRZmQOPblzwjmAJ0RWSOiLlTsKkf1EigZsxUNuIuk4uZ/pnufSqvDpXubCwv8iyRTbOLFMmM+EyOEH5V5XqAw==}
@@ -4449,10 +4438,6 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-
-  '@effect/sql-sqlite-bun@4.0.0(effect@4.0.0)':
-    dependencies:
-      effect: 4.0.0
 
   '@effect/sql-sqlite-do@4.0.0(effect@4.0.0)':
     dependencies:

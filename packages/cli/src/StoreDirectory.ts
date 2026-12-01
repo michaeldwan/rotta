@@ -3,22 +3,22 @@ import { Identity, makeStoreDirectory, Store, StoreError } from "@things/server"
 import { Duration, Effect, Layer, RcMap, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   layerDirectoryDatabase,
   layerEmptyDatabase,
   layerProjectDatabase,
 } from "./ProjectDatabase.ts";
 import { describeCause } from "./describeCause.ts";
-import { developmentStore, environment, type Environment } from "./environment.ts";
 
 /**
  * A store directory:
  *
- *     config.json              owner, models, hooks, harness, summaries
+ *     config.json              owner, models, hooks, harness
  *     directory.db             the directory: users, projects and aliases
  *     projects/<project>.db    one database per project
  *     backups/<project>/       the project's backups
@@ -42,11 +42,9 @@ export const paths = (dir: string) => ({
   directoryBackups: join(dir, "backups", "@directory"),
   projects: join(dir, "projects"),
   database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
-  backupsRoot: join(dir, "backups"),
   backups: (project: string) => join(dir, "backups", projectFileName(project)),
   hostedBackups: (project: string) => join(dir, "backups", "@hosted", projectFileName(project)),
   lock: join(dir, "server.lock"),
-  summaryCommand: join(dir, "summary-command"),
 });
 
 /**
@@ -67,48 +65,36 @@ export const projectFromFileName = (name: string): string | undefined => {
   return projectNameError(project) === undefined ? project : undefined;
 };
 
-/** The real store under `home` when `THINGS_DIR` names none. */
-export const defaultStoreDirectory = (home: string) => join(home, ".config", "things");
+const developmentStore = fileURLToPath(new URL("../../../storage/dev", import.meta.url));
 
 /**
- * The store directory to serve: `--dir` when given, else the default for the
- * `environment` this CLI was built for. Production's is `THINGS_DIR`, or
- * `~/.config/things`. Development's is the checkout's development store,
- * ignoring a `THINGS_DIR` inherited from a shell set up for the real one. Test
- * has none, so a test that forgets `--dir` touches neither.
+ * The checkout's default store must be local to the checkout. Refuse symlinks
+ * in its path beneath the checkout root, even when the target is missing.
  */
-export const resolveDirectory = (
-  flag: string | undefined,
-  env: Environment = environment,
-): Effect.Effect<string, StoreError> => {
+export const checkDevelopmentStore = (dir: string): Effect.Effect<string, StoreError> =>
+  Effect.try({
+    try: () => {
+      for (const path of [dirname(dir), dir]) {
+        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          throw new Error(`${path} is a symlink. Pass --dir to select a development store.`);
+        }
+      }
+      return dir;
+    },
+    catch: (cause) => new StoreError({ message: describeCause(cause), cause }),
+  });
+
+/** A test must name its scratch store explicitly. */
+export const resolveDirectory = (flag: string | undefined): Effect.Effect<string, StoreError> => {
   if (flag !== undefined) return Effect.succeed(resolve(flag));
-  switch (env) {
-    case "production": {
-      const dir = process.env["THINGS_DIR"]?.trim();
-      return Effect.succeed(resolve(dir || defaultStoreDirectory(homedir())));
-    }
-    case "development":
-      return Effect.succeed(developmentStore);
-    case "test":
-      return Effect.fail(
-        new StoreError({
-          message: "this things runs under test, so it has no default store: pass --dir",
-        }),
-      );
+  if (process.env["VITEST"]) {
+    return Effect.fail(
+      new StoreError({
+        message: "this things runs under test, so it has no default store: pass --dir",
+      }),
+    );
   }
-};
-
-/**
- * Whether a server on `dir` writes real data, as the dashboard reports it: any
- * production store, or the store production would default to. Any doubt reads
- * as real, since that is the side a warning about irreversible writes should
- * err on; a development or test `--dir` on another store reads as not.
- */
-export const isLiveStore = (dir: string, env: Environment = environment): boolean => {
-  if (env === "production") return true;
-  const thingsDir = process.env["THINGS_DIR"]?.trim();
-  const defaults = [defaultStoreDirectory(homedir()), ...(thingsDir ? [resolve(thingsDir)] : [])];
-  return defaults.includes(resolve(dir));
+  return checkDevelopmentStore(developmentStore);
 };
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(ConfigFile));

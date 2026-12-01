@@ -11,7 +11,7 @@ import { Directory, migrations, type Snapshot, snapshotState } from "@things/cor
 import { Effect, Fiber } from "effect";
 import { assert, describe, it } from "vitest";
 import { openDirectory, paths } from "../src/StoreDirectory.ts";
-import { createBackups, listBackups, pruneBackups } from "../src/storeBackups.ts";
+import * as Backup from "../src/backup.ts";
 import {
   loadProject,
   type PullOptions,
@@ -65,8 +65,9 @@ const registered = (dir: string) =>
     ),
   ).then((projects) => projects.map((project) => project.name));
 
-/** The store's backups of a project, newest first, as `things backup list` prints them. */
-const backups = (dir: string, project: string) => Effect.runPromise(listBackups(dir, project));
+/** The store's backups of a project, newest first. */
+const backups = (dir: string, project: string) =>
+  Effect.runPromise(Backup.list(paths(dir).backups(project)));
 
 /** The files `push --replace` has saved for a hosted project. */
 const savedFor = (dir: string, project: string) => {
@@ -187,13 +188,13 @@ describe("things push", () => {
     assert.deepStrictEqual(await projectRows(fake.store, "alpha"), await projectRows(dir, "alpha"));
     // Not a backup of the local project: neither listed nor pruned as one,
     // however old.
-    const listed = await Effect.runPromise(listBackups(dir, undefined));
+    const listed = await backups(dir, "alpha");
     assert.notInclude(
       listed.map((file) => file.path),
       saved,
     );
     const year = 365 * 24 * 60 * 60 * 1000;
-    await Effect.runPromise(pruneBackups(dir, undefined, Date.now() + year));
+    await Effect.runPromise(Backup.prune(paths(dir).backups("alpha"), Date.now() + year));
     assert.isTrue(existsSync(saved));
 
     // From a store with no project by the name: the file is the whole source.
@@ -328,10 +329,13 @@ describe("things push", () => {
 
   it("sends a backup from a directory named projects, and leaves the file as it was", async () => {
     const dir = await storeWith("alpha");
-    const [backup] = await Effect.runPromise(createBackups(dir, "alpha", Date.now()));
+    const store = paths(dir);
+    const backup = await Effect.runPromise(
+      Backup.create(store.database("alpha"), store.backups("alpha"), "manual", Date.now()),
+    );
     const folder = join(await emptyStore(), "projects");
     const elsewhere = join(folder, "things-backup.db");
-    copyFileSync(backup!.path, elsewhere);
+    copyFileSync(backup.path, elsewhere);
     const before = readFileSync(elsewhere);
     const fake = await startHostedFake();
     const pushed = await push({ dir, project: "beta", server: fake.origin, snapshot: elsewhere });

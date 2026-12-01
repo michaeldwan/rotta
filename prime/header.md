@@ -34,5 +34,5 @@ says so.
 ## Procedures
 
 `prime` topics: `planning`, `implementing`, `executing`, `goal-verification`,
-`delivery-review`, `triage`, `operating`, and `reference`, the rules for types, edges,
+`delivery-review`, `triage`, and `reference`, the rules for types, edges,
 goals, frontier reasons, and claims.

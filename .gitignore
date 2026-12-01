@@ -1,6 +1,3 @@
-# Compiled executables and release tarballs.
-/dist/
-
 # The web dashboard's build (vite) and the assets module written from it.
 /packages/web/dist/
 
@@ -24,7 +21,7 @@ session-*.md
 # desloppify local state (not committed)
 .desloppify/
 
-# Isolated dev stores, lockfiles and seed staging directories.
+# Isolated dev stores and lockfiles.
 # Root-anchored so it only matches this worktree's stores.
 /storage/
 /packages/worker/src/prime.generated.ts

@@ -9,7 +9,6 @@ const topics = [
   "goal-verification",
   "delivery-review",
   "triage",
-  "operating",
   "reference",
 ];
 const clients: ClientInfo[] = [
