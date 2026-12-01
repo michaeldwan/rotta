@@ -38,6 +38,26 @@ export default async function installExample(project: TestProject) {
         { cause: error },
       );
     }
+    if (exampleHost === "cloudflare") {
+      // Exercise the production build from the outside install before cf dev.
+      try {
+        await promisify(execFile)(
+          "pnpm",
+          ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"],
+          {
+            cwd: dir,
+          },
+        );
+      } catch (error) {
+        const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+        throw new Error(
+          `Building the Cloudflare example failed:\n${stdout ?? ""}\n${stderr ?? ""}`,
+          {
+            cause: error,
+          },
+        );
+      }
+    }
     project.provide("installedExample", dir);
     return cleanup;
   } catch (error) {

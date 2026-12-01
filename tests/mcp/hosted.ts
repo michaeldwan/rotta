@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { copyExample, exampleHost } from "./example.js";
 
+export { hosted } from "./hostMode.js";
 const linked = exampleHost === "cloudflare";
-export const hosted = linked || process.env["THINGS_TEST_HOST"] === "workers";
 
 const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
 const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
@@ -85,12 +85,10 @@ export async function startHosted(
     await copyExample(store);
     await writeFile(join(store, ".dev.vars"), `THINGS_DEV_EMAIL=${hostedEmail}\n`);
     await writeWranglerConfig(store, inspectorPort);
-    if (Object.keys(config).length > 0) {
-      await appendFile(
-        join(store, "things.ts"),
-        `\nObject.assign(options, { config: ${JSON.stringify(config)} });\n`,
-      );
-    }
+    await appendFile(
+      join(store, "things.ts"),
+      `\nObject.assign(options, { domain: "things.example.test", config: ${JSON.stringify(config)} });\n`,
+    );
   } else {
     await promisify(execFile)(process.execPath, [
       join(worker, "scripts", "devProject.ts"),

@@ -38,15 +38,15 @@ const olderThan = (found: string, minimum: string) => {
  * database opens, so neither runtime loads the other's module. Each client's
  * own WAL switch is off: `layerClient` sets WAL and checks it took.
  */
-const layerSqlite = (filename: string, readonly = false) =>
+export const layerSqlite = (filename: string, readonly = false, busyTimeout?: number) =>
   Layer.unwrap(
     Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
       process.versions.bun !== undefined
         ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true }),
+            SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }),
           )
         : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true }),
+            SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }),
           ),
     ),
   );

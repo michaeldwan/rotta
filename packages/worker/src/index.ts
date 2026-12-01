@@ -9,11 +9,10 @@ import type { WorkerOptions } from "./options.ts";
 import { Project } from "./Project.ts";
 import { health, route, withRequestErrors } from "./routing.ts";
 
-export { noAuth, type AuthMiddleware, type AuthResult } from "@things/server";
+export { noAuth, type AuthMiddleware, type AuthRequest, type AuthResult } from "@things/server";
 export { type WorkerAuthContext, type WorkerOptions } from "./options.ts";
-export { BackupAdmin, Directory, Project, scheduledBackup };
 
-export const createFetch =
+const createFetch =
   (auth: WorkerOptions["auth"]) =>
   (request: Request, env: WorkerEnv, ctx: AccessContext): Promise<Response> =>
     withRequestErrors(async () => {
@@ -25,11 +24,15 @@ export const createFetch =
         return route(request, { user: local });
       }
       const access = ctx.access;
+      const { method, url, headers } = HttpServerRequest.fromWeb(request);
       const result = await Effect.runPromise(
-        auth.authenticate(HttpServerRequest.fromWeb(request), {
-          env,
-          ...(access === undefined ? {} : { access }),
-        }),
+        auth.authenticate(
+          { method, url, headers },
+          {
+            env,
+            ...(access === undefined ? {} : { access }),
+          },
+        ),
       );
       return "response" in result
         ? HttpServerResponse.toWeb(result.response)

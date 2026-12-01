@@ -107,13 +107,13 @@ echo "web-dev: starting the server on the dev store ($store)" >&2
 node "$root/packages/cli/src/main.ts" serve --dir "$store" >/dev/null &
 api_pid=$!
 
-# Up means answering and holding the lock: the server binds, takes its first
-# backups, then writes the lock, so an answer alone can come a moment before.
+# Up means answering on the port published in the lock. The server takes its
+# first backups before listening. A startup lock has only a pid.
 # A lock naming another pid is another run's server on this store, which this
 # one then lost to — it exits on its own and the loop notices below.
 up=""
 for _ in $(seq 1 300); do
-	if answers && [[ "$(dev_server_pid)" == "$api_pid" ]]; then
+	if answers && [[ "$(dev_server_pid)" == "$api_pid" ]] && grep -q "\"port\":$port[,}]" "$lock"; then
 		up=1
 		break
 	fi

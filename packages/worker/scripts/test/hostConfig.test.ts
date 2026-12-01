@@ -20,7 +20,7 @@ it("builds the linked checkout before declaring a Worker with the existing data 
     options,
     "./src/worker.ts",
   )({
-    mode: undefined,
+    mode: "deploy",
     isPreview: false,
   });
   expect(buildHost).toHaveBeenCalledOnce();
@@ -46,20 +46,26 @@ it("builds the linked checkout before declaring a Worker with the existing data 
   });
 });
 
-it.each([undefined, "dev", "deploy"])(
-  "never declares a local identity in config even if the caller supplies one (mode %s)",
-  async (mode) => {
-    vi.stubEnv("THINGS_DEV_EMAIL", "local@example.com");
-    try {
-      const config = await thingsWorker(options, "./src/worker.ts")({ mode, isPreview: false });
-      expect(config.env).not.toHaveProperty("THINGS_DEV_EMAIL");
-      expect(config.env).not.toHaveProperty("DEV_EMAIL");
-      if (mode === "dev") expect(config.env).not.toHaveProperty("AI");
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  },
-);
+it("requires an explicit mode before invoking the build", async () => {
+  await expect(
+    thingsWorker(options, "./worker.ts")({ mode: undefined, isPreview: false }),
+  ).rejects.toThrow("Select --mode deploy");
+  expect(buildHost).not.toHaveBeenCalled();
+});
+
+it("keeps a custom domain and account-backed AI out of local development", async () => {
+  const config = await thingsWorker(options, "./worker.ts")({ mode: "dev", isPreview: false });
+  expect(config.domains).toEqual([]);
+  expect(config.env).not.toHaveProperty("AI");
+  expect(config.env).not.toHaveProperty("THINGS_DEV_EMAIL");
+});
+
+it("rejects a local identity supplied by auth bindings", async () => {
+  const auth = { ...access(), bindings: { THINGS_DEV_EMAIL: bindings.text("local@example.com") } };
+  await expect(
+    thingsWorker({ ...options, auth }, "./worker.ts")({ mode: "deploy", isPreview: false }),
+  ).rejects.toThrow("THINGS_DEV_EMAIL is reserved");
+});
 
 it("routes workers.dev without creating a custom domain or enabling preview URLs", () => {
   for (const domain of [undefined, "things-test.team.workers.dev"]) {

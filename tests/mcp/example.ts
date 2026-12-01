@@ -2,12 +2,7 @@ import { copyFile, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { inject } from "vitest";
 
-export const exampleHost =
-  process.env["THINGS_TEST_HOST"] === "example-node"
-    ? "node"
-    : process.env["THINGS_TEST_HOST"] === "example-cloudflare"
-      ? "cloudflare"
-      : undefined;
+export { exampleHost } from "./hostMode.js";
 
 declare module "vitest" {
   interface ProvidedContext {

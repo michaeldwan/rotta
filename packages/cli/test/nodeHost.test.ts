@@ -34,12 +34,10 @@ import { noAuth, serve, sqlite, type AuthMiddleware } from "@michaeldwan/things"
 import { Effect } from "effect";
 import { HttpServerResponse } from "effect/http";
 
-const checked = new WeakSet<object>();
 const auth: AuthMiddleware = {
   authenticate: (request) => Effect.sync(() => {
     if (request.headers["x-test-refused"]) throw new Error("guard ran after auth");
-    if (checked.has(request.source)) throw new Error("auth ran twice");
-    checked.add(request.source);
+    if ("source" in request || "json" in request) throw new Error("auth got the request body");
     switch (request.headers.authorization) {
       case "Bearer first": return { user: "ann" };
       case "Bearer second": return { user: "bob" };
@@ -184,4 +182,30 @@ it("requires allowed hosts off loopback and warns when no authentication is conf
   const url = `http://127.0.0.1:${port}/_/version`;
   assert.strictEqual((await fetch(url)).status, 403);
   assert.strictEqual((await versionForHost(port, `things.example:${port}`)).status, 200);
+});
+
+it("reclaims a stale lock with a reused pid and lets only one server reserve the store", async () => {
+  const app = await deployment();
+  await writeFile(
+    join(app.dir, "server.lock"),
+    JSON.stringify({ pid: process.pid, port: 7720, guarded: true }),
+  );
+  const dash = await runCli(["dash", "--print", "--dir", app.dir]);
+  assert.strictEqual(dash.code, 1);
+  const first = app.start();
+  const second = app.start();
+  const loser = await Promise.race([
+    first.exited.then(() => first),
+    second.exited.then(() => second),
+  ]);
+  assert.strictEqual(await loser.exited, 1);
+  assert.include(loser.stderr(), "a server already serves");
+  const winner = loser === first ? second : first;
+  const { port } = await app.ready(winner);
+
+  winner.child.kill("SIGKILL");
+  await winner.exited;
+  const replacement = app.start();
+  await app.ready(replacement);
+  assert.isAbove(port, 0);
 });

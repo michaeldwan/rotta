@@ -100,7 +100,15 @@ describe("the Access Worker", () => {
       await withEmail(changesPath, { headers: { upgrade: "websocket", origin } }),
     );
     try {
-      expect(await changes.next()).toBeGreaterThan(0);
+      const initial = await changes.next();
+      expect(initial).toBeGreaterThan(0);
+      const closed = await withEmail(`/${project}/-/api/things/${created.id}/status`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "open", status: "done", message: "Test live update" }),
+      });
+      expect(closed.status, await closed.text()).toBe(200);
+      expect(await changes.next()).toBeGreaterThan(initial);
     } finally {
       changes.socket.close();
     }

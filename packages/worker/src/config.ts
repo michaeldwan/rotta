@@ -2,18 +2,32 @@ import { bindings, exports, triggers, type ConfigContext, type WorkerConfig } fr
 import { buildHost } from "../scripts/buildHost.ts";
 import type { WorkerOptions } from "./options.ts";
 
+export const compatibilityDate = "2026-08-15";
+export const compatibilityFlags = ["nodejs_compat", "global_fetch_strictly_public"];
+export const backupBinding = () => bindings.r2();
+
 export const summaryModel = "@cf/zai-org/glm-5.3-flash";
 
-export const thingsBindings = (options: WorkerOptions, { ai = true } = {}) => ({
-  ...options.auth.bindings,
-  BACKUPS: bindings.r2(),
-  THINGS_CONFIG: bindings.text(JSON.stringify(options.config ?? {})),
-  ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(summaryModel) } : {}),
+export const thingsBindings = (options: WorkerOptions, { ai = true } = {}) => {
+  if (options.auth.bindings && "THINGS_DEV_EMAIL" in options.auth.bindings) {
+    throw new Error("THINGS_DEV_EMAIL is reserved for local development");
+  }
+  return {
+    ...options.auth.bindings,
+    BACKUPS: backupBinding(),
+    THINGS_CONFIG: bindings.text(JSON.stringify(options.config ?? {})),
+    ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(summaryModel) } : {}),
+  };
+};
+
+// Keep both names and SQLite storage stable across deployments.
+export const thingsDurableObjects = () => ({
+  Project: exports.durableObject({ storage: "sqlite" }),
+  Directory: exports.durableObject({ storage: "sqlite" }),
 });
 
 export const thingsExports = () => ({
-  Project: exports.durableObject({ storage: "sqlite" }),
-  Directory: exports.durableObject({ storage: "sqlite" }),
+  ...thingsDurableObjects(),
   BackupAdmin: exports.worker(),
 });
 
@@ -32,16 +46,26 @@ export const thingsWorker =
     entrypoint: string,
   ): ((context: ConfigContext) => Promise<WorkerConfig>) =>
   async ({ mode }) => {
+    if (mode !== "deploy" && mode !== "dev" && mode !== "dev-ai") {
+      throw new Error("Select --mode deploy, --mode dev, or --mode dev-ai explicitly");
+    }
+    const deploy = mode === "deploy";
+    const env = thingsBindings(options, { ai: deploy || mode === "dev-ai" });
+    if (deploy && options.auth.allowsAnonymous) {
+      console.warn("Warning: this deployment accepts requests without authentication.");
+    }
     await buildHost();
     return {
       name: options.name,
       entrypoint,
-      compatibilityDate: "2026-08-15",
-      compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+      compatibilityDate,
+      compatibilityFlags,
       exports: thingsExports(),
-      env: thingsBindings(options, { ai: mode !== "dev" }),
+      env,
       triggers: thingsTriggers(),
-      ...thingsRouting(options.domain),
+      ...(deploy
+        ? thingsRouting(options.domain)
+        : { domains: [], workersDev: false, previewUrls: false }),
       observability: { enabled: true, traces: { enabled: true } },
     };
   };

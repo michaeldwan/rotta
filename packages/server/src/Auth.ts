@@ -5,6 +5,13 @@ export type AuthResult =
   | { readonly user: string }
   | { readonly response: HttpServerResponse.HttpServerResponse };
 
+/** Request metadata available before routing. The request body belongs to the handler. */
+export interface AuthRequest {
+  readonly method: HttpServerRequest.HttpServerRequest["method"];
+  readonly url: string;
+  readonly headers: HttpServerRequest.HttpServerRequest["headers"];
+}
+
 /** Authenticates a request before the host hands it to the app. */
 export interface AuthMiddleware<HostContext = void, Bindings = never> {
   /** Bindings the host needs to declare when it configures the deployment. */
@@ -12,10 +19,7 @@ export interface AuthMiddleware<HostContext = void, Bindings = never> {
   /** The host can warn when it accepts requests without credentials. */
   readonly allowsAnonymous?: true;
   /** Host context can supply trusted runtime identity and binding values. */
-  readonly authenticate: (
-    request: HttpServerRequest.HttpServerRequest,
-    context: HostContext,
-  ) => Effect.Effect<AuthResult>;
+  readonly authenticate: (request: AuthRequest, context: HostContext) => Effect.Effect<AuthResult>;
 }
 
 /** Records every request as the configured user. */

@@ -34,9 +34,10 @@ export const dashboardUrl = (dir: string, name: string | undefined) =>
     if (name === undefined) return `${origin}/`;
     const project = yield* resolveProjectName(dir, name);
     const { projects } = yield* Effect.tryPromise(() =>
-      fetch(`${origin}/_/projects`, { signal: AbortSignal.timeout(2000) }).then((response) =>
-        response.json(),
-      ),
+      fetch(`${origin}/_/projects`, { signal: AbortSignal.timeout(2000) }).then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      }),
     ).pipe(
       Effect.flatMap(decodeProjects),
       Effect.mapError(

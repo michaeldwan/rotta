@@ -5,7 +5,7 @@
 // project's own name, the name of the object that serves it.
 //
 //   GET  /_/health                 public: the Worker answers
-//   GET  /_/me                     the signed-in user and their email
+//   GET  /_/me                     the signed-in user and their email when available
 //   GET  /_/export?project=<name>  a project's rows, to copy it elsewhere
 //   POST /_/import                 {project, snapshot, replace?}: makes a
 //                                  project's rows a snapshot's, creating the

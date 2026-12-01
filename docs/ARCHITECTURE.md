@@ -28,7 +28,7 @@ the agent.
 - `packages/cli` (`@michaeldwan/things`) is the CLI host, shipped compiled with bun. It opens
   project databases with `@effect/sql-sqlite-node` over `node:sqlite`, or with
   `@effect/sql-sqlite-bun` when it runs on bun, reads files and serves HTTP on
-  loopback.
+  loopback by default.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
 - `packages/worker` (`@things/worker`) is the Cloudflare host. GitHub sign-in
@@ -858,7 +858,7 @@ object (`exportSnapshot`, `importSnapshot`):
 One Workers RPC call carries the whole snapshot, so a project that serializes
 to more than the RPC limit, 32 MiB, answers 413. So does an import whose
 `Content-Length` is over 64 MiB, twice that, before its body is read. A refusal is
-`{error, code, detail?}`; the header of `packages/worker/src/worker.ts` lists
+`{error, code, detail?}`; the header of `packages/worker/src/routing.ts` lists
 each route's codes.
 
 Push sends a `manual` backup it takes with `createBackups`, or the file

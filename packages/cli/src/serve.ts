@@ -78,8 +78,6 @@ export interface ServeOptions {
   readonly host?: string;
   /** Accepted HTTP hostnames (any port) or authorities (exact port). Required off loopback. */
   readonly allowedHosts?: ReadonlyArray<string>;
-  /** Defaults to the linked things build's version. */
-  readonly version?: string;
 }
 
 /**
@@ -110,39 +108,19 @@ export const serve = (options: ServeOptions): Effect.Effect<never, ServeFailure>
       try: () => mkdir(dir, { recursive: true }),
       catch: (cause) => new ServeFailure({ message: `create ${dir}: ${String(cause)}` }),
     });
-    const running = yield* reserveLock(lock).pipe(asServeFailure);
-    if (running !== undefined) {
+    const reservation = yield* reserveLock(lock).pipe(asServeFailure);
+    if (!reservation.acquired) {
+      const { running } = reservation;
       const address =
-        running.port === undefined
+        running?.port === undefined
           ? ""
           : ` at ${serverOrigin(running.host ?? "127.0.0.1", running.port)}`;
       return yield* new ServeFailure({
-        message: `a server already serves ${dir}${address} (pid ${running.pid})`,
+        message: `a server already serves ${dir}${address}${running === undefined ? "" : ` (pid ${running.pid})`}`,
       });
     }
 
     const command = (yield* readConfig(dir).pipe(asServeFailure)).summaries?.command;
-    const http = yield* Layer.build(NodeHttpServer.layer(createServer, { port, host })).pipe(
-      Effect.catchTag("ServeError", (error) => {
-        const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
-        return Effect.fail(
-          code === "EADDRINUSE"
-            ? new ServeFailure({ code, message: `port ${port} is held by another process` })
-            : new ServeFailure({ message: `listen on ${host}:${port}: ${String(error.cause)}` }),
-        );
-      }),
-    );
-    const { address } = yield* Effect.provide(HttpServer.HttpServer, http);
-    if (address._tag === "UnixPathAddress") {
-      return yield* new ServeFailure({ message: "expected a TCP listener" });
-    }
-    const boundHost = formatHost(address);
-    const loopback = isLoopbackHost(boundHost);
-    if (!loopback && (options.host === undefined || allowedHosts.size === 0)) {
-      return yield* new ServeFailure({
-        message: "listening off loopback requires host and allowedHosts",
-      });
-    }
     const allowHost =
       allowedHosts.size === 0
         ? isLoopbackHost
@@ -159,20 +137,23 @@ export const serve = (options: ServeOptions): Effect.Effect<never, ServeFailure>
       command === undefined
         ? Layer.empty
         : layerSummaryWorker().pipe(Layer.provide(layerSummaryCommand(command, summaryCommand)));
-    const server = HttpRouter.serve(
-      layerApp({
-        version: options.version ?? version,
-        allowHost,
-        afterGuards: (request) =>
-          Effect.map(options.auth.authenticate(request, undefined), (result) => {
+    const app = layerApp({
+      version,
+      allowHost,
+      afterGuards: (request) =>
+        Effect.map(
+          options.auth.authenticate(
+            { method: request.method, url: request.url, headers: request.headers },
+            undefined,
+          ),
+          (result) => {
             if ("response" in result) return result.response;
             users.set(request.source, result.user);
             return undefined;
-          }),
-        store: { path: dir, live: isLiveStore(dir) },
-      }),
-      { disableLogger: true, disableListenLog: true },
-    ).pipe(
+          },
+        ),
+      store: { path: dir, live: isLiveStore(dir) },
+    }).pipe(
       Layer.provideMerge(summaries),
       Layer.provideMerge(
         Layer.mergeAll(
@@ -186,16 +167,38 @@ export const serve = (options: ServeOptions): Effect.Effect<never, ServeFailure>
         ),
       ),
     );
+    const handler = yield* HttpRouter.toHttpEffect(app).pipe(asServeFailure);
+    const failed = yield* backUp(monitor).pipe(asServeFailure);
+    if (failed !== undefined) return yield* new ServeFailure({ message: failed });
+
+    const http = yield* Layer.build(NodeHttpServer.layer(createServer, { port, host })).pipe(
+      Effect.catchTag("ServeError", (error) => {
+        const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
+        return Effect.fail(
+          code === "EADDRINUSE"
+            ? new ServeFailure({ code, message: `port ${port} is held by another process` })
+            : new ServeFailure({ message: `listen on ${host}:${port}: ${String(error.cause)}` }),
+        );
+      }),
+    );
+    const { address } = yield* Effect.provide(HttpServer.HttpServer, http);
+    if (address._tag === "UnixPathAddress") {
+      return yield* new ServeFailure({ message: "expected a TCP listener" });
+    }
+    const boundHost = formatHost(address);
+    const loopback = isLoopbackHost(boundHost);
+    if (!loopback && allowedHosts.size === 0) {
+      return yield* new ServeFailure({
+        message: "listening off loopback requires host and allowedHosts",
+      });
+    }
     const url = serverOrigin(boundHost, address.port);
     if (!loopback && options.auth.allowsAnonymous) {
       yield* log(
         `WARNING: no authentication on ${url}. Anyone who can reach this address can read, change and delete everything in ${dir}.`,
       );
     }
-    yield* Layer.build(server).pipe(Effect.provide(http), asServeFailure);
-
-    const failed = yield* backUp(monitor).pipe(asServeFailure);
-    if (failed !== undefined) return yield* new ServeFailure({ message: failed });
+    yield* HttpServer.serveEffect(handler).pipe(Effect.provide(http));
     yield* backUp(monitor).pipe(
       Effect.flatMap((message) => (message === undefined ? Effect.void : log(message))),
       Effect.catch((error) => log(error.message)),

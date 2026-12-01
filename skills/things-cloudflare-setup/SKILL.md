@@ -28,7 +28,7 @@ cp ../things/examples/cloudflare/* .
 - In `things.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. Things' config disables preview URLs and disables workers.dev when you specify a custom domain.
 - Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard and embeds prime from the linked checkout during the build. The Access host needs no GitHub OAuth app or Worker sign-in secrets.
 
-Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare it with the deployed version.
+Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development.
 
 ## Protect the hostname before deploying
 
@@ -77,7 +77,7 @@ Confirm the approved users can sign in through a configured Access identity prov
 
 ## Deploy and verify
 
-After approval, run `pnpm exec cf deploy` from the deployment repo. The first deploy provisions the private `BACKUPS` R2 binding and starts the nightly backup schedule. Confirm the Worker is routed only at the intended hostname.
+After approval, run `pnpm exec cf deploy --mode deploy` from the deployment repo. The first deploy provisions the private `BACKUPS` R2 binding and starts the nightly backup schedule. Confirm the Worker is routed only at the intended hostname.
 
 Set `origin` to `https://<hostname>` and use signed-out requests without following redirects:
 
@@ -118,7 +118,7 @@ Database upgrades go forward. An older build refuses a project or directory afte
 
 ## Preserve rollback when taking over a GitHub deployment
 
-Before switching an existing Worker from GitHub sign-in, record its active Worker version ID and the `BACKUPS` and `OAUTH_KV` resource IDs. Keep the GitHub OAuth app, Worker secrets and OAuth namespace until the owner accepts the move. Verify that the Access deployment keeps the same backup bucket. Cloudflare drops the unused `OAUTH_KV` binding from the new version while leaving the namespace in place.
+Before switching an existing Worker from GitHub sign-in, record its active Worker version ID and the `BACKUPS` and `OAUTH_KV` resource IDs. Keep the GitHub OAuth app, Worker secrets and OAuth namespace until the owner accepts the move. New changes record Access emails, and prior changes retain their GitHub display names. Verify that the Access deployment keeps the same backup bucket. Cloudflare drops the unused `OAUTH_KV` binding from the new version while leaving the namespace in place.
 
 If the move needs rollback and the database schema is compatible, use the recorded GitHub version. With approval, remove the new hostname Access application so GitHub OAuth discovery can reach the Worker, then run `pnpm exec wrangler rollback "$legacy_version" --name "$worker_name" --yes` from the deployment repo. Check GitHub sign-in and compare project exports against the saved baseline. A fresh legacy deploy tries to provision `OAUTH_KV` again and can fail because the namespace title is already taken. The recorded version retains the original binding. [Cloudflare rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings)
 
