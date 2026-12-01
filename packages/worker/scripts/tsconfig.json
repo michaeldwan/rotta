@@ -5,6 +5,7 @@
   },
   "include": [
     "*.ts",
+    "../src/config.ts",
     "test",
     "../../../cloudflare.config.ts",
     "../../../wrangler.config.ts",

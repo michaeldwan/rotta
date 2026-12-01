@@ -7,9 +7,14 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { primeFiles } from "../../cli/src/primeFiles.ts";
+import { describeBuild } from "../../cli/src/buildVersion.ts";
+import cli from "../../cli/package.json" with { type: "json" };
 
 const out = fileURLToPath(new URL("../src/prime.generated.ts", import.meta.url));
-const module = `// Written by scripts/primeModule.ts from prime/; don't edit.\nexport const primeFiles: Readonly<Record<string, string>> = ${JSON.stringify(Object.fromEntries(Object.entries(primeFiles).toSorted(([a], [b]) => a.localeCompare(b))), null, 2)};\n`;
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
+const { commit } = describeBuild(checkout, { release: false });
+const version = `${cli.version} (${commit})`;
+const module = `// Written by scripts/primeModule.ts from prime/; don't edit.\nexport const version = ${JSON.stringify(version)};\nexport const primeFiles: Readonly<Record<string, string>> = ${JSON.stringify(Object.fromEntries(Object.entries(primeFiles).toSorted(([a], [b]) => a.localeCompare(b))), null, 2)};\n`;
 // cf dev rebuilds when src/ changes and runs this first: an unchanged module
 // isn't rewritten, or every build would start another. It's written whole by
 // a rename, since parallel servers (tests/mcp/hosted.ts) build at once and

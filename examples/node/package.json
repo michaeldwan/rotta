@@ -1,0 +1,10 @@
+{
+  "name": "things-node-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.0.0",
+    "@michaeldwan/things": "link:../../packages/cli",
+    "effect": "4.0.0"
+  }
+}

@@ -1,5 +1,8 @@
 # Run things on Cloudflare
 
+For a separate deployment repo with Cloudflare Access, use the
+[things Cloudflare setup skill](../skills/things-cloudflare-setup/SKILL.md).
+
 A hosted things is one Cloudflare Worker serving the dashboard and the MCP
 endpoint, with one database per project. People sign in with GitHub, and only
 the people you list get in.

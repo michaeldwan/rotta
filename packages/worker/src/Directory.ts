@@ -10,18 +10,19 @@
 // project, and the redirect or 404 for a dashboard path that isn't a
 // project's own name.
 //
-// A user is registered by the first request a signed-in person makes, under
-// the name the deployment's people give their email.
+// The first request from a signed-in person registers the user named by the
+// deployment's authentication middleware.
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { Directory as CoreDirectory, readBackupSnapshot, type SnapshotRefused } from "@things/core";
 import { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "@things/server";
-import { DurableObject, exports } from "cloudflare:workers";
+import { DurableObject } from "cloudflare:workers";
 import { type Context, Effect, Layer, ManagedRuntime } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 import { appHandler, readConfig, version } from "./app.ts";
 import { beforeMigrating, directoryBackupPrefix, saveScheduledBackup } from "./backupStorage.ts";
-import type { Env } from "./env.ts";
+import type { WorkerEnv } from "./env.ts";
+import { workerExports } from "./namespaces.ts";
 
 /** A refusal the Worker answers with `status` and `{error, code, detail?}`. */
 export interface Refused {
@@ -65,7 +66,7 @@ type Outcome<A> =
           >);
     };
 
-export class Directory extends DurableObject<Env> {
+export class Directory extends DurableObject<WorkerEnv> {
   // Set before any call reaches the object: the constructor blocks them until
   // the directory is migrated.
   #database!: Context.Context<SqlClient>;
@@ -74,7 +75,7 @@ export class Directory extends DurableObject<Env> {
     Effect.suspend(() => Effect.provideContext(operation, this.#database)),
   );
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
       const database = await ManagedRuntime.make(
@@ -185,7 +186,7 @@ const outcomeOf = async <A>(
 };
 
 /** The one Directory object. */
-export const directory = () => exports.Directory.getByName("directory");
+export const directory = () => workerExports.Directory.getByName("directory");
 
 /** An RPC call's outcome as an Effect: its value, its refusal, or a `StoreError`. */
 const fromOutcome = <A, E>(call: () => Promise<Outcome<A>>): Effect.Effect<A, E | StoreError> =>

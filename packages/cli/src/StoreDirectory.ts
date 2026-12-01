@@ -26,7 +26,7 @@ import { developmentStore, environment, type Environment } from "./environment.t
  *     backups/@hosted/<project>/
  *                              a hosted project's rows, saved by `things push
  *                              --replace` before it replaced them
- *     server.lock              the running server's pid and port
+ *     server.lock              the server's pid, plus its address when ready
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
  * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`. The

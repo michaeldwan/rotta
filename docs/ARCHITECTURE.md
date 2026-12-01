@@ -28,7 +28,7 @@ the agent.
 - `packages/cli` (`@michaeldwan/things`) is the CLI host, shipped compiled with bun. It opens
   project databases with `@effect/sql-sqlite-node` over `node:sqlite`, or with
   `@effect/sql-sqlite-bun` when it runs on bun, reads files and serves HTTP on
-  loopback.
+  loopback by default.
 - `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
   `@things/web/assets`, a module mapping each built file's path to its bytes.
 - `packages/worker` (`@things/worker`) is the Cloudflare host. GitHub sign-in
@@ -491,10 +491,9 @@ Each MCP request's writes are recorded as the actor `currentActor` builds, on
 every request rather than once at `initialize`, since a stateless request has
 none:
 
-- user: from `Identity`, the service the host provides. The Node host's
-  (`layerOwnerIdentity`) gives every request the store owner, `config.json`'s
-  `owner` else `$USER`; a host that identifies the person behind a request can
-  read it from the request instead.
+- user: from `Identity`, the service the host provides. The Node host uses
+  the user returned by its authentication middleware. `things serve` supplies
+  `noAuth` with the store owner from `config.json` or `$USER`.
 - agent: `clientInfo.name` from `McpRequestContext`, without the version.
   `agentOfClient` (core `Actor.ts`) names Codex's `codex-mcp-client` `codex`.
 - host, session and model: the `X-Things-Host`, `X-Things-Session` and
@@ -751,8 +750,9 @@ Operational failures print
 messages on stderr and exit nonzero; parser/help output belongs to effect/cli.
 There's no graph-command CLI or CLI prime surface.
 
-serve uses `THINGS_WEB_PORT`, default 7720, and records `{pid, port}` in
-`server.lock`. A running lock holder or held port stops a second launch with
+`things serve` uses `THINGS_WEB_PORT`, default 7720. It reserves the store with
+its pid in `server.lock` and adds the bound port when startup finishes. A
+running lock holder or held port stops a second launch with
 an error. SIGINT/SIGTERM cleanly release owned resources and lock. It doesn't
 handoff, silently succeed, restart another server or bind an ephemeral fallback.
 
@@ -858,7 +858,7 @@ object (`exportSnapshot`, `importSnapshot`):
 One Workers RPC call carries the whole snapshot, so a project that serializes
 to more than the RPC limit, 32 MiB, answers 413. So does an import whose
 `Content-Length` is over 64 MiB, twice that, before its body is read. A refusal is
-`{error, code, detail?}`; the header of `packages/worker/src/worker.ts` lists
+`{error, code, detail?}`; the header of `packages/worker/src/routing.ts` lists
 each route's codes.
 
 Push sends a `manual` backup it takes with `createBackups`, or the file

@@ -2,6 +2,11 @@
   "name": "@things/worker",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./access": "./src/access.ts",
+    "./config": "./src/config.ts"
+  },
   "scripts": {
     "typecheck": "node scripts/primeModule.ts && tsc --noEmit && tsc --noEmit -p scripts",
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
@@ -12,6 +17,7 @@
     "@things/core": "workspace:*",
     "@things/server": "workspace:*",
     "@things/web": "workspace:*",
+    "cf": "1.0.0-beta.12",
     "effect": "catalog:"
   },
   "devDependencies": {

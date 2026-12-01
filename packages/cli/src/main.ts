@@ -2,12 +2,19 @@
 // The `things` CLI: the Node host for the things server.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Directory } from "@things/core";
+import { noAuth } from "@things/server";
 import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { dashboardUrl, openUrl } from "./dash.ts";
-import { serve } from "./serve.ts";
-import { openDirectory, resolveDirectory, resolveProjectName } from "./StoreDirectory.ts";
+import { resolvePort, serve, ServeFailure, sqlite } from "./serve.ts";
+import {
+  openDirectory,
+  readConfig,
+  resolveDirectory,
+  resolveOwner,
+  resolveProjectName,
+} from "./StoreDirectory.ts";
 import { createBackups, listBackups, pruneBackups } from "./storeBackups.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
@@ -49,7 +56,25 @@ const runOnDirectory = <A, E>(
   );
 
 const serveCommand = Command.make("serve", { dir: dirFlag }, ({ dir }) =>
-  withDirectory(dir, (dir) => serve({ dir, version })),
+  withDirectory(dir, (dir) =>
+    Effect.flatMap(readConfig(dir), (config) =>
+      serve({
+        store: sqlite(dir),
+        auth: noAuth({ user: resolveOwner(config) }),
+        port: resolvePort(),
+      }),
+    ).pipe(
+      Effect.catchTag("ServeFailure", (error) =>
+        Effect.fail(
+          error.code === "EADDRINUSE"
+            ? new ServeFailure({
+                message: `${error.message}; stop it or set THINGS_WEB_PORT to a free port`,
+              })
+            : error,
+        ),
+      ),
+    ),
+  ),
 ).pipe(
   Command.withDescription(
     "Serve the store's projects in the foreground on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Keeps the store's projects and owner registered in directory.db. Takes each project's and directory.db's periodic backup every 2h, checking at start and every 10 minutes.",

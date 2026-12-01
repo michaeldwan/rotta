@@ -9,6 +9,7 @@ import {
   protocolVersion,
   type MCPClient,
 } from "./client.js";
+import { exampleHost } from "./example.js";
 import { hosted } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 
@@ -54,6 +55,19 @@ function projectLine(text: string): string | undefined {
 }
 
 describe("MCP routing and write guards", () => {
+  if (exampleHost !== undefined) {
+    test("the linked host serves the built dashboard", async () => {
+      const page = await fetch(new URL(`/${server.project}/`, server.url));
+      expect(page.status).toBe(200);
+      const script = (await page.text()).match(/src="([^"]+\.js)"/)?.[1];
+      expect(script).toBeDefined();
+      const asset = await fetch(new URL(script!, server.url));
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("content-type")).toContain("javascript");
+      await asset.body?.cancel();
+    });
+  }
+
   test("a request naming no project gets only prime, which says to set THINGS_PROJECT", async () => {
     const before = await databases();
     const none = createClient(server.url, undefined);

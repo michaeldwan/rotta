@@ -1,52 +1,41 @@
-// The store directory's lockfile: the running server's pid and port, so a
-// second `things serve` on the same directory finds the first and stops.
-import { Effect, Schema } from "effect";
+// SQLite holds the store reservation. The JSON lock advertises startup and readiness.
+import { Effect, Layer, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { SqlClient } from "effect/sql/SqlClient";
+import { layerSqlite } from "./ProjectDatabase.ts";
+import { readFile } from "node:fs/promises";
 
 export const LockInfo = Schema.Struct({
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
-  port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+  port: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
+  host: Schema.optionalKey(Schema.String),
+  guarded: Schema.optionalKey(Schema.Literal(true)),
 });
 export type LockInfo = typeof LockInfo.Type;
 
 const decodeLock = Schema.decodeUnknownOption(Schema.fromJsonString(LockInfo));
 
+const parseLock = (text: string): LockInfo | undefined => {
+  const decoded = decodeLock(text);
+  return decoded._tag === "Some" ? decoded.value : undefined;
+};
+
 /** The lock's contents, or `undefined` when it's missing or unreadable. */
 export const readLock = (path: string): Effect.Effect<LockInfo | undefined> =>
-  Effect.promise(() => readFile(path, "utf8").catch(() => "")).pipe(
-    Effect.map((text) => {
-      const decoded = decodeLock(text);
-      return decoded._tag === "Some" ? decoded.value : undefined;
-    }),
-  );
+  Effect.promise(() => readFile(path, "utf8").then(parseLock, () => undefined));
 
-/** Writes the lock through a temporary file, so a reader never sees half of it. */
-export const writeLock = (path: string, info: LockInfo): Effect.Effect<void, Error> =>
-  Effect.tryPromise({
-    try: async () => {
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(temporary, JSON.stringify(info));
-        await rename(temporary, path);
-      } finally {
-        await rm(temporary, { force: true });
-      }
-    },
-    catch: (cause) => new Error(`write ${path}: ${String(cause)}`),
-  });
+const lockError = (path: string, cause: unknown) => new Error(`lockfile ${path}: ${String(cause)}`);
 
-/**
- * Removes the lock while it still names this process. Two servers started at
- * once can both write it; the one that loses the port exits, and this keeps
- * its exit from removing the winner's lock.
- */
-export const removeLockIfOwned = (path: string): Effect.Effect<void> =>
-  Effect.flatMap(readLock(path), (info) =>
-    info !== undefined && info.pid !== process.pid
-      ? Effect.void
-      : Effect.promise(() => rm(path, { force: true })),
-  );
+const withLockFile = <A>(path: string, info: LockInfo, use: (temporary: string) => A): A => {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(info), { flag: "wx" });
+    return use(temporary);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+};
 
 const processAlive = (pid: number): boolean => {
   try {
@@ -57,18 +46,83 @@ const processAlive = (pid: number): boolean => {
   }
 };
 
-/**
- * The server the lock names, if it's really running: its pid is alive and a
- * things server answers on its port. A stale lock (a dead pid, or a port now
- * held by something else) reads as no server.
- */
-export const liveServer = (path: string): Effect.Effect<LockInfo | undefined> =>
-  Effect.flatMap(readLock(path), (info) => {
-    if (info === undefined || !processAlive(info.pid)) return Effect.succeed(undefined);
-    return Effect.promise(() =>
-      fetch(`http://127.0.0.1:${info.port}/_/version`, { signal: AbortSignal.timeout(500) }).then(
-        (response) => (response.ok ? info : undefined),
-        () => undefined,
+// Leave the guard file in place so every process locks the same inode.
+// Closing the scoped connection releases the reservation even after a crash.
+const beginReservation = (path: string) =>
+  Effect.gen(function* () {
+    const db = yield* Layer.build(layerSqlite(`${path}.guard`, false, 0));
+    const sql = yield* Effect.provide(SqlClient, db);
+    return yield* sql`BEGIN IMMEDIATE`.pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => error.reason._tag === "LockTimeoutError",
+        () => Effect.succeed(false),
       ),
+      Effect.mapError((cause) => lockError(path, cause)),
     );
   });
+
+const legacyServer = (info: LockInfo) => {
+  if (!processAlive(info.pid) || info.port === undefined) return Effect.succeed(false);
+  return Effect.promise(() =>
+    fetch(`${serverOrigin(info.host ?? "127.0.0.1", info.port!)}/_/version`, {
+      signal: AbortSignal.timeout(500),
+    }).then(
+      (response) => response.ok,
+      () => false,
+    ),
+  );
+};
+
+/** Reserves the store until scope exit, or reports the current owner if known. */
+export const reserveLock = (path: string) =>
+  Effect.gen(function* () {
+    if (!(yield* beginReservation(path))) {
+      return { acquired: false, running: yield* readLock(path) } as const;
+    }
+    const previous = yield* readLock(path);
+    if (previous === undefined && existsSync(path)) {
+      return yield* Effect.fail(lockError(path, "unreadable lock; inspect it before serving"));
+    }
+    if (previous !== undefined && !previous.guarded && (yield* legacyServer(previous))) {
+      return { acquired: false, running: previous } as const;
+    }
+    yield* Effect.acquireRelease(writeLock(path, {}), () =>
+      Effect.sync(() => rmSync(path, { force: true })),
+    );
+    return { acquired: true } as const;
+  });
+
+const writeLock = (path: string, address: Omit<LockInfo, "pid" | "guarded">) =>
+  Effect.try({
+    try: () =>
+      withLockFile(path, { pid: process.pid, guarded: true, ...address }, (temporary) =>
+        renameSync(temporary, path),
+      ),
+    catch: (cause) => lockError(path, cause),
+  });
+
+/** Publishes the listening address atomically once startup completes. */
+export const publishLock = (
+  path: string,
+  address: { readonly port: number; readonly host?: string },
+) => writeLock(path, address);
+
+/** The server the lock names after it starts listening. */
+export const liveServer = (path: string) =>
+  Effect.gen(function* () {
+    const info = yield* readLock(path);
+    if (info?.port === undefined) return undefined;
+    const live = info.guarded
+      ? existsSync(`${path}.guard`) &&
+        (yield* beginReservation(path).pipe(
+          Effect.scoped,
+          Effect.map((acquired) => !acquired),
+          Effect.orElseSucceed(() => false),
+        ))
+      : yield* legacyServer(info);
+    return live ? { ...info, port: info.port } : undefined;
+  });
+
+export const serverOrigin = (host: string, port: number) =>
+  `http://${host.includes(":") ? `[${host}]` : host}:${port}`;

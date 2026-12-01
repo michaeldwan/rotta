@@ -25,6 +25,12 @@ export interface AppOptions {
    * every host (a host with no fixed address to defend).
    */
   readonly allowHost?: ((host: string) => boolean) | undefined;
+  /** Runs after the Host and write guards. A returned response ends the request. */
+  readonly afterGuards?:
+    | ((
+        request: HttpServerRequest.HttpServerRequest,
+      ) => Effect.Effect<HttpServerResponse.HttpServerResponse | undefined>)
+    | undefined;
   /**
    * The store behind the server, as the dashboard reports it: its path, and
    * whether writes land in real data. Omitted, it reports live, the side a
@@ -59,7 +65,7 @@ export interface AppOptions {
  */
 export const layerApp = (options: AppOptions) =>
   Layer.mergeAll(
-    HttpRouter.middleware(guards(options.allowHost), { global: true }),
+    HttpRouter.middleware(guards(options), { global: true }),
     Layer.effectDiscard(
       Effect.gen(function* () {
         const router = yield* HttpRouter.HttpRouter;
@@ -151,11 +157,16 @@ const serverOf = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   );
 
 const guards =
-  (allowHost: ((host: string) => boolean) | undefined) =>
+  ({ allowHost, afterGuards }: AppOptions) =>
   <E, R>(httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
     Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
       const refused =
         (allowHost === undefined ? undefined : refuseHost(request, allowHost)) ??
         refuseWrite(request);
-      return refused === undefined ? httpEffect : Effect.succeed(refused);
+      if (refused !== undefined) return Effect.succeed(refused);
+      return afterGuards === undefined
+        ? httpEffect
+        : Effect.flatMap(afterGuards(request), (response) =>
+            response === undefined ? httpEffect : Effect.succeed(response),
+          );
     });

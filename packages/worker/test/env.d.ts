@@ -1,4 +1,9 @@
 declare namespace Cloudflare {
+  interface GlobalProps {
+    mainModule: typeof import("../src/worker.ts");
+    durableNamespaces: "Project" | "Directory";
+  }
+
   interface Env {
     readonly Project: DurableObjectNamespace<import("../src/Project.ts").Project>;
     readonly Directory: DurableObjectNamespace<import("../src/Directory.ts").Directory>;
