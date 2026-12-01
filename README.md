@@ -302,6 +302,12 @@ the Claude Code and Codex marketplaces at the checkout and installs pi from
 `pi remove git:github.com/michaeldwan/things` before installing the checkout
 copy. The separate pi RPC worker package has [its own setup](harness/pi-subagents/README.md).
 
+### Versioning the extensions
+
+Run `mise run extensions:version` to bump the Claude Code, Codex and pi
+manifests together to the next `YYYY.M.N` version. Review and commit the
+manifest changes. The command only edits those three files.
+
 ## Try it locally
 
 Clone the repository and run `mise install`, then `mise run worker-demo`.

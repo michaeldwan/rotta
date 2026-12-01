@@ -155,9 +155,9 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 
 ## Changing behavior
 
-When changing the Claude Code plugin under `harness/claude-code`, bump the
-version in `harness/claude-code/.claude-plugin/plugin.json` so marketplace
-installs can update.
+When preparing extension changes for distribution, run
+`mise run extensions:version` and commit the manifest changes. Claude Code
+marketplace installs use the manifest version to detect updates.
 
 Core behavior belongs in `packages/core/test/`, directly against the operation
 or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,

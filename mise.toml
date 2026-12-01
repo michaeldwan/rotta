@@ -169,3 +169,7 @@ exec node "$root/packages/cli/src/main.ts" serve
 [tasks.dogfood]
 description = "Install the integrations for Claude Code, pi and Codex when available on PATH"
 run = "./scripts/install-harnesses"
+
+[tasks."extensions:version"]
+description = "Bump the Claude Code, Codex and pi extension manifests together"
+run = "node scripts/version-extensions.mjs"
