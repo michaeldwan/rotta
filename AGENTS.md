@@ -88,16 +88,16 @@ Never run its `service` commands against the real launchd domain. The installer
 refuses an unrelated `things` or a symlink; it doesn't preserve another binary
 under a second name.
 
-**Deployment and secrets change a real Cloudflare account.** Ask md before
+**Deployment and secrets change a real Cloudflare account.** Ask the human before
 running `mise run worker-deploy` (including `--bootstrap`) or `cf workers
-secrets update` against his account. `worker-deploy -- --dry-run` and `--bootstrap --dry-run` only
+secrets update`. `worker-deploy -- --dry-run` and `--bootstrap --dry-run` only
 build and touch no account; the bootstrap refusal is tested with a fake
 command runner in `packages/worker/scripts/test`, never a real account.
 
 **`things push` and `things pull` write a real project.** A push creates a
 project on the server it names, or with `--replace` replaces one. A pull
 creates a local project, or with `--replace` replaces one's rows. Neither
-command runs against the live store or a deployed server without md's go.
+command runs against the live store or a deployed server without the human's go.
 Verify them with `--dir` on a scratch store and a Worker under `cf dev` on
 loopback, which needs no sign-in.
 
