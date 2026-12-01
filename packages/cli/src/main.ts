@@ -6,7 +6,6 @@ import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { dashboardUrl, openUrl } from "./dash.ts";
-import { importProject } from "./importer.ts";
 import { serve } from "./serve.ts";
 import { currentHost, installService, uninstallService } from "./service.ts";
 import { openDirectory, resolveDirectory, resolveProjectName } from "./StoreDirectory.ts";
@@ -155,47 +154,6 @@ const backupCommand = Command.make("backup").pipe(
     "Create, list and prune backups of projects and directory.db. serve also takes one of each every 2h.",
   ),
   Command.withSubcommands([backupCreate, backupList, backupPrune]),
-);
-
-const importCommand = Command.make(
-  "import",
-  {
-    dir: dirFlag,
-    scopes: Flag.String("scope").pipe(
-      Flag.withDescription(
-        "A Go scope whose things the project takes, such as git:github.com/<owner>/<repo>. Repeat for several.",
-      ),
-      Flag.atLeast(1),
-    ),
-    project: Argument.String("project").pipe(
-      Argument.withDescription(
-        "The project to add to, or one of its aliases: one or more '/'-separated segments of letters, digits, '.', '_' and '-'. Created if missing.",
-      ),
-    ),
-    snapshot: Argument.String("backup").pipe(
-      Argument.withDescription(
-        "A Go store backup (things backup, or a file in ~/.config/things/backups/). Never the live things.db.",
-      ),
-    ),
-  },
-  ({ dir, scopes, project, snapshot }) =>
-    withDirectory(dir, (dir) =>
-      Effect.flatMap(importProject({ dir, project, scopes, snapshot }), (result) =>
-        printLines([
-          result.project,
-          ...result.skipped.map((thing) => ({ skipped: thing })),
-          ...result.skippedProperties.map((property) => ({ skipped_property: property })),
-          ...result.dropped.map((edge) => ({ dropped_edge: edge })),
-          { rewritten_ids: result.rewrittenIds },
-          ...result.idsLeftAlone.map((id) => ({ id_left_alone: id })),
-          ...result.cycles.map((cycle) => ({ child_of_cycle: cycle })),
-        ]),
-      ),
-    ),
-).pipe(
-  Command.withDescription(
-    "Add one project's things from a Go store backup to the project's database, creating the project if missing. Takes the live things carrying any of the scopes, and the live things with no scope under them through child_of. Writes in one transaction, so a failure leaves the project as it was, and can run while serve has the project open. Thing ids continue the project's counter, and each thing keeps its old id as its thing_oid property, which still resolves it. A thing whose old id the project already holds is skipped, so rerunning an import adds only what's new. An edge whose other end isn't in the project after the import is dropped. In titles, bodies, comments and goal text, a whole-word old id, or a prefix of 8 or more characters that matches one thing, becomes #N when that thing is in the project; any other stays as written. Prints one JSON line for the project with its counts, then one per thing skipped, one per Go property named thing_oid left out, one per edge dropped, one with the old ids the prose had rewritten, one per old id or prefix left as written, and one per child_of cycle in the backup that takes in an added thing, which is imported as it is.",
-  ),
 );
 
 const serverArgument = Argument.String("server").pipe(
@@ -371,7 +329,6 @@ const things = Command.make("things").pipe(
     serveCommand,
     dashCommand,
     backupCommand,
-    importCommand,
     pushCommand,
     pullCommand,
     aliasCommand,
@@ -393,7 +350,6 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "DatabaseTooNewError") ||
     Predicate.isTagged(error, "UnknownMigrationError") ||
     Predicate.isTagged(error, "SkippedMigrationError") ||
-    Predicate.isTagged(error, "ImportError") ||
     Predicate.isTagged(error, "TransferError") ||
     Predicate.isTagged(error, "InvalidNameError") ||
     Predicate.isTagged(error, "NameTakenError") ||

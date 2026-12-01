@@ -130,14 +130,14 @@ of them, and renames any project whose file's name changed case. A file
 whose name the directory refuses (one taken by an alias), or one of several
 whose names differ only in case other than the one kept, is left out and
 logged, and the store still opens. `layerStoreDirectory` keeps it open. A project's first
-write, or an import or pull that creates it (`writeProject`), registers it
+write, or a pull that creates it (`writeProject`), registers it
 before creating its database, so a name the directory refuses gets no
-database; if the database then fails to open, or the import or pull fails,
-the registration is removed (`Directory.unregisterProject`). An import or
+database; if the database then fails to open, or the pull fails,
+the registration is removed (`Directory.unregisterProject`). A
 pull builds a new project's database in memory, writes it to a temporary
 file in `projects/` whose name doesn't end in `.db`, and hard-links it to
 the project's path, so the database is there only once it is complete and
-the link fails if a server's first write created one meanwhile. Neither ever
+the link fails if a server's first write created one meanwhile. It never
 removes a file at a project's path. A database the
 directory lacks, such as one
 another process created while the server runs, is registered by the server's
@@ -260,9 +260,6 @@ keeps to itself, so it does the same thing on a store migrated later:
 - Anything else, such as the store owner a dashboard write recorded (`md`):
   user.
 
-The legacy importer maps Go writer values by the same rules, through
-`legacyActor` (`model/actors.ts`).
-
 There are no scope columns. An actor's `session` is the harness's session, sent
 in `X-Things-Session`, never the MCP protocol session. Properties don't
 automatically capture a client's cwd or git location; metadata is
@@ -290,7 +287,7 @@ using a resolvable legacy alias redirect to the integer URL.
 `source child_of target` makes source a child; `source blocks target` makes
 source a prerequisite. The other authored types are `duplicate_of`,
 `supersedes` and `relates_to`. Edges have no free-text payload. `link` refuses
-`child_of` cycles, but legacy imports can retain them; recursive reads dedupe
+`child_of` cycles, but data imported earlier can hold them; recursive reads dedupe
 paths and bound tree expansion when a row repeats on the path.
 
 `show` composes a thing's goals, edges, comments, `parent_ids` and
@@ -735,7 +732,6 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 
 - `serve [--dir <store>]` -- foreground daemon, no browser launch.
 - `backup create|list|prune [project] [--dir <store>]`.
-- `import <project> --scope <scope> ... [--dir <store>] <legacy-backup>`.
 - `push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
   [--dir <store>]` and `pull <project> <server> [--as <name>] [--replace]
   [--dir <store>]` -- copy a whole project to or from a hosted server (see
@@ -747,11 +743,11 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
   LaunchAgent `dev.things.serve` (see below).
 - `--help`, `--version` and command-specific help.
 
-The project arguments of `dash`, `backup`, `import` and `push` take an alias,
+The project arguments of `dash`, `backup` and `push` take an alias,
 or a name in any case: `resolveProjectName` resolves them through
 `directory.db`, when it exists, by the rule the server resolves
 `X-Things-Project` by. Pull resolves its destination the same way, and the
-server resolves the hosted project it names. Backup, import, push, pull and
+server resolves the hosted project it names. Backup, push, pull and
 alias results are JSON lines on stdout, naming a project by its own name.
 Operational failures print
 messages on stderr and exit nonzero; parser/help output belongs to effect/cli.
@@ -845,32 +841,6 @@ database, remove its old `-wal` and
 database and mustn't accompany a replacement. There's no restore command;
 exercise recovery on a scratch copy before changing real data.
 
-## Legacy import
-
-`importer.ts` reads a retired Go-store snapshot read-only; it refuses a basename
-of `things.db`. This is compatibility for historical backups, not ongoing
-sync or an importer for current TS project databases.
-
-Repeated `--scope` selects live things carrying any named legacy scope, plus
-unscoped descendants through `child_of`. Deleted things and unrelated roots
-aren't selected. New rows take IDs after the destination project's counter,
-with their old IDs preserved as `thing_oid`. Goals are numbered within plans;
-comments and stamps are inserted in historical order. Legacy scopes and session
-columns aren't copied. Existing imported IDs are skipped, even if later deleted,
-so rerunning adds only unseen things and doesn't overwrite edits made in TS.
-
-Edges with an end outside the imported/destination set are dropped and reported.
-Whole-word old IDs, or unique prefixes of at least eight characters, in titles,
-bodies, comments and goal text become `#N` when resolvable within the project;
-others remain as written and are reported. Legacy `thing_oid` properties are
-reported and omitted so they can't replace the actual alias. Imported cycles
-are preserved and reported, not silently repaired.
-
-Import writes selected rows in one transaction, and removes a newly created
-destination database if it fails. It can run beside serve on the destination.
-Use an isolated destination for verification; never rename a live database to
-get around the snapshot-only boundary.
-
 ## Copying a project between stores
 
 `things push` and `things pull` (`packages/cli/src/transfer.ts`) copy a whole
@@ -909,7 +879,7 @@ Push sends a `manual` backup it takes with `createBackups`, or the file
 migrates the local project. A `--snapshot` file whose SQLite header says WAL
 mode is refused as a live database: a project database is in WAL from the
 first time a server or a command opens it, and `VACUUM INTO` writes a backup
-in rollback-journal mode. A project database that pull or import has just
+in rollback-journal mode. A project database that pull has just
 created, and nothing has opened, is still in rollback-journal mode and is
 accepted like a backup: nothing is writing it. Pull loads
 the export through `writeProject`: into a project's database in place, on a

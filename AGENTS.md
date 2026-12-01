@@ -190,7 +190,7 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- CLI host using `@effect/sql-sqlite-node` over `node:sqlite`
   (`@effect/sql-sqlite-bun` under bun): store directories, serve, backups,
-  legacy import, push and pull (`src/transfer.ts`, with browser sign-in in
+  push and pull (`src/transfer.ts`, with browser sign-in in
   `src/signIn.ts`) and compiling.
 - `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
   `dist/assets.js`, the `@things/web/assets` module of the built files, which
@@ -233,8 +233,8 @@ project or a scratch agent directory. Never bypass a worker's recursion restrict
 
 Core behavior belongs in `packages/core/test/`, directly against the operation
 or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,
-and CLI process coverage in `packages/cli/test/` for serve, backup, import,
-push or pull.
+and CLI process coverage in `packages/cli/test/` for serve, backup, push
+or pull.
 Shared core cases run on Node SQLite and workerd; use `@things/core/testing` for
 the common frontier fixture. IDs are opaque results in integration tests --
 pass them back rather than pinning their format. Don't snapshot error prose or

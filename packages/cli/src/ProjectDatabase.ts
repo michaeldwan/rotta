@@ -55,7 +55,7 @@ const layerSqlite = (filename: string, readonly = false) =>
  * A read-only client on a database file as it is: nothing is migrated or set,
  * and a missing file isn't created. It writes nothing to a file in
  * rollback-journal mode, which a backup is, and a project database that pull
- * or import has just created. Beside a file in WAL mode, which a project
+ * has just created. Beside a file in WAL mode, which a project
  * database is once a server or a command has opened it (`layerClient`),
  * SQLite makes `-wal` and `-shm` files to read it and leaves them.
  */
