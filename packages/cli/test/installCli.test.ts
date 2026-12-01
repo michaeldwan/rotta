@@ -14,8 +14,9 @@ const script = fileURLToPath(new URL("../../../scripts/install-cli", import.meta
 
 const tempDir = () => makeTempDir("things-install-");
 
-/** What the stub compile.ts builds: a script holding the LaunchAgent's label, as a compiled things does. */
-const stubThings = '#!/bin/sh\n# dev.things.serve\necho "things stub"\n';
+/** A stub bearing the marker compile.ts embeds in a standalone executable. */
+const stubThings = '#!/bin/sh\n# // things standalone executable\necho "things stub"\n';
+const olderThings = "#!/bin/sh\n# dev.things.serve\n";
 
 const launcher =
   "#!/bin/sh\n# things launcher, written by scripts/install-cli\nexec node main.js\n";
@@ -78,10 +79,13 @@ describe("scripts/install-cli", () => {
     );
   });
 
-  it("replaces the shell launcher an earlier install wrote", async () => {
+  it.each([
+    ["an older compiled executable", olderThings],
+    ["the old shell launcher", launcher],
+  ])("replaces %s", async (_, previous) => {
     const { executable, bin } = await stubCheckout();
     await mkdir(bin);
-    await writeFile(join(bin, "things"), launcher, { mode: 0o755 });
+    await writeFile(join(bin, "things"), previous, { mode: 0o755 });
     const result = await install(executable, bin);
     assert.strictEqual(result.code, 0, result.stderr);
     assert.strictEqual(await readFile(join(bin, "things"), "utf8"), stubThings);

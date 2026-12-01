@@ -7,7 +7,6 @@ import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { dashboardUrl, openUrl } from "./dash.ts";
 import { serve } from "./serve.ts";
-import { currentHost, installService, uninstallService } from "./service.ts";
 import { openDirectory, resolveDirectory, resolveProjectName } from "./StoreDirectory.ts";
 import { createBackups, listBackups, pruneBackups } from "./storeBackups.ts";
 import { pullProject, pushProject } from "./transfer.ts";
@@ -53,7 +52,7 @@ const serveCommand = Command.make("serve", { dir: dirFlag }, ({ dir }) =>
   withDirectory(dir, (dir) => serve({ dir, version })),
 ).pipe(
   Command.withDescription(
-    "Serve the store's projects on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Keeps the store's projects and owner registered in directory.db. Takes each project's and directory.db's periodic backup every 2h, checking at start and every 10 minutes.",
+    "Serve the store's projects in the foreground on 127.0.0.1, port THINGS_WEB_PORT or 7720, until SIGINT or SIGTERM: MCP at /mcp for the project the X-Things-Project header names (a project's first write creates it), the dashboard at /<project>/ (built by mise run web-build) and the project list at /. Keeps the store's projects and owner registered in directory.db. Takes each project's and directory.db's periodic backup every 2h, checking at start and every 10 minutes.",
   ),
 );
 
@@ -292,38 +291,6 @@ const unaliasCommand = Command.make(
   ),
 );
 
-const serviceInstall = Command.make(
-  "install",
-  {
-    dir: Flag.String("dir").pipe(
-      Flag.withDescription(
-        "The store directory the service serves. Defaults to THINGS_DIR, or ~/.config/things.",
-      ),
-      Flag.optional,
-    ),
-  },
-  ({ dir }) => Effect.suspend(() => installService(currentHost(), Option.getOrUndefined(dir))),
-).pipe(
-  Command.withDescription(
-    "Write ~/Library/LaunchAgents/dev.things.serve.plist and load it, so launchd starts things serve at login and restarts it whenever it exits, logging to ~/Library/Logs/things-serve.log. The agent runs this things executable. It runs on the store directory and port this shell's things serve would use (THINGS_WEB_PORT, or 7720), recording them only when they differ from the defaults. Boots out an agent already loaded under the label, a hand-written one included, before loading the new one. macOS only; refuses from source.",
-  ),
-);
-
-const serviceUninstall = Command.make("uninstall", {}, () =>
-  Effect.suspend(() => uninstallService(currentHost())),
-).pipe(
-  Command.withDescription(
-    "Boot dev.things.serve out of launchd if it's loaded, stopping its server, and remove ~/Library/LaunchAgents/dev.things.serve.plist. Leaves the store and the log alone. macOS only; refuses from source.",
-  ),
-);
-
-const serviceCommand = Command.make("service").pipe(
-  Command.withDescription(
-    "Install or uninstall the macOS LaunchAgent dev.things.serve, which keeps things serve running.",
-  ),
-  Command.withSubcommands([serviceInstall, serviceUninstall]),
-);
-
 const things = Command.make("things").pipe(
   Command.withSubcommands([
     serveCommand,
@@ -333,7 +300,6 @@ const things = Command.make("things").pipe(
     pullCommand,
     aliasCommand,
     unaliasCommand,
-    serviceCommand,
   ]),
 );
 
@@ -354,8 +320,7 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "InvalidNameError") ||
     Predicate.isTagged(error, "NameTakenError") ||
     Predicate.isTagged(error, "ProjectNotFoundError") ||
-    Predicate.isTagged(error, "AliasNotFoundError") ||
-    Predicate.isTagged(error, "ServiceError");
+    Predicate.isTagged(error, "AliasNotFoundError");
   process.stderr.write(
     `things: ${expected ? (error as unknown as Error).message : Cause.pretty(cause)}\n`,
   );

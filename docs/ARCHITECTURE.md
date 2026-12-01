@@ -730,7 +730,7 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 
 `packages/cli/src/main.ts` uses `effect/cli`. Supported commands:
 
-- `serve [--dir <store>]` -- foreground daemon, no browser launch.
+- `serve [--dir <store>]` -- foreground server, no browser launch.
 - `backup create|list|prune [project] [--dir <store>]`.
 - `push <project> <server> [--as <name>] [--replace] [--snapshot <file>]
   [--dir <store>]` and `pull <project> <server> [--as <name>] [--replace]
@@ -739,8 +739,6 @@ or `dev data` from `api/meta`; they aren't present in the built SPA.
 - `alias <project> <alias>` and `unalias <alias> [--dir <store>]` -- add or
   remove an alias in `directory.db` through `openDirectory`, beside a running
   server if there is one.
-- `service install [--dir <store>]` and `service uninstall` -- the macOS
-  LaunchAgent `dev.things.serve` (see below).
 - `--help`, `--version` and command-specific help.
 
 The project arguments of `dash`, `backup` and `push` take an alias,
@@ -776,28 +774,17 @@ the build checkout's `storage/dev`, ignoring `THINGS_DIR`. Source under vitest,
 and any process a test starts, which inherits `VITEST`, is test and has no
 default.
 
-`mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`,
-then restarts `dev.things.serve` when loaded. `dogfood` also refreshes the
-Claude Code plugin, the pi things extension and the Codex integration through
-`scripts/install-harnesses`, only for agents on PATH. It names absent agents
-and skips their integration files; available agents' command errors stop the
-task. Neither
-task is a branch test. The installer compiles this machine's executable with `--production` and renames it over
-`<bin>/things`. It accepts an explicit isolated bin path for scratch
-verification, and refuses a symlink or a `things` that isn't an earlier
-install. It doesn't install a supervisor or publish a package.
+`mise run binstall`, on `main` only, calls `scripts/install-cli` for `~/bin`.
+`dogfood` also refreshes the Claude Code plugin, the pi things extension and
+the Codex integration through `scripts/install-harnesses`, only for agents on
+PATH. It names absent agents and skips their integration files. Available
+agents' command errors stop the task. The installer compiles this machine's
+executable with `--production` and renames it over `<bin>/things`. It accepts
+an explicit isolated bin path for scratch verification and refuses a symlink
+or an unrelated `things`.
 
-`service.ts` is the supervisor command. `service install` writes
-`~/Library/LaunchAgents/dev.things.serve.plist`, whose `ProgramArguments` are
-the executable's own path (`process.execPath`) and `serve`, with `RunAtLoad`,
-`KeepAlive` and `~/Library/Logs/things-serve.log` for both streams. It sets
-`THINGS_DIR` and `THINGS_WEB_PORT` in the plist only when the store or port
-differs from the defaults. It then boots out the label from `gui/<uid>` when
-`launchctl print` finds it loaded, and bootstraps the plist. `service
-uninstall` boots it out the same way and removes the plist. Both refuse outside
-production and off macOS. Tests pass the host (platform, environment, path,
-home, uid, launchctl runner) in, so they run against a scratch home with
-launchctl calls recorded.
+Run `things serve` under a supervisor of your choice to keep a local server
+running. Restart the supervised process after updating the executable.
 
 ## Backups and recovery
 

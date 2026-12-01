@@ -94,13 +94,15 @@ exec bun packages/cli/scripts/compile.ts "$@"
 """
 
 [tasks."test:compiled"]
-description = "Compile this machine's executable into dist/release and run the black-box MCP suite against it"
+description = "Compile this machine's executable into a temporary directory and run the black-box MCP suite against it"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 target="$(node -p 'process.platform + "-" + process.arch')"
-mise run compile -- --out dist/release "$target"
-THINGS_TEST_SERVER="$PWD/dist/release/$target/things" mise run test:mcp
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+mise run compile -- --out "$out" "$target"
+THINGS_TEST_SERVER="$out/$target/things" mise run test:mcp
 """
 
 [tasks.web-test]
@@ -189,25 +191,17 @@ description = "Full check: lint + test"
 depends = ["lint", "test", "harness:pi-subagents:check"]
 
 [tasks.binstall]
-description = "Install this machine's compiled CLI as ~/bin/things and restart the dev.things.serve LaunchAgent"
+description = "Install this machine's compiled CLI as ~/bin/things"
 depends = ["web-build"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 branch="$(git branch --show-current)"
 if [ "$branch" != "main" ]; then
-  echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things every worktree, session and the dev.things.serve LaunchAgent run, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch bin dir." >&2
+  echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things used by worktrees and sessions, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch bin dir." >&2
   exit 1
 fi
 scripts/install-cli "$HOME/bin"
-# A running server keeps the executable it started with until it restarts.
-# Restart the dev.things.serve LaunchAgent, when one is loaded, onto the new
-# install.
-agent="gui/$(id -u)/dev.things.serve"
-if launchctl print "$agent" >/dev/null 2>&1; then
-  launchctl kickstart -k "$agent"
-  echo "restarted $agent"
-fi
 """
 
 [tasks."serve-dev"]

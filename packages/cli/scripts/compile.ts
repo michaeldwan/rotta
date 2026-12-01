@@ -35,6 +35,7 @@ interface Bun {
     compile: { target: string; outfile: string; autoloadDotenv: boolean; autoloadBunfig: boolean };
     format: "esm";
     bytecode: boolean;
+    banner: string;
     plugins: ReturnType<typeof embedPlugins>;
   }): Promise<{ success: boolean; logs: ReadonlyArray<unknown> }>;
 }
@@ -108,6 +109,8 @@ for (const target of chosen) {
     },
     format: "esm",
     bytecode: true,
+    // scripts/install-cli identifies standalone builds by this marker.
+    banner: "// things standalone executable",
     plugins: embedPlugins({ webAssets, build, environment }),
   });
   if (!result.success) {

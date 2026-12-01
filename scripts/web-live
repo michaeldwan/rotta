@@ -51,19 +51,13 @@ if [[ -n "$ui_pid" ]]; then
 	exit 1
 fi
 
-# This script never starts, stops or replaces a live-store server, and that is
-# the design rather than an omission. The live server is the one your agents'
-# MCP URLs point at, kept running by its supervisor (the dev.things.serve
-# LaunchAgent). Every version of "manage it from here" first has to answer "is
-# this one mine"; an earlier version answered that by inspecting the process,
-# got it wrong once, and killed the running dashboard. So the loop reads the
-# server's lock, uses what it finds, and contains no kill at all.
+# Use the running server named in the store lock. Its supervisor manages it.
 api_pid="$(lock_field pid)"
 port="$(lock_field port)"
 if [[ -z "$api_pid" ]] || [[ "$api_pid" -le 0 ]] || ! kill -0 "$api_pid" 2>/dev/null ||
 	[[ -z "$port" ]] || ! answers "$port"; then
 	echo "web-live: no TS server is serving the live store ($store): its server.lock names no running server that answers /_/version." >&2
-	echo "web-live: start the installed server the way it is always run (launchctl kickstart gui/$(id -u)/dev.things.serve), then rerun." >&2
+	echo "web-live: run 'things serve' under your supervisor, then rerun." >&2
 	exit 1
 fi
 echo "web-live: using the live-store server already running (pid $api_pid, port $port)" >&2

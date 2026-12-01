@@ -1,9 +1,8 @@
 // What a compiled things does beyond serving MCP, run only against the one
 // THINGS_TEST_SERVER names: the dashboard it carries, backups on bun's SQLite,
-// a project's rows read and loaded by push and pull, and service install
-// naming its own path.
+// a project's rows read and loaded by push and pull, and store defaults.
 import { existsSync, readdirSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -142,28 +141,24 @@ describe.skipIf(compiled === undefined)("a compiled things", () => {
     }
   });
 
-  // A production build, such as a release, installs the LaunchAgent; a
-  // development build refuses. A fake launchctl stands in for launchd.
-  test.skipIf(process.platform !== "darwin")(
-    "installs a service that runs it, or refuses as a development build",
-    async () => {
-      const home = await mkdtemp(join(tmpdir(), "things-service-home-"));
-      scratch.push(home);
-      const fake = join(home, "launchctl");
-      await writeFile(fake, '#!/bin/sh\n[ "$1" = print ] && exit 113\nexit 0\n');
-      await chmod(fake, 0o755);
-      const env = { HOME: home, PATH: `${home}:${process.env["PATH"] ?? ""}` };
+  test("uses THINGS_DIR as the default store only in production", async () => {
+    // Serve uses a scratch store, so meta marks it as live only in production.
+    const response = await fetch(new URL(`/${server.project}/-/api/meta`, server.url));
+    expect(response.status).toBe(200);
+    const { store } = (await response.json()) as { store: { live: boolean } };
 
-      const result = await things(["service", "install", "--dir", server.store], home, env);
-      if (result.code !== 0) {
-        expect(result.stderr).toContain("runs in development, so it manages no service");
-        return;
-      }
-      const plist = await readFile(
-        join(home, "Library", "LaunchAgents", "dev.things.serve.plist"),
-        "utf8",
-      );
-      expect(plist).toContain(`<string>${compiled}</string>`);
-    },
-  );
+    const dir = await mkdtemp(join(tmpdir(), "things-compiled-default-"));
+    scratch.push(dir);
+    const backups = join(dir, "backups", "example");
+    await mkdir(backups, { recursive: true });
+    const backup = join(backups, "things-20260101T000000Z-manual.db");
+    await writeFile(backup, "");
+
+    // With no project argument, list reads only backup files, including when
+    // a development build resolves to its checkout's store.
+    const result = await things(["backup", "list"], dir, { HOME: dir, THINGS_DIR: dir });
+    expect(result.code, result.stderr).toBe(0);
+    if (store.live) expect(result.stdout).toContain(backup);
+    else expect(result.stdout).not.toContain(backup);
+  });
 });

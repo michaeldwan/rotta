@@ -6,8 +6,7 @@
 #
 # packages/cli/scripts/compile.ts --production builds it, which needs the
 # dashboard built (mise run web-build). As production, it serves THINGS_DIR, or
-# ~/.config/things, by default, and its `things service install` puts its own
-# path in the LaunchAgent. It replaces <bin dir>/things by renaming over it, so
+# ~/.config/things, by default. It replaces <bin dir>/things by renaming over it, so
 # a running server keeps the executable it started with until it restarts. An
 # existing <bin dir>/things must be an earlier install, not a symlink or an
 # unrelated file. `mise run binstall` runs this for ~/bin, on main only.
@@ -22,10 +21,10 @@ mkdir -p "$1"
 bin="$(cd "$1" && pwd)"
 target="$bin/things"
 
-# A compiled things holds its LaunchAgent's label as a string. Before the CLI
-# was compiled, this script wrote a shell launcher carrying a marker line.
+# compile.ts embeds the standalone marker. Older executables carry the
+# former service label, and shell launchers have their own marker line.
 earlier_install() {
-  LC_ALL=C grep -aqF 'dev.things.serve' "$target" ||
+  LC_ALL=C grep -aqF -e '// things standalone executable' -e 'dev.things.serve' "$target" ||
     grep -qxF '# things launcher, written by scripts/install-cli' "$target"
 }
 if [[ -L "$target" ]] || { [[ -e "$target" ]] && { [[ ! -f "$target" ]] || ! earlier_install; }; }; then

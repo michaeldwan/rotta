@@ -112,9 +112,8 @@ export const runCommand = (
  * The generator that runs `command` on each summary's prompt (`config.json`'s
  * `summaries.command`), named by the command as JSON. The command runs in
  * `cwd`, created if missing, rather than the server's working directory.
- * Under launchd that is `/`, and Claude Code run there treats the whole disk
- * as its project; its reads under the home directory raised macOS privacy
- * prompts, for Photos, Downloads and so on, which macOS attributes to things.
+ * If the server starts in `/`, Claude Code would otherwise treat the whole
+ * disk as its project, which can trigger macOS privacy prompts.
  */
 export const layerSummaryCommand = (command: readonly [string, ...Array<string>], cwd: string) =>
   Layer.succeed(SummaryGenerator, {

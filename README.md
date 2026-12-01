@@ -168,10 +168,10 @@ setup-git` makes git use the same login, which Claude Code and pi need to
 clone the repo over HTTPS. Claude Code can use an SSH key for github.com
 instead.
 
-### The server
+### The CLI
 
 ```sh
-mise use -g --postinstall "things service install" github:michaeldwan/things
+mise use -g github:michaeldwan/things
 ```
 
 This installs the newest release for your platform and adds the tool to
@@ -179,44 +179,22 @@ This installs the newest release for your platform and adds the tool to
 
 ```toml
 [tools]
-"github:michaeldwan/things" = { version = "latest", postinstall = "things service install" }
+"github:michaeldwan/things" = "latest"
 ```
 
-mise runs the `postinstall` hook after each fresh install, with the new
-version's `things` first on PATH. The first install registers the server with
-launchd, and `mise upgrade github:michaeldwan/things` installs the next
-release and re-registers the server on the new binary. `latest` skips
-prereleases. On Linux, leave out `--postinstall` and run `things serve` under
-your system's supervisor.
+`mise upgrade github:michaeldwan/things` installs the next release.
+`latest` skips prereleases.
 
 ### Keeping the server running
 
-Agents reach `things serve` on port 7720, so something has to keep it running.
-On macOS, that's `things service install` -- the hook above runs it, and you
-can run it yourself:
+Run `things serve` in the foreground under a supervisor of your choice.
+Restart the server through your supervisor after updating the executable.
 
-```sh
-things service install
-```
-
-It writes `~/Library/LaunchAgents/dev.things.serve.plist` and loads it, so
-launchd starts `things serve` at login and restarts it if it exits. The agent
-runs the `things` binary you ran the command with and logs to
-`~/Library/Logs/things-serve.log`. `http://127.0.0.1:7720/` then lists the
-store's projects, and the log says where it's serving. The store directory is
-created on first start.
-
-The agent serves the store and port `things serve` would use in the shell you
-ran the command from: `--dir`, else `THINGS_DIR`, else `~/.config/things`, and
-`THINGS_WEB_PORT`, else 7720. To change either, run `things service install`
-again with the new setting; it replaces the loaded agent, including one written
-by hand under the same label. The postinstall hook runs it in the shell you
-run mise from, so an upgrade uses that shell's `THINGS_DIR` and
-`THINGS_WEB_PORT`. `things service uninstall` stops the server and
-removes the agent, leaving the store and the log alone.
-
-Under another supervisor, run the installed `things serve` in the foreground
-and restart it after an update.
+The store defaults to `THINGS_DIR`, then `~/.config/things`. Pass
+`--dir <store>` to override it. The server creates the store on first start.
+Set `THINGS_WEB_PORT` to override port 7720. At the default port,
+`http://127.0.0.1:7720/` lists the store's projects and
+`http://127.0.0.1:7720/mcp` serves agents.
 
 ### Claude Code
 
@@ -373,10 +351,8 @@ default; its version reads `dev <commit> <time>`. Dependencies install through
 mise with the frozen lockfile. The installer refuses an unrelated existing
 `~/bin/things` or a symlink -- it doesn't move it to a fallback name.
 
-binstall restarts a loaded `dev.things.serve` agent onto the new install, but
-doesn't change which binary the agent runs. Run `~/bin/things service install`
-once to move the agent from a release install to the checkout install, and
-`things service install` from the release to move it back.
+To serve from the checkout install, run `~/bin/things serve` under your
+supervisor. Restart the supervised process after reinstalling.
 
 dogfood points the `things` marketplace at the checkout, replacing a GitHub
 one, and installs pi from `harness/pi` in place, so pi edits reach the next
@@ -450,8 +426,8 @@ MCP refresh grants last 30 days and slide while used. Stand-up steps are in the
 `things pull` copy a project between this store and a hosted server; see
 [Copying a project to or from a hosted server](#copying-a-project-to-or-from-a-hosted-server).
 
-The supported commands are `serve`, `service install|uninstall`, `dash`,
-`backup create|list|prune`, `push`, `pull`, `alias`, `unalias`,
+The supported commands are `serve`, `dash`, `backup create|list|prune`,
+`push`, `pull`, `alias`, `unalias`,
 `--help` and `--version`. Agents use MCP for graph operations and prime; there
 are no CLI `new`, `ready`, `show`, `init` or `prime` commands.
 
@@ -608,10 +584,10 @@ each summary while it matches the thing's title, body and goal outcomes: on
 `list`, `tree` and `ready` rows, ancestors in `show`, edge entries, and in the
 dashboard's detail pane. Otherwise `summary` is null. Without the command,
 nothing is generated, and only summaries already stored and current are sent.
-`serve` reads it at startup, and launchd's PATH lacks mise installs, so
-give the program as an absolute path. The command runs in the store's empty
-`summary-command/` directory, so Claude Code doesn't take the server's working
-directory, `/` under launchd, as its project and set off macOS privacy prompts. The flags above keep each run to a few
+`serve` reads it at startup. Use an absolute path to the program if it is
+outside the server's PATH. The command runs in the store's empty
+`summary-command/` directory. This keeps Claude Code's project scope away
+from the server's working directory. The flags above keep each run to a few
 seconds and out of Claude's session history: without them Claude Code thinks
 first, loads its own prompt and tools, and saves every run as a session.
 Sonnet rather than Haiku: checked against the source text, Haiku's summaries
