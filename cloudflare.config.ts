@@ -1,7 +1,7 @@
 // Primary Worker configuration. Local wrappers select dev/test explicitly;
 // deployment values never select a mode or turn on account-backed bindings.
 import { fileURLToPath, URL } from "node:url";
-import { bindings, defineConfig, exports } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadSettings, namesByEmail, onWorkersDev } from "./packages/worker/scripts/settings.ts";
 
 export const summaryModel = "@cf/zai-org/glm-5.3-flash";
@@ -45,6 +45,7 @@ export default defineConfig({
         GITHUB_CLIENT_ID: bindings.text(settings?.githubClientId ?? ""),
         OAUTH_ORIGIN: bindings.text(settings ? `https://${settings.domain}` : ""),
         OAUTH_KV: bindings.kv(),
+        BACKUPS: bindings.r2(),
         ...(hosted
           ? {
               GITHUB_CLIENT_SECRET: bindings.secret(),
@@ -56,6 +57,7 @@ export default defineConfig({
         THINGS_CONFIG: bindings.text("{}"),
         ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(summaryModel) } : {}),
       },
+      triggers: [triggers.scheduled({ schedule: "0 3 * * *" })],
       domains: settings === undefined || onWorkersDev(settings) ? [] : [settings.domain],
       workersDev: settings !== undefined && onWorkersDev(settings),
       previewUrls: false,

@@ -120,12 +120,16 @@ in your shell history. Both secrets stay set across deploys.
 
 ### 5. Deploy
 
+For your first deploy or first upgrade with hosted backups, enable R2 on
+your Cloudflare account. [R2 setup](https://developers.cloudflare.com/r2/get-started/#before-you-begin)
+
 ```sh
 mise run worker-deploy
 ```
 
 This builds the dashboard and deploys the Worker from this checkout. The first
-deploy also creates the storage the sign-in server needs. Open
+deploy also creates the storage the sign-in server needs. The deploy provisions
+the `BACKUPS` bucket binding and installs the nightly schedule. Open
 `https://<hostname>/` and sign in.
 
 ## Connect
@@ -228,6 +232,110 @@ backup as a local store restores any backup: see
 - **Replace `COOKIE_SECRET`:** run its command from step 4. Every dashboard
   session ends; agents stay signed in.
 - **Summaries** run on Workers AI in your Cloudflare account.
+
+## Hosted backups and recovery
+
+Every day at 03:00 UTC the Worker saves each project's rows and the directory
+to its private R2 bucket. The project files use the same JSON snapshot format as
+project transfer, including ID counters and sequences. The directory file holds
+the users, projects and aliases. Each database is read in its own transaction.
+Keep a copy of your deployment settings and secrets separately.
+
+The nightly run deletes backup objects that are at least 30 days old, including
+copies saved before a migration or restore. It logs each failure and goes on to
+the next project. Check the Worker's **Observability** tab for the scheduled run
+and **Bindings → BACKUPS** for its bucket. [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
+
+### Restore a project from R2
+
+In the bucket, choose an object under `backups/projects/` for the project you
+want to restore. Copy its full key. Use the registered project name, including
+its original case, when invoking the restore. The key encodes slashes in that
+name as `%2F`. A key ending in `-prerestore-<uuid>.json` holds the rows from
+before an earlier restore.
+
+Restoring requires access to manage Workers in the Cloudflare account. The
+restore method is on the `BackupAdmin` service entrypoint. To call it, use a
+temporary Worker on your machine with a remote service binding to the deployed
+Worker. [Service bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/#named-entrypoints)
+
+Create `wrangler.jsonc` and `restore.js` in a temporary directory. Set `service`
+to your `THINGS_WORKER_NAME`.
+
+```json
+{
+  "name": "things-restore-console",
+  "main": "restore.js",
+  "compatibility_date": "2026-08-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "BACKUP_ADMIN",
+      "service": "<worker-name>",
+      "entrypoint": "BackupAdmin",
+      "remote": true
+    }
+  ]
+}
+```
+
+```js
+export default {
+  async fetch(request, env) {
+    if (
+      request.url !== "http://127.0.0.1:8788/restore" ||
+      request.method !== "POST" ||
+      request.headers.get("content-type") !== "application/json"
+    ) {
+      return new Response(null, { status: 404 });
+    }
+    const { project, key } = await request.json();
+    const result = await env.BACKUP_ADMIN.restoreProject(project, key);
+    return Response.json(result, { status: result.refused?.status ?? 200 });
+  },
+};
+```
+
+From the repository root, start the temporary Worker. Sign in with
+`pnpm exec wrangler login` if needed. The Worker listens on loopback. Its
+binding calls the deployed Worker and can change the selected hosted project.
+[Remote bindings](https://developers.cloudflare.com/workers/local-development/#remote-bindings)
+
+```sh
+pnpm exec wrangler dev -c /path/to/temp/wrangler.jsonc --ip 127.0.0.1 --port 8788
+```
+
+In another terminal, pass the project name and exact object key:
+
+```sh
+curl --fail-with-body http://127.0.0.1:8788/restore \
+  --json '{"project":"<project>","key":"<full object key>"}'
+```
+
+The response's `saved` field is the R2 key of the rows the restore replaced.
+Use that key with the same procedure to undo a restore. The destination must
+already exist, and a backup from a different schema is refused with both
+migration lists. If the project changes between the save and the replacement,
+the restore refuses. Verify the rows on the dashboard and stop the temporary
+Worker with Ctrl-C. For a restore drill, use a throwaway project with a nightly
+backup and change one thing before restoring it. Check that the dashboard shows
+the earlier value and that the new `saved` object exists in R2.
+
+### Recover from a migration
+
+Before applying a pending migration to an existing project or directory, the
+Worker saves the old rows in R2. A failed save stops the migration. Restoring
+those rows requires a database at the matching migrations. The directory
+snapshots under `backups/directory/` are available for inspection. Use
+Cloudflare recovery to roll back the directory.
+
+Cloudflare also provides point-in-time recovery for each SQLite Durable Object.
+It covers that object's SQL and key-value storage for the past 30 days. A
+recovery schedules the restore to a bookmark on the object's next restart and
+returns a bookmark that can undo it. Use a compatible Worker build when
+recovering to before a migration. Cloudflare's PITR API is available on deployed
+objects. [SQLite Durable Object PITR](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
 
 ## How sign-in works
 

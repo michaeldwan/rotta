@@ -57,7 +57,7 @@ export interface Snapshot {
    * them leaves each sequence at the highest id loaded.
    */
   readonly sequences?: ReadonlyArray<SnapshotSequence>;
-  /** Each project table's rows, by table name, in primary key order. */
+  /** Each included table's rows, by table name, in primary key order. */
   readonly tables: Readonly<Record<string, SnapshotTable>>;
 }
 
@@ -116,18 +116,18 @@ const tableNames = Effect.gen(function* () {
  * One table's columns and rows, in primary key order so the same rows always
  * read the same. Every host's `SqlClient` returns a BLOB as a `Uint8Array`.
  */
-const readTable = (table: TableName) =>
+const readTable = (table: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const info = yield* sql.unsafe<{ readonly name: string; readonly pk: number }>(
-      `SELECT name, pk FROM pragma_table_info('${table}') ORDER BY cid`,
-    );
+    const info = yield* sql<{ readonly name: string; readonly pk: number }>`
+      SELECT name, pk FROM pragma_table_info(${table}) ORDER BY cid
+    `;
     const key = info
       .filter((column) => column.pk > 0)
       .toSorted((a, b) => a.pk - b.pk)
       .map((column) => quote(column.name));
     const rows = yield* sql.unsafe(
-      `SELECT * FROM ${table} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
+      `SELECT * FROM ${quote(table)} ORDER BY ${key.length > 0 ? key.join(", ") : "rowid"}`,
     ).values;
     return {
       columns: info.map((column) => column.name),
@@ -141,8 +141,8 @@ const readTable = (table: TableName) =>
     } satisfies SnapshotTable;
   });
 
-/** The project tables' sequences, by table name; none in a database without `sqlite_sequence`. */
-const readSequences = (tables: ReadonlyArray<string>) =>
+/** The included tables' sequences, by table name. */
+const readSequences = (tables: ReadonlyArray<string>, included: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     if (!tables.includes("sqlite_sequence")) return [];
     const sql = yield* SqlClient;
@@ -150,7 +150,7 @@ const readSequences = (tables: ReadonlyArray<string>) =>
       SELECT name, seq FROM sqlite_sequence ORDER BY name
     `;
     return rows
-      .filter((row) => isProjectTable(row.name))
+      .filter((row) => included.includes(row.name))
       .map((row): SnapshotSequence => [row.name, row.seq]);
   });
 
@@ -174,46 +174,49 @@ const stateOf = (
 };
 
 /**
- * What both `readSnapshot` and a load's state check read: the database's
- * migrations, sequences and project tables, each table handed to `each` as
- * it is read. Tables that aren't a project's are ignored.
+ * Reads migrations, sequences and the selected tables, handing each table
+ * to `each` as it is read.
  */
-const readDatabase = <A>(each: (table: TableName, data: SnapshotTable | undefined) => A) =>
+const readDatabase = <A>(
+  included: ReadonlyArray<string>,
+  each: (table: string, data: SnapshotTable | undefined) => A,
+) =>
   Effect.gen(function* () {
     const names = yield* tableNames;
     const tables: Array<A> = [];
-    for (const table of snapshotTables) {
+    for (const table of included) {
       tables.push(each(table, names.includes(table) ? yield* readTable(table) : undefined));
     }
     return {
       migrations: yield* recordedMigrations,
-      sequences: yield* readSequences(names),
+      sequences: yield* readSequences(names, included),
       tables,
     };
   });
 
+const readTables = (included: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const { migrations, sequences, tables } = yield* sql.withTransaction(
+      readDatabase(included, (table, data) => [table, data] as const),
+    );
+    return {
+      migrations,
+      sequences,
+      tables: Object.fromEntries(
+        tables.flatMap(([table, data]) => (data === undefined ? [] : [[table, data] as const])),
+      ),
+    } satisfies Snapshot;
+  });
+
 /**
- * Reads a project's database into a snapshot, in one transaction, so the rows
- * are those of one moment. It writes nothing and doesn't migrate: the
- * snapshot's migrations are the ones the database records. It reads the
- * project tables the database has and ignores any other table, so a database
- * that isn't a things project reads without failing, as a snapshot with no
- * tables and whatever migrations it records, usually none: telling a project
- * from another database is the caller's.
+ * Reads the project tables in one transaction, without migrating. A
+ * database without project tables yields an empty table map.
  */
-export const readSnapshot = Effect.gen(function* () {
-  const sql = yield* SqlClient;
-  const { migrations, sequences, tables } = yield* sql.withTransaction(
-    readDatabase((table, data) => [table, data] as const),
-  );
-  return {
-    migrations,
-    sequences,
-    tables: Object.fromEntries(
-      tables.flatMap(([table, data]) => (data === undefined ? [] : [[table, data] as const])),
-    ),
-  } satisfies Snapshot;
-});
+export const readSnapshot = readTables(snapshotTables);
+
+/** The directory's users, projects and aliases, in the project snapshot format. */
+export const readDirectorySnapshot = readTables(["users", "projects", "aliases"]);
 
 /**
  * The state of a snapshot `readSnapshot` returned: a SHA-256, in hex, over
@@ -230,8 +233,9 @@ export const snapshotState = (snapshot: Snapshot): string =>
   );
 
 /** `snapshotState` of the database's rows as they are, hashing each table as it is read. */
-const databaseState = Effect.map(readDatabase(tableDigest), ({ migrations, sequences, tables }) =>
-  stateOf(migrations, sequences, tables),
+const databaseState = Effect.map(
+  readDatabase(snapshotTables, tableDigest),
+  ({ migrations, sequences, tables }) => stateOf(migrations, sequences, tables),
 );
 
 /** A snapshot value as a bound parameter: every host's client binds a `Uint8Array` as a BLOB. */

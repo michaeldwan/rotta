@@ -11,6 +11,7 @@ const worker = (mode: string | undefined) =>
     entrypoint: string;
     compatibilityFlags?: string[];
     exports?: Record<string, unknown>;
+    triggers?: unknown[];
     env: Record<string, { type: string; value?: string }>;
   };
 beforeEach(() => {
@@ -34,6 +35,7 @@ describe("the Worker's config", () => {
       expect(local.env["OAUTH_ORIGIN"]!.value).toBe("");
       expect(JSON.parse(local.env["PEOPLE"]!.value!)).toEqual({});
       expect(local.env["OAUTH_KV"]).toMatchObject({ type: "kv" });
+      expect(local.env["BACKUPS"]).toEqual({ type: "r2" });
       expect(local.env).not.toHaveProperty("GITHUB_CLIENT_SECRET");
       expect(local.env).not.toHaveProperty("COOKIE_SECRET");
       expect(local.env).not.toHaveProperty("AI");
@@ -59,6 +61,8 @@ describe("the Worker's config", () => {
     expect(JSON.parse(example.env["PEOPLE"]!.value!)).toEqual({ "ann@example.com": "ann" });
     expect(example.env["AI"]).toMatchObject({ type: "ai" });
     expect(example.env["SUMMARY_MODEL"]!.value).toBe(summaryModel);
+    expect(example.env["BACKUPS"]).toEqual({ type: "r2" });
+    expect(example.triggers).toEqual([{ type: "scheduled", schedule: "0 3 * * *" }]);
     expect(example.entrypoint).toMatch(/\/packages\/worker\/src\/worker.ts$/);
   });
 
@@ -75,6 +79,7 @@ describe("the Worker's config", () => {
     expect(bootstrap.domains).toEqual([]);
     expect(bootstrap.env).toEqual({});
     expect(bootstrap).not.toHaveProperty("exports");
+    expect(bootstrap).not.toHaveProperty("triggers");
   });
 
   it("has no silent deploy defaults, including direct root cf deploy", () => {

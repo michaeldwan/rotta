@@ -9,7 +9,7 @@ import config, { summaryModel } from "../../cloudflare.config.ts";
 
 // The pool's own wrangler doesn't read cloudflare.config.ts, so its Worker is
 // described to Miniflare here from that file in explicit test mode: its
-// entrypoint, compatibility, text bindings and Durable Objects.
+// entrypoint, compatibility, bindings and Durable Objects.
 // Each Durable Object class is bound under its own name too, for tests that
 // reach one directly (`env.Project`). Workers AI runs only on a Cloudflare
 // account, so AI is bound to a stand-in (test/aiStub.js) that answers without
@@ -44,6 +44,7 @@ export default defineConfig({
         ],
         serviceBindings: { AI: "ai-stub" },
         kvNamespaces: ["OAUTH_KV"],
+        r2Buckets: ["BACKUPS"],
         bindings: {
           ...Object.fromEntries(
             Object.entries(worker.env)

@@ -41,6 +41,7 @@ export { migrations } from "./schema/migrations/index.ts";
 export { syncViews, views, type ViewDefinition } from "./schema/views.ts";
 export {
   loadSnapshot,
+  readDirectorySnapshot,
   readSnapshot,
   SnapshotRefused,
   snapshotState,

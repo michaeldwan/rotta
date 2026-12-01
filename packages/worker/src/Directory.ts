@@ -13,13 +13,23 @@
 // A user is registered by the first request a signed-in person makes, under
 // the name the deployment's people give their email.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { Directory as CoreDirectory } from "@things/core";
+import {
+  Directory as CoreDirectory,
+  readDirectorySnapshot,
+  type SnapshotRefused,
+} from "@things/core";
 import { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "@things/server";
 import { DurableObject, exports } from "cloudflare:workers";
 import { type Context, Effect, Layer, ManagedRuntime } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 import { appHandler, readConfig, version } from "./app.ts";
+import {
+  beforeMigrating,
+  directoryBackupPrefix,
+  saveBackup,
+  scheduledBackupKey,
+} from "./backupStorage.ts";
 import type { Env } from "./env.ts";
 
 /** A refusal the Worker answers with `status` and `{error, code, detail?}`. */
@@ -28,7 +38,10 @@ export interface Refused {
     readonly status: number;
     readonly code: string;
     readonly error: string;
-    readonly detail?: unknown;
+    readonly detail?: {
+      readonly behind: SnapshotRefused["behind"];
+      readonly migrations: ReadonlyArray<ReadonlyArray<string | number>> | undefined;
+    };
   };
 }
 
@@ -36,7 +49,7 @@ export const refused = (
   status: number,
   code: string,
   error: string,
-  detail?: unknown,
+  detail?: Refused["refused"]["detail"],
 ): Refused => ({
   refused: { status, code, error, ...(detail === undefined ? {} : { detail }) },
 });
@@ -76,7 +89,11 @@ export class Directory extends DurableObject<Env> {
       const database = await ManagedRuntime.make(
         SqliteClient.layer({ storage: ctx.storage }),
       ).context();
-      await Effect.runPromise(Effect.provideContext(CoreDirectory.migrate, database));
+      const migrate = CoreDirectory.makeMigrate(CoreDirectory.migrations, {
+        beforeMigrating: () =>
+          beforeMigrating(env.BACKUPS, directoryBackupPrefix, readDirectorySnapshot),
+      });
+      await Effect.runPromise(Effect.provideContext(migrate, database));
       this.#database = database;
     });
   }
@@ -119,6 +136,13 @@ export class Directory extends DurableObject<Env> {
 
   listProjects(): Promise<Outcome<ReadonlyArray<CoreDirectory.DirectoryProject>>> {
     return outcomeOf(this.#directory.listProjects);
+  }
+
+  async backup(time: number): Promise<void> {
+    const snapshot = await Effect.runPromise(
+      Effect.provideContext(readDirectorySnapshot, this.#database),
+    );
+    await saveBackup(this.env.BACKUPS, scheduledBackupKey(directoryBackupPrefix, time), snapshot);
   }
 
   registerProject(

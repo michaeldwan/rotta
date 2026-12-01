@@ -80,6 +80,8 @@ export interface TestServer {
   projects: string[];
   /** The store directory the server serves. */
   store: string;
+  /** Loopback operator Worker for the hosted backup test. */
+  operatorUrl?: string;
   stop(): Promise<void>;
 }
 
@@ -100,6 +102,7 @@ export interface ServerOptions {
   otherProjects?: string[];
   /** `config.json`, such as models and hooks; its `owner` is `testOwner` unless it sets one. */
   config?: Record<string, unknown>;
+  backupOperator?: boolean;
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
@@ -247,10 +250,18 @@ async function startHostedServer(options: ServerOptions): Promise<TestServer> {
           };
           running.add(stop);
         },
+        options.backupOperator
+          ? { port: await freePort(), inspectorPort: await freePort() }
+          : undefined,
       );
       if (!accepting) throw new Error("the test file ended before its server started");
       await createClient(server.url, project).request("server/discover");
-      return { url: server.url, project, projects, store: server.store, stop: stop! };
+      return {
+        ...server,
+        project,
+        projects,
+        stop: stop!,
+      };
     } catch (error) {
       await stop?.();
       // A port freePort found can be taken, by a parallel test file, before

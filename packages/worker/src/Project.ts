@@ -28,7 +28,9 @@ import {
   generateQueuedSummaries,
   IdCounter,
   loadSnapshot,
+  makeMigrate,
   migrate,
+  migrations,
   readSnapshot,
   snapshotState,
   type Snapshot,
@@ -45,6 +47,13 @@ import { DurableObject } from "cloudflare:workers";
 import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { appHandler, failure, readConfig, version } from "./app.ts";
+import {
+  beforeMigrating,
+  projectBackupPrefix,
+  recoveryBackupKey,
+  saveBackup,
+  scheduledBackupKey,
+} from "./backupStorage.ts";
 import { hostedDirectory, refused, type Refused } from "./Directory.ts";
 import type { Env } from "./env.ts";
 import { layerWorkersAiSummaries } from "./summaries.ts";
@@ -164,6 +173,55 @@ export class Project extends DurableObject<Env> {
     );
   }
 
+  async backup(time: number): Promise<void> {
+    const project = this.#project;
+    if (!this.#hasDatabase()) throw new Error(`no database for project ${project}`);
+    // Read what's on disk even if this build can't migrate it.
+    const snapshot = await Effect.runPromise(
+      Effect.provideContext(readSnapshot, await this.#openClient()),
+    );
+    await saveBackup(
+      this.env.BACKUPS,
+      scheduledBackupKey(projectBackupPrefix(project), time),
+      snapshot,
+    );
+  }
+
+  async restoreBackup(key: string): Promise<{ readonly saved: string } | Refused> {
+    const project = this.#project;
+    if (!this.#hasDatabase()) return refused(404, "not_found", `no project ${project} to restore`);
+    const bucket = this.env.BACKUPS;
+    const object = await bucket.get(key);
+    if (object === null) return refused(404, "not_found", `no backup at ${key}`);
+    const snapshot = await object.json<Snapshot>();
+
+    const database = await this.#open();
+    const current = await Effect.runPromise(Effect.provideContext(readSnapshot, database));
+    const saved = recoveryBackupKey(projectBackupPrefix(project), "prerestore");
+    await saveBackup(bucket, saved, current);
+    // A write during the R2 put must refuse the restore, leaving both the
+    // current database and the saved snapshot available.
+    const loaded = await Effect.runPromise(
+      Effect.result(
+        Effect.provideContext(loadSnapshot(snapshot, snapshotState(current)), database),
+      ),
+    );
+    if (loaded._tag === "Failure") {
+      const error = loaded.failure;
+      if (error._tag !== "SnapshotRefused") throw new Error(`restore ${project}`, { cause: error });
+      if (error.reason === "changed") {
+        return refused(
+          409,
+          "changed",
+          `project ${project} changed during the backup; retry the restore`,
+        );
+      }
+      return importRefusal(project, error);
+    }
+    this.#committed();
+    return { saved };
+  }
+
   /**
    * The project's rows as a snapshot, read in one transaction, with their
    * state (`snapshotState`): what a replacing import names to say which rows
@@ -212,10 +270,9 @@ export class Project extends DurableObject<Env> {
         `can't create project ${JSON.stringify(project)}: ${error.message}`,
       );
     }
-    const load = Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      return yield* sql.withTransaction(Effect.andThen(migrate, loadSnapshot(snapshot, replace)));
-    });
+    const load = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      sql.withTransaction(Effect.andThen(this.#migrate, loadSnapshot(snapshot, replace))),
+    );
     try {
       const loaded = await Effect.runPromise(
         Effect.result(Effect.provideContext(load, await this.#openClient())),
@@ -333,6 +390,11 @@ export class Project extends DurableObject<Env> {
     return this.#client;
   }
 
+  readonly #migrate = makeMigrate(migrations, {
+    beforeMigrating: () =>
+      beforeMigrating(this.env.BACKUPS, projectBackupPrefix(this.#project), readSnapshot),
+  });
+
   /**
    * The project's database, migrated, opened once for the object's life:
    * creating it when the project has none, which only a first write does.
@@ -340,7 +402,12 @@ export class Project extends DurableObject<Env> {
   #open(): Promise<Context.Context<Database>> {
     this.#database ??= this.#openClient()
       .then(async (client) => {
-        await Effect.runPromise(Effect.provideContext(migrate, client));
+        await Effect.runPromise(
+          Effect.provideContext(
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(this.#migrate)),
+            client,
+          ),
+        );
         return Context.add(client, CommitListener, {
           committed: Effect.sync(() => this.#committed()),
         });

@@ -94,7 +94,9 @@ import {
 import { directory, hostedDirectory, isRefused, refused, type Refused } from "./Directory.ts";
 import type { Env } from "./env.ts";
 import { failure, json, userHeader, version } from "./app.ts";
+import { backUp } from "./backups.ts";
 
+export { BackupAdmin } from "./backups.ts";
 export { Directory } from "./Directory.ts";
 export { Project } from "./Project.ts";
 
@@ -224,7 +226,7 @@ const handle = async (request: Request, env: Env, email: string): Promise<Respon
     // A name the directory doesn't have is no project: its object isn't asked.
     const project = await resolveProject(name);
     if (project === undefined) return failure(404, "not_found", `no project ${name}`);
-    const exported = await carrying(project, () =>
+    const exported = await carrying(project, async () =>
       exports.Project.getByName(project).exportSnapshot(),
     );
     return isRefused(exported) ? refusal(exported) : json({ project, ...exported });
@@ -260,7 +262,7 @@ const handle = async (request: Request, env: Env, email: string): Promise<Respon
       return failure(400, "validation", `"replace" must be the state an export returned`);
     }
     const project = (await resolveProject(name)) ?? name;
-    const imported = await carrying(project, () =>
+    const imported = await carrying(project, async () =>
       exports.Project.getByName(project).importSnapshot(snapshot, replace),
     );
     return isRefused(imported) ? refusal(imported) : json({ project, imported });
@@ -303,6 +305,7 @@ const browser = async (request: Request, env: Env): Promise<Response> => {
 };
 
 export default {
+  scheduled: (controller, env) => backUp(controller.scheduledTime, env.BACKUPS),
   fetch: async (request, env, ctx) => {
     try {
       const url = new URL(request.url);
