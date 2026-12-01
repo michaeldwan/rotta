@@ -460,7 +460,7 @@ Optional `config.json` in the Node store sets model tiers and prompt hooks:
 
 ```json
 {
-  "owner": "alex",
+  "owner": "md",
   "models": {"standard": "provider/standard-model"},
   "hooks": {"after_task": "Run the project's per-unit review", "after_run": "Review the combined final diff"},
   "harness": {"pi": {"models": {"standard": "provider/pi-standard"}}}

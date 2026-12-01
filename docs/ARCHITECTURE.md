@@ -232,7 +232,7 @@ row for the `Caller`'s actor inside the write that records it.
 Reads turn a reference into an object of the set parts with `actorJson`, so
 tool results and the dashboard API show `created_by`, `updated_by`,
 `claimed_by` and a goal's `stamp_actor` (its latest stamp's `created_by`) as,
-for example, `{"user":"alex","host":"laptop","agent":"claude-code"}`.
+for example, `{"user":"md","host":"laptop","agent":"claude-code"}`.
 `summaries.generated_by` names the summary model, not a writer, and stays text.
 
 Migration 0004 added the table and turned each text writer column into a
@@ -245,7 +245,7 @@ keeps to itself, so it does the same thing on a store migrated later:
 - A bare agent name (`claude-code`, `codex`, `opencode`, `pi`) and the Go
   store's `migration` or `migration_NNN`: that agent.
 - A 26-character ULID the Go store wrote: session.
-- Anything else, such as the store owner a dashboard write recorded (`alex`):
+- Anything else, such as the store owner a dashboard write recorded (`md`):
   user.
 
 There are no scope columns. An actor's `session` is the harness's session, sent
