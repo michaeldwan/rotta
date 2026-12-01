@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Actor, createClient } from "./client.js";
+import { copyExample, exampleHost } from "./example.js";
 import { hosted, hostedUser, inheritedEnv, startHosted } from "./hosted.js";
 
 /**
@@ -92,6 +93,7 @@ export interface TestServer {
  * every request is authenticated as.
  */
 export const testOwner = hosted ? hostedUser : "tester";
+export const usesCliOwner = !hosted && exampleHost === undefined;
 
 /** The actor of an MCP write by `agent` that sends no X-Things-* actor headers. */
 export function agentActor(agent: string): Actor {
@@ -107,11 +109,15 @@ export interface ServerOptions {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
-  return hosted ? startHostedServer(options) : startLocalServer(options);
+  return hosted ? startHostedServer(options) : startNodeServer(options, exampleHost === "node");
 }
 
-/** Starts `things serve` on a fresh store, whichever host the suite runs against. */
-export async function startLocalServer(options: ServerOptions = {}): Promise<TestServer> {
+/** Explicit CLI server for tests that exercise the CLI alongside another host. */
+export function startLocalServer(options: ServerOptions = {}): Promise<TestServer> {
+  return startNodeServer(options, false);
+}
+
+async function startNodeServer(options: ServerOptions, linked: boolean): Promise<TestServer> {
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   const port = await freePort();
@@ -127,11 +133,24 @@ export async function startLocalServer(options: ServerOptions = {}): Promise<Tes
     await mkdir(join(store, "projects"));
     for (const name of projects)
       await writeFile(join(store, "projects", `${name.replaceAll("/", "+")}.db`), "");
-    const child = spawn(command, [...args, "serve", "--dir", store], {
-      cwd: store,
-      env: { ...inheritedEnv(), THINGS_WEB_PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const cwd = linked ? join(store, "app") : store;
+    if (linked) {
+      await mkdir(cwd);
+      await copyExample(cwd);
+    }
+    const child = spawn(
+      linked ? process.execPath : command,
+      linked ? ["server.ts"] : [...args, "serve", "--dir", store],
+      {
+        cwd,
+        env: {
+          ...inheritedEnv(),
+          THINGS_WEB_PORT: String(port),
+          ...(linked ? { THINGS_DIR: store, THINGS_USER: testOwner } : {}),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     let logs = "";
     const log = (chunk: Buffer) => {
       logs = (logs + chunk.toString()).slice(-16_384);

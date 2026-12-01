@@ -1,28 +1,28 @@
 // The suite against the Cloudflare host: with THINGS_TEST_HOST=workers,
-// startServer runs packages/worker under `cf dev` (workerd, in a fresh
-// directory of its own from packages/worker/scripts/devProject.ts, for its
-// local state and variables, and on a free port) instead of the Node CLI.
-// Without a deployed GitHub client ID, loopback requests use DEV_EMAIL,
-// the test user's email in its PEOPLE. The projects that exist from the start,
+// startServer runs the in-repo Worker or the linked example under `cf dev`
+// in a fresh directory for local state and variables, and on a free port.
+// Loopback requests use the dev identity. The projects that exist from the start,
 // an empty database each locally, are created by importing an empty snapshot
 // into each. Tests that read or write the store's files have no hosted
 // counterpart and are skipped (`skipIf(hosted)`).
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { copyExample, exampleHost } from "./example.js";
 
-export const hosted = process.env["THINGS_TEST_HOST"] === "workers";
+const linked = exampleHost === "cloudflare";
+export const hosted = linked || process.env["THINGS_TEST_HOST"] === "workers";
 
 const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
 const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
 
 /** The test user every hosted request is authenticated as. */
-export const hostedUser = "suite";
-const hostedEmail = `${hostedUser}@example.com`;
+const hostedEmail = "suite@example.com";
+export const hostedUser = linked ? hostedEmail : "suite";
 
 /**
  * This process's environment without its THINGS_ variables, for a server or
@@ -81,16 +81,27 @@ export async function startHosted(
 
   // No THINGS_ variable reaches cf dev, THINGS_DEV_AI included, so it binds
   // no Workers AI and touches no Cloudflare account.
-  await promisify(execFile)(process.execPath, [
-    join(worker, "scripts", "devProject.ts"),
-    store,
-    // Each instance its own, or parallel test files collide on the default.
-    "--inspector-port",
-    String(inspectorPort),
-    `DEV_EMAIL=${hostedEmail}`,
-    `PEOPLE=${JSON.stringify({ [hostedEmail]: hostedUser })}`,
-    `THINGS_CONFIG=${JSON.stringify(config)}`,
-  ]);
+  if (linked) {
+    await copyExample(store);
+    await writeFile(join(store, ".dev.vars"), `THINGS_DEV_EMAIL=${hostedEmail}\n`);
+    await writeWranglerConfig(store, inspectorPort);
+    if (Object.keys(config).length > 0) {
+      await appendFile(
+        join(store, "things.ts"),
+        `\nObject.assign(options, { config: ${JSON.stringify(config)} });\n`,
+      );
+    }
+  } else {
+    await promisify(execFile)(process.execPath, [
+      join(worker, "scripts", "devProject.ts"),
+      store,
+      "--inspector-port",
+      String(inspectorPort),
+      `DEV_EMAIL=${hostedEmail}`,
+      `PEOPLE=${JSON.stringify({ [hostedEmail]: hostedUser })}`,
+      `THINGS_CONFIG=${JSON.stringify(config)}`,
+    ]);
+  }
 
   const run = (cwd: string, port: number) => {
     if (stopping !== undefined) throw new Error("the test file ended before its server started");
@@ -126,7 +137,9 @@ async function makeOperator(store: string, inspectorPort: number): Promise<strin
   await mkdir(dir);
   await Promise.all([
     symlink(
-      fileURLToPath(new URL("../../node_modules", import.meta.url)),
+      linked
+        ? join(store, "node_modules")
+        : fileURLToPath(new URL("../../node_modules", import.meta.url)),
       join(dir, "node_modules"),
     ),
     writeFile(
@@ -145,15 +158,16 @@ export default defineConfig({
   }),
 });`,
     ),
-    writeFile(
-      join(dir, "wrangler.config.ts"),
-      `export default { types: { generate: false }, dev: { inspectorPort: ${inspectorPort} } };`,
-    ),
+    writeWranglerConfig(dir, inspectorPort),
     writeFile(
       join(dir, "worker.js"),
       `export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname === "/_/health") return new Response("ok");
+    if (new URL(request.url).pathname === "/_/health") {
+      // An invalid project proves the binding is ready without restoring anything.
+      const result = await env.ADMIN.restoreProject("", "");
+      return new Response(null, { status: result.refused?.code === "validation" ? 204 : 503 });
+    }
     const { project, key } = await request.json();
     return Response.json(await env.ADMIN.restoreProject(project, key));
   },
@@ -163,6 +177,14 @@ export default defineConfig({
   return dir;
 }
 
+function writeWranglerConfig(dir: string, inspectorPort: number): Promise<void> {
+  // Parallel Worker instances each need their own inspector port.
+  return writeFile(
+    join(dir, "wrangler.config.ts"),
+    `export default { types: { generate: false }, dev: { inspectorPort: ${inspectorPort} } };\n`,
+  );
+}
+
 async function startDev(
   cwd: string,
   port: number,
@@ -170,11 +192,14 @@ async function startDev(
   register: (stop: () => Promise<void>) => void,
 ): Promise<string> {
   // Both configs keep every binding local. cf dev defaults to loopback.
-  const child = spawn(cf, ["dev", "--port", String(port)], {
+  const command = linked ? join(cwd, "node_modules", ".bin", "cf") : cf;
+  const args = ["dev", "--port", String(port), ...(linked ? ["--mode", "dev"] : [])];
+  const child = spawn(command, args, {
     cwd,
     env: {
       ...inheritedEnv(),
-      WRANGLER_REGISTRY_PATH: join(store, "registry"),
+      // cf forwards this path to Wrangler and Miniflare.
+      CLOUDFLARE_REGISTRY_PATH: join(store, "registry"),
       WRANGLER_LOG_PATH: join(cwd, "wrangler.log"),
       WRANGLER_SEND_METRICS: "false",
     },
@@ -189,9 +214,12 @@ async function startDev(
   child.stdout.on("data", log);
   child.stderr.on("data", log);
   let ended = false;
-  const closed = new Promise<void>((resolve) =>
-    child.once("close", () => ((ended = true), resolve())),
-  );
+  const closed = new Promise<void>((resolve) => {
+    child.once("error", (error) => {
+      logs += error.message;
+    });
+    child.once("close", () => ((ended = true), resolve()));
+  });
   register(async () => {
     const signal = (name: NodeJS.Signals) => {
       try {
@@ -217,7 +245,9 @@ async function startDev(
     if (ended) throw new Error(`cf dev exited before readiness:\n${logs}`);
     if (Date.now() > deadline) throw new Error(`cf dev wasn't ready within 60 seconds:\n${logs}`);
     try {
-      if ((await fetch(`${base}/_/health`)).ok) return base;
+      const response = await fetch(`${base}/_/health`, { signal: AbortSignal.timeout(1000) });
+      await response.body?.cancel();
+      if (response.ok) return base;
     } catch {
       /* Not listening yet. */
     }

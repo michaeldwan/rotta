@@ -28,8 +28,11 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
   (`test:mcp:hosted`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run harness:pi-subagents:check` typechecks and tests the RPC worker package.
-- `mise run ci` runs lint, test, fmt-check, the RPC worker check and
-  test:compiled, as CI does.
+- `mise run ci` runs the MCP suite against the linked Cloudflare and Node
+  examples, then lint, test, fmt-check, the RPC worker check and test:compiled,
+  as CI does. Each example is installed outside the workspace in a temporary
+  directory. The Cloudflare example runs first so it builds its own assets
+  and embedded prime from a fresh checkout.
 - `mise run check` runs lint, test and the RPC worker check.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in

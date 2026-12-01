@@ -131,6 +131,17 @@ description = "Run the black-box MCP suite against the Cloudflare Worker under c
 depends = ["web-build"]
 run = "THINGS_TEST_HOST=workers pnpm --dir tests/mcp test"
 
+[tasks."test:mcp:example:cloudflare"]
+description = "Install the linked Cloudflare example outside the workspace and run the MCP suite under cf dev"
+# The example's config builds its dependencies, including the dashboard and
+# embedded prime. Keep this ahead of any task that generates them in CI.
+run = "THINGS_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
+
+[tasks."test:mcp:example:node"]
+description = "Install the linked Node example outside the workspace and run the MCP suite"
+depends = ["web-build"]
+run = "THINGS_TEST_HOST=example-node pnpm --dir tests/mcp test"
+
 [tasks."worker-dev"]
 description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, with variables from packages/worker/.dev.vars, e.g. DEV_EMAIL=you@example.com and PEOPLE={\"you@example.com\":\"you\"}, whom every loopback request is. Pass cf dev flags after --, e.g. --port 8788. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to"
 depends = ["web-build"]
@@ -158,15 +169,15 @@ run = "pnpm --recursive run typecheck"
 [tasks.lint]
 description = "Lint (oxlint) and typecheck the TS workspace"
 depends = ["typecheck"]
-run = "pnpm exec oxlint --deny-warnings cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxlint --deny-warnings cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
-run = "pnpm exec oxfmt cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.fmt-check]
 description = "Check the TS workspace's formatting (oxfmt) without writing changes"
-run = "pnpm exec oxfmt --check cloudflare.config.ts wrangler.config.ts packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt --check cloudflare.config.ts wrangler.config.ts examples packages tests/mcp tests/workerd harness/pi"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"
@@ -175,6 +186,8 @@ description = "Run the same validation sequence as CI"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
+mise run test:mcp:example:cloudflare
+mise run test:mcp:example:node
 mise run lint
 mise run --jobs 1 test
 mise run fmt-check
