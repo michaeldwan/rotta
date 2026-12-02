@@ -722,3 +722,156 @@
     padding-top: calc(14px + env(safe-area-inset-top, 0px));
   }
 }
+/* The page's own additions over the mockup's rules: crumbs and outline
+   rows are links, section titles are h2, goal menus are Effect UI Menus,
+   and Markdown can carry tables, quotes and deeper headings. */
+.crumbs .crumb {
+  color: var(--ink2);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.crumbs .crumb:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.crumbs .sp {
+  flex: 1;
+}
+.stl .actor,
+.evh .actor,
+.evn .actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.stl .av,
+.evh .av,
+.evn .av {
+  vertical-align: 0;
+}
+.bar h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.muted {
+  color: var(--ink3);
+  margin: 0;
+}
+.md {
+  overflow-wrap: anywhere;
+}
+.goal .o .md {
+  color: var(--ink);
+  max-width: none;
+  line-height: 1.45;
+}
+.goal .o .md p {
+  margin: 0 0 6px;
+}
+.goal .o .md > :last-child,
+.ckb > :last-child,
+.evt > :last-child {
+  margin-bottom: 0;
+}
+.ckt {
+  font-size: 12px;
+  color: var(--ink3);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ckt:hover {
+  color: var(--ink);
+}
+.ckb {
+  font-size: 13px;
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.ol a.kt {
+  color: inherit;
+  text-decoration: none;
+}
+.olsub.flat {
+  padding-left: 0;
+}
+h3.olsub {
+  margin: 0;
+  font-weight: 400;
+}
+.gpos {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+.gpop {
+  background: var(--raise);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  padding: 5px;
+  min-width: 180px;
+  display: grid;
+  color: var(--ink);
+}
+.gpop [role="menuitem"] {
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  outline: none;
+}
+.gpop [data-highlighted] {
+  background: var(--hover);
+}
+.gpop .ph {
+  font-size: 11px;
+  color: var(--ink3);
+  padding: 4px 9px;
+}
+.md h4 {
+  color: var(--ink);
+  font-size: 14px;
+  margin: 16px 0 6px;
+}
+.md ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+.md li > p {
+  margin: 0 0 4px;
+}
+.md blockquote {
+  margin: 0 0 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line2);
+}
+.md table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.md th,
+.md td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.cm .ctl {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 13px;
+  margin-bottom: 2px;
+}
