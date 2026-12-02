@@ -400,34 +400,11 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
 /** The MCP revisions served, newest first, as `server/discover` lists them. */
 export const protocols = [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] as const;
 
-/** The MCP request headers the guard and the instructions below read, lower case as effect gives them. */
+/** The MCP request headers `answersWithInstructions` reads, lower case as effect gives them. */
 const mcpHeaders = {
-  protocolVersion: "mcp-protocol-version",
   sessionId: "mcp-session-id",
   method: "mcp-method",
 } as const;
-
-/**
- * Refuses, with 400, a request in a 2025-11-25 session that leaves out the
- * `MCP-Protocol-Version` header. The spec has a client send the header on
- * every request after `initialize`; effect from 4.1 accepts a session's
- * request without it, taking the version negotiated at `initialize`.
- */
-const refuseMissingVersion = (request: HttpServerRequest.HttpServerRequest) =>
-  request.headers[mcpHeaders.sessionId] !== undefined &&
-  request.headers[mcpHeaders.protocolVersion] === undefined
-    ? HttpServerResponse.jsonUnsafe(
-        {
-          jsonrpc: "2.0",
-          id: null,
-          error: {
-            code: McpSchema.HEADER_MISMATCH_ERROR_CODE,
-            message: "MCP-Protocol-Version header is required",
-          },
-        },
-        { status: 400 },
-      )
-    : undefined;
 
 /**
  * Whether `request` can be one whose result carries the instructions: a
@@ -483,9 +460,7 @@ const withInstructions = (
  * they describe the project as it is when the client connects, not as it was
  * when the server was built. The effect MCP server reads its options once,
  * when it's built, so the middleware here puts the current instructions into
- * the result of each request that answers with them. It also refuses a
- * 2025-11-25 session's request without an `MCP-Protocol-Version` header
- * (`refuseMissingVersion`).
+ * the result of each request that answers with them.
  */
 export const layerMcp = <E, R>(options: {
   readonly version: string;
@@ -504,8 +479,6 @@ export const layerMcp = <E, R>(options: {
     HttpRouter.middleware(
       (httpEffect) =>
         Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
-          const refused = refuseMissingVersion(request);
-          if (refused !== undefined) return Effect.succeed(refused);
           if (!answersWithInstructions(request)) return httpEffect;
           return Effect.map(httpEffect, (response) =>
             withInstructions(response, options.instructions()),
