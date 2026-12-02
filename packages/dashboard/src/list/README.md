@@ -6,11 +6,22 @@ phone, the whole screen under the tab bar.
 - **Entry point**: `ListPane.ts`, exporting `ListPane` (with its Layers) and
   `ListPaneNoDeps` for tests. App mounts it, keyed by project, with props
   `{ project, view, overlay }`.
-- **Owns**: which things each view holds and in what order (`views.ts`),
-  the rows, groups, row actions, the Plans tree, and `list.css`.
+- **Owns**: which things each view holds, in what groups and order, and
+  the Plans tree (`views.ts`), the rows (`rows.ts`, drawn through `h.lazy`
+  so a selection change rebuilds two rows), the keys (`keys.ts`) and
+  `list.css`.
 - **Shared with the shell**: the sidebar and tab bar count each view with
-  `viewCount` from `views.ts`, so keep its signature. Its count for Ready is
-  this task's to settle (T1310).
+  `viewCount` from `views.ts`, so keep its signature. What `views.ts`
+  derives from a list is kept beside it per list, since the sidebar counts
+  every view on each render.
+- **Ready follows `list`'s frontier**: open things whose own frontier is
+  `ready` and that no live claim holds, as `/_/projects` counts them. The
+  `ready` tool also holds back a thing behind an open blocker further up a
+  `blocks` chain; the view doesn't (T1310).
+- **Not wired yet**: Make a task and Cancel (T, X and the batch bar) say in
+  the header what they would do; the actions task (T1308) wires them.
+  `nextAfter` in `views.ts` gives the row to select once notes leave the
+  list.
 
 ## Reading data
 
