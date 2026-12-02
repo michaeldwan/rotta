@@ -4,49 +4,61 @@ Owned by the overlays task (T1306).
 
 - **Entry point**: `Overlays.ts`, exporting `Overlays`. App mounts it once,
   always, on every page, with props `{ project, overlay }` (`project` is null
-  on the All projects page). Because it is always mounted, its key
-  subscription carries the global keys.
-- **Owns**: the four overlays and the global keys (`keys.ts`), and
-  `overlays.css`.
+  on the All projects page, where only help opens). Because it is always
+  mounted, its key subscription carries the global keys. It draws help
+  itself and mounts the other overlays while they are open, so each starts
+  fresh.
+- **Files**: `Palette.ts` (the palette) over `paletteRows.ts` (its rows,
+  groups and highlighting, as plain functions), `Capture.ts`,
+  `MovePicker.ts`, `keys.ts` (the global keys) and `overlays.css`.
 - **Not here**: the project switcher (the shell's popover,
-  `#shell/ProjectSwitcher`) and the graph (`../graph`). Both are opened by
-  the same kind of shell action, and the P and G keys this task declares
-  send them.
+  `#shell/ProjectSwitcher`) and the graph (`../graph`). The P and G keys
+  this area declares open them through the shell.
 
 ## What is open
 
 The shell keeps it: `props.overlay` (and `h.reads.shell.overlay`), an
 `Overlay` from `#shell/Shell`: `Palette`, `Capture { parent }`,
-`MovePicker { ids }`, `Help`, or another the shell draws. Close with
-`ShellAction.RequestedCloseOverlay()`.
+`MovePicker { ids }`, `Help`, or another the shell draws. Each overlay
+closes with `ShellAction.RequestedCloseOverlay()`.
+
+Every overlay is the kit's `Dialog`: Escape, a press outside and its own
+close or discard ask to close it, and the Dialog gives focus back to what
+had it before the overlay opened. The kit handles Escape in a DOM mount,
+which `TestHost` doesn't run, so a Play closes an overlay another way.
 
 ## Reading data
 
-- The palette's results: the server's search, `api/search`
-  (`SearchResponse` in `#domain/Api`); add a query under `../queries` for
-  it, or filter `ThingList` (`#queries/ThingList`) with `indexThings`.
-- Plans for capture and the move picker: `ThingList` with `indexThings`.
+- The palette's results: `SearchThings` (`#queries/SearchThings`), the
+  server's `api/search`. A blank query returns the things changed most
+  recently; otherwise at most 50 matches and `has_more`. The palette sends
+  `T12` as `12`, and lists what is under the plan being viewed (the root of
+  the open thing's tree, from `ThingList`) first.
+- Plans for capture and the move picker: `ThingList` (`capturePlans`).
 - Help's rows: `keysByGroup()` from `#shell/keymap`, every key every area
-  declared.
+  declared, one row per label and description, with Escape under Anywhere.
 
 ## Asking the shell
 
 Every global key sends a `ShellAction` (`#shell/Shell`):
-`RequestedOpenPalette`, `RequestedOpenCapture({ parent: null })`,
-`RequestedOpenHelp`, `RequestedOpenView({ view })` for 1 to 6 (in the
-order of `views` from `#domain/View`), `RequestedOpenProjectSwitcher`, and
-`RequestedOpenGraph({ id })` around `h.reads.shell.thingId`, or `null`.
-A palette result opens with `RequestedOpenThing({ id })`. Capture and the
-move picker write through the write API (T1302).
+`RequestedOpenPalette` (or `RequestedCloseOverlay` when the palette is
+open), `RequestedOpenCapture({ parent: null })`, `RequestedOpenHelp`,
+`RequestedOpenView({ view })` for 1 to 6 (in the order of `views` from
+`#domain/View`), `RequestedOpenProjectSwitcher`, and
+`RequestedOpenGraph({ id })` around `h.reads.shell.thingId`, or `null`. A
+palette result opens with `RequestedOpenThing({ id })`.
+
+## Writes
+
+Saving a capture and moving notes are the actions task's (T1308). Until
+then `Capture`'s `RequestedSave` checks the draft and `MovePicker`'s
+`ChosePlan` says what the move would do, each in a status line; those two
+handlers are where the writes go.
 
 ## Keys
 
-Declare them in `keys.ts` with `declareKeys("overlays", [...])`. Use
-`scope: "anywhere"` for a key that works with an overlay open (Cmd-K), and
-`whileTyping: true` for one that works in a field. Listen in `Overlays` with
-`keySubscription(OverlayKeys, props.overlay, (id) => message)`.
-
-## Shared pieces
-
-`.scrim` and the tokens are in `../styles.css`; the placeholder's `.dialog`
-and `.dialog-viewport` there can go once this task styles its own.
+Declared in `keys.ts`. The palette's binding (Cmd-K and /) has
+`scope: "anywhere"`, so it also closes the palette and replaces help; over
+capture, the move picker, the project switcher or the graph `Overlays`
+leaves it alone. The others listen with nothing open over the page, and
+none while a field has focus, except Cmd-K.

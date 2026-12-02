@@ -873,39 +873,6 @@ kbd {
   color: var(--on-you);
 }
 
-/* placeholder dialogs until the overlays task styles its own */
-.dialog-viewport {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: start center;
-  padding: 12vh 16px 16px;
-  z-index: 51;
-  pointer-events: none;
-}
-.dialog {
-  pointer-events: auto;
-  width: min(520px, 100%);
-  background: var(--raise);
-  border: 1px solid var(--line2);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  padding: 18px 20px;
-  display: grid;
-  gap: 10px;
-}
-.dialog h2 {
-  margin: 0;
-  font-size: 15px;
-}
-.dialog p {
-  margin: 0;
-  color: var(--ink2);
-}
-.dialog .btn {
-  justify-self: start;
-}
-
 @media (max-width: 1180px) {
   .app {
     grid-template-columns: 200px minmax(0, 360px) minmax(0, 1fr);
