@@ -5,8 +5,8 @@
 // example command. SUMMARY_MODEL (src/config.ts) names the model.
 //
 // The model takes `messages` and `max_tokens` and answers as an OpenAI chat
-// completion (`choices[0].message.content`). It reasons before answering,
-// which spends output tokens, so it's asked to reason less (`modelInputs`).
+// completion (`choices[0].message.content`). Disable reasoning for DeepSeek
+// so the completion budget goes to the summary.
 import { SummaryGenerationError, SummaryGenerator, summaryPrompt } from "@things/core";
 import type { SummarySource } from "@things/core";
 import { Effect, Layer } from "effect";
@@ -22,13 +22,9 @@ export interface TextModels {
  */
 export const summaryMaxTokens = 2048;
 
-/**
- * The inputs, beyond the messages, that turn a model's reasoning down, as
- * @cloudflare/workers-types declares the model's inputs. A model not listed
- * gets none.
- */
-export const modelInputs: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  "@cf/zai-org/glm-5.3-flash": { reasoning_effort: "low" }, // Reasoning can't be turned off.
+/** Model-specific request options for summary generation. */
+const modelInputs: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1017": { reasoning_effort: "none", temperature: 0 },
 };
 
 /** The inputs `model` is run on to summarize `source`. */

@@ -1,4 +1,4 @@
-things tracks this project's notes, tasks, and plans. Load the procedure for planning, building, review, or triage with the `prime` tool.
+things tracks notes, tasks, and plans. Load procedures with `prime`.
 
 ## Tools
 
@@ -25,14 +25,17 @@ a note, `done`, or `canceled`.
 
 {{> claims}}
 
+## Writing things
+
+Lead with the purpose. Use active verbs, familiar words, and one idea per sentence.
+Keep exact technical terms, limits, and exceptions. Cut repeated reasons and discussion history.
+
 ## Project
 
-Every call works in the project named under "Current context"; no tool takes a project. A
-project marked new has no things until its first write; that write's `created_project`
-says so.
+Calls use Current context. Tools take no project argument. A new project starts empty.
+Its first write returns `created_project`.
 
 ## Procedures
 
-`prime` topics: `planning`, `implementing`, `executing`, `goal-verification`,
-`delivery-review`, `triage`, `operating`, and `reference`, the rules for types, edges,
-goals, frontier reasons, and claims.
+`planning`, `implementing`, `executing`, `goal-verification`, `delivery-review`,
+`triage`, `operating`, and `reference`.

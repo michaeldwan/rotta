@@ -74,6 +74,7 @@ export const summaryPrompt = (source: SummarySource): string =>
     "Leave out who asked for it, commit ids, and other items it only relates to.",
     "Leave out anything the content doesn't say.",
     "Reply with only the TLDR: plain text, no heading, preamble or markdown.",
+    "Use short sentences and put one idea in each. Use active verbs and familiar words. Keep established technical terms and exact identifiers when they matter. Omit filler.",
   ].join("\n");
 
 /** A queued summary a pass couldn't generate, and why. */
