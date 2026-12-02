@@ -509,7 +509,7 @@ export class Project extends DurableObject<WorkerEnv> {
       // THINGS_DEV_EMAIL is set only for local development (config.ts
       // refuses it in a deployment), so the dev dashboard's pill doesn't
       // call generated data real.
-      store: { path: project, live: this.env.THINGS_DEV_EMAIL === undefined },
+      store: { path: project, live: !this.env.THINGS_DEV_EMAIL?.trim() },
     });
   }
 }

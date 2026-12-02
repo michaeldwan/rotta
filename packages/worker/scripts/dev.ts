@@ -1,42 +1,56 @@
 #!/usr/bin/env node
 // The local dev loop on the Worker under `cf dev`, behind the mise tasks:
 //
-//   node packages/worker/scripts/dev.ts worker [--port <port>]   mise run worker-dev
-//   node packages/worker/scripts/dev.ts web [--port <port>]      mise run web-dev
-//   node packages/worker/scripts/dev.ts seed [--size small|large] [--seed <n>]   mise run data:seed
-//   node packages/worker/scripts/dev.ts reset [--size small|large] [--seed <n>]  mise run data:reset
+//   node packages/worker/scripts/dev.ts worker [--port <p>] [--size small|large] [--seed <n>]   mise run worker-dev
+//   node packages/worker/scripts/dev.ts web [--port <p>] [--size small|large] [--seed <n>]      mise run web-dev
+//   node packages/worker/scripts/dev.ts seed [--size small|large] [--seed <n>]                  mise run data:seed
+//   node packages/worker/scripts/dev.ts reset [--size small|large] [--seed <n>]                 mise run data:reset
 //
 // `worker` serves packages/worker under `cf dev --mode dev` on loopback,
-// port 8787 by default, and `web` also runs vite on 5173 in front of it, with
-// HMR on packages/dashboard/src. Both generate dev data into a fresh state
-// first, and Ctrl-C stops everything they started.
+// port 8787 by default, and `web` also runs vite on 127.0.0.1:5173 in front
+// of it, with HMR on packages/dashboard/src. Both generate dev data into
+// fresh state first, and Ctrl-C stops everything they started.
 //
 // State is cf dev's own, in packages/worker/.wrangler/state. Every loopback
 // request is the user packages/worker/.dev.vars names in THINGS_DEV_EMAIL;
 // a missing .dev.vars is written with dev@example.com. cloudflare.config.ts
 // binds Workers AI only for THINGS_DEV_AI=1 in this process's environment.
+// THINGS_DEV_WORKER_DIR names another cf project directory than
+// packages/worker, such as one devProject.ts made, for tests.
 //
-// A Worker this script started and couldn't stop (it was killed with
-// SIGKILL, say) is stopped and replaced at the next start rather than
-// reused: it runs that earlier run's code.
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+// One run at a time serves a checkout's state. Each run holds
+// .wrangler/things-dev-server.json, naming itself and the processes it
+// started. A second run refuses while the first is alive. When the first was
+// killed outright, the next run stops what it left running, rather than
+// reusing a Worker that runs that earlier run's code.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  closeSync,
+} from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { generate, projects, sizes, type Size } from "./devData.ts";
+import { generate, projects, renewClaims, sizes, type Generated, type Size } from "./devData.ts";
 
-const worker = fileURLToPath(new URL("..", import.meta.url));
-const root = join(worker, "..", "..");
+const root = fileURLToPath(new URL("../../..", import.meta.url));
+const worker = resolve(
+  process.env["THINGS_DEV_WORKER_DIR"] ?? fileURLToPath(new URL("..", import.meta.url)),
+);
 const dashboard = join(root, "packages", "dashboard");
 const cf = join(root, "node_modules", ".bin", "cf");
 const wranglerDir = join(worker, ".wrangler");
 const state = join(wranglerDir, "state");
 // Inside the state, so clearing the state clears it too.
 const marker = join(state, "things-dev-data.json");
-const serverFile = join(wranglerDir, "things-dev-server.json");
+const recordFile = join(wranglerDir, "things-dev-server.json");
 const devVars = join(worker, ".dev.vars");
 const defaultPort = 8787;
 const vitePort = 5173;
@@ -47,41 +61,37 @@ class Refusal extends Error {}
 
 // ---- arguments ----
 
-const [command, ...rest] = process.argv.slice(2);
+const [command = "", ...rest] = process.argv.slice(2);
 const flags = new Map<string, string>();
-for (let i = 0; i < rest.length; i += 2) flags.set(rest[i]!, rest[i + 1] ?? "");
+const flagError = (() => {
+  const allowed =
+    command === "worker" || command === "web"
+      ? ["--port", "--size", "--seed"]
+      : ["--size", "--seed"];
+  for (let i = 0; i < rest.length; i += 2) {
+    const [flag, value] = [rest[i]!, rest[i + 1]];
+    if (!allowed.includes(flag)) return `${command} takes ${allowed.join(", ")}, not ${flag}`;
+    if (value === undefined || value === "") return `${flag} takes a value`;
+    flags.set(flag, value);
+  }
+  return undefined;
+})();
 const port = Number(flags.get("--port") ?? defaultPort);
 const size = (flags.get("--size") ?? "small") as Size;
 const seed = Number(flags.get("--seed") ?? 1);
 /** Why the arguments are unusable, or undefined. */
 const argumentError = () => {
-  const unknown = [...flags.keys()].find((flag) => !["--port", "--size", "--seed"].includes(flag));
-  if (unknown !== undefined) return `unexpected argument ${JSON.stringify(unknown)}`;
+  if (flagError !== undefined) return flagError;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return "--port takes a port";
   if (!sizes.includes(size)) return `--size takes ${sizes.join(" or ")}`;
   if (!Number.isInteger(seed)) return "--seed takes an integer";
   return undefined;
 };
 
-// ---- the Worker's process ----
+// ---- processes ----
 
-interface ServerRecord {
-  pid: number;
-  port: number;
-}
-
-const readServer = (): ServerRecord | undefined => {
-  try {
-    const record = JSON.parse(readFileSync(serverFile, "utf8")) as Partial<ServerRecord>;
-    return typeof record.pid === "number" && record.pid > 0 && typeof record.port === "number"
-      ? { pid: record.pid, port: record.port }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-const alive = (pid: number) => {
+const alive = (pid: number | undefined): pid is number => {
+  if (pid === undefined || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -90,23 +100,18 @@ const alive = (pid: number) => {
   }
 };
 
-/** Whether `pid` is a `cf dev` this script started from this checkout. */
-const isOurs = (pid: number) => {
+/** Whether `pid` is alive and its command line contains each of `parts`. */
+const runs = (pid: number | undefined, ...parts: string[]): pid is number => {
+  if (!alive(pid)) return false;
   try {
-    const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
-    return command.includes("cf dev --mode dev") && command.includes(root);
+    const line = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    return parts.every((part) => line.includes(part));
   } catch {
     return false;
   }
 };
 
-/** The `cf dev` this checkout's record names, when it's still running. */
-const runningServer = (): ServerRecord | undefined => {
-  const record = readServer();
-  return record !== undefined && alive(record.pid) && isOurs(record.pid) ? record : undefined;
-};
-
-/** Stops a cf dev and the workerd processes in its process group. */
+/** Stops a process group: cf dev and its workerd, or pnpm and its vite. */
 const stopGroup = async (pid: number) => {
   const signal = (name: NodeJS.Signals) => {
     try {
@@ -120,24 +125,153 @@ const stopGroup = async (pid: number) => {
   if (alive(pid)) signal("SIGKILL");
 };
 
-const portFree = (candidate: number) =>
-  new Promise<boolean>((resolve) => {
-    const server = createServer();
-    server.once("error", () => resolve(false));
-    server.listen(candidate, "127.0.0.1", () => server.close(() => resolve(true)));
-  });
+/** Whether nothing listens on `candidate` at either loopback address. */
+const portFree = async (candidate: number) => {
+  for (const host of ["127.0.0.1", "::1"]) {
+    const free = await new Promise<boolean>((done) => {
+      const server = createServer();
+      server.once("error", (error: NodeJS.ErrnoException) =>
+        // A machine without IPv6 has no ::1 to hold the port on.
+        done(error.code === "EADDRNOTAVAIL" || error.code === "EAFNOSUPPORT"),
+      );
+      server.listen(candidate, host, () => server.close(() => done(true)));
+    });
+    if (!free) return false;
+  }
+  return true;
+};
 
 const freePort = () =>
-  new Promise<number>((resolve, reject) => {
+  new Promise<number>((done, fail) => {
     const server = createServer();
-    server.once("error", reject);
+    server.once("error", fail);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       server.close(() =>
-        typeof address === "object" && address !== null ? resolve(address.port) : reject(),
+        typeof address === "object" && address !== null ? done(address.port) : fail(),
       );
     });
   });
+
+// ---- the run's record ----
+
+interface RunRecord {
+  launcher: number;
+  worker?: number;
+  vite?: number;
+  port?: number;
+}
+
+const readRecord = (): RunRecord | undefined => {
+  try {
+    const record = JSON.parse(readFileSync(recordFile, "utf8")) as Partial<RunRecord>;
+    return typeof record.launcher === "number" ? (record as RunRecord) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const isLauncher = (pid: number | undefined) => runs(pid, "scripts/dev.ts");
+
+let held: RunRecord | undefined;
+const writeHeld = () => writeFileSync(recordFile, `${JSON.stringify(held)}\n`);
+
+/**
+ * Takes the record for this run, refusing while another run is alive, after
+ * stopping whatever a run that died left running.
+ */
+const acquire = async () => {
+  mkdirSync(wranglerDir, { recursive: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      closeSync(openSync(recordFile, "wx"));
+      held = { launcher: process.pid };
+      writeHeld();
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const other = readRecord();
+    if (other !== undefined && other.launcher !== process.pid && isLauncher(other.launcher)) {
+      throw new Refusal(
+        `another run (pid ${other.launcher}) is serving ${state}${other.port === undefined ? "" : ` on port ${other.port}`}. Use it, or stop it and rerun.`,
+      );
+    }
+    if (runs(other?.worker, "cf dev --mode dev")) {
+      say(`stopping the Worker a killed run left on port ${other.port} (pid ${other.worker})`);
+      await stopGroup(other.worker);
+    }
+    if (runs(other?.vite, "vite")) {
+      say(`stopping the vite a killed run left (pid ${other.vite})`);
+      await stopGroup(other.vite);
+    }
+    rmSync(recordFile, { force: true });
+  }
+  throw new Refusal(`couldn't take ${recordFile}; another run is starting`);
+};
+
+const release = () => {
+  if (held !== undefined && readRecord()?.launcher === process.pid) {
+    rmSync(recordFile, { force: true });
+  }
+  held = undefined;
+};
+
+// What a signal stops before this process exits: each process this run
+// started. `on`, not `once`: a Ctrl-C under mise arrives twice, from the
+// terminal and forwarded by mise, and the second mustn't end this process
+// before the first has stopped the Worker, which runs in its own process
+// group and so gets neither.
+const cleanups = new Set<() => Promise<void>>();
+let stopping = false;
+const stopAll = () => Promise.all([...cleanups].map((cleanup) => cleanup()));
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(name, () => {
+    stopping = true;
+    void stopAll().then(() => {
+      release();
+      process.exit(0);
+    });
+  });
+}
+
+interface Child {
+  readonly pid: number;
+  /** Settles with a description of how the process ended. */
+  readonly exited: Promise<string>;
+  stop(): Promise<void>;
+}
+
+/** Spawns `file` in its own process group, so stopping it stops its children too. */
+const startGroup = (
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; output: "inherit" | number },
+): Child => {
+  const child: ChildProcess = spawn(file, args, {
+    cwd: options.cwd,
+    env: options.env,
+    detached: true,
+    stdio: ["ignore", options.output, options.output],
+  });
+  const exited = new Promise<string>((done) => {
+    child.once("error", (error) => done(`failed to start: ${error.message}`));
+    child.once("exit", (code, signal) => done(signal ? `stopped by ${signal}` : `exited ${code}`));
+  });
+  if (child.pid === undefined) throw new Error(`${file} didn't start`);
+  const pid = child.pid;
+  let stopped: Promise<void> | undefined;
+  const stop = () =>
+    (stopped ??= (async () => {
+      await stopGroup(pid);
+      await exited;
+      cleanups.delete(stop);
+    })());
+  cleanups.add(stop);
+  return { pid, exited, stop };
+};
+
+// ---- the Worker ----
 
 /** Writes .dev.vars when it's missing; refuses one without THINGS_DEV_EMAIL. */
 const ensureDevVars = () => {
@@ -146,52 +280,30 @@ const ensureDevVars = () => {
     say(`wrote ${devVars}: every loopback request is ${defaultEmail}`);
     return;
   }
-  if (!/^\s*THINGS_DEV_EMAIL\s*=\s*\S/m.test(readFileSync(devVars, "utf8"))) {
+  if (!/^\s*THINGS_DEV_EMAIL\s*=\s*["'`]?[^\s"'`]/m.test(readFileSync(devVars, "utf8"))) {
     throw new Refusal(
       `${devVars} sets no THINGS_DEV_EMAIL, so every request would get a 401. Add THINGS_DEV_EMAIL=${defaultEmail}, or delete the file to have it written.`,
     );
   }
 };
 
-// What a signal stops before this process exits: each Worker and vite
-// started here. `on`, not `once`: a Ctrl-C under mise arrives twice, from the
-// terminal and forwarded by mise, and the second mustn't end this process
-// before the first has stopped the Worker, which runs in its own process
-// group and so gets neither.
-const cleanups = new Set<() => Promise<void>>();
-for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(name, () => {
-    void Promise.all([...cleanups].map((cleanup) => cleanup())).then(() => process.exit(0));
-  });
-}
-
-interface Server {
+interface Server extends Child {
   readonly base: string;
-  readonly child: ChildProcess;
-  stop(): Promise<void>;
 }
 
-/**
- * Starts cf dev on `port` in its own process group, so stopping it stops
- * workerd too. `logFile` takes its output; without one it shares this
- * terminal.
- */
-const startServer = async (serverPort: number, logFile?: string): Promise<Server> => {
+/** Refuses what would stop cf dev serving on `serverPort`, before anything is written. */
+const preflight = async (serverPort: number) => {
   ensureDevVars();
-  const stale = readServer();
-  if (stale !== undefined && alive(stale.pid) && isOurs(stale.pid)) {
-    say(`stopping the Worker an earlier run left on port ${stale.port} (pid ${stale.pid})`);
-    await stopGroup(stale.pid);
-    if (alive(stale.pid)) throw new Refusal(`pid ${stale.pid} didn't stop; stop it and rerun`);
-  }
   if (!(await portFree(serverPort))) {
     throw new Refusal(
       `port ${serverPort} is held by another process. Stop it, or pass --port with a free port.`,
     );
   }
-  await mkdir(wranglerDir, { recursive: true });
-  const output = logFile === undefined ? "inherit" : openSync(logFile, "w");
-  const child = spawn(cf, ["dev", "--mode", "dev", "--port", String(serverPort)], {
+};
+
+/** Starts cf dev on `serverPort`, after preflight. `logFile` takes its output; without one it shares this terminal. */
+const startServer = async (serverPort: number, logFile?: string): Promise<Server> => {
+  const server = startGroup(cf, ["dev", "--mode", "dev", "--port", String(serverPort)], {
     cwd: worker,
     env: {
       ...process.env,
@@ -200,33 +312,25 @@ const startServer = async (serverPort: number, logFile?: string): Promise<Server
       CLOUDFLARE_REGISTRY_PATH: join(wranglerDir, "registry"),
       WRANGLER_SEND_METRICS: "false",
     },
-    detached: true,
-    stdio: ["ignore", output, output],
+    output: logFile === undefined ? "inherit" : openSync(logFile, "w"),
   });
-  const pid = child.pid;
-  if (pid === undefined) throw new Error("cf dev didn't start");
-  writeFileSync(serverFile, `${JSON.stringify({ pid, port: serverPort })}\n`);
-  let stopping: Promise<void> | undefined;
-  const stop = () =>
-    (stopping ??= (async () => {
-      await stopGroup(pid);
-      if (readServer()?.pid === pid) rmSync(serverFile, { force: true });
-      cleanups.delete(stop);
-    })());
-  cleanups.add(stop);
+  held = { ...held!, worker: server.pid, port: serverPort };
+  writeHeld();
   const base = `http://127.0.0.1:${serverPort}`;
-  for (let i = 0; i < 1200; i++) {
-    if (child.exitCode !== null || child.signalCode !== null) break;
+  let ended: string | undefined;
+  void server.exited.then((how) => (ended = how));
+  for (let i = 0; i < 1200 && ended === undefined; i++) {
     try {
-      if ((await fetch(`${base}/_/health`)).ok) return { base, child, stop };
+      if ((await fetch(`${base}/_/health`)).ok) return { ...server, base };
     } catch {
       /* Not listening yet. */
     }
     await delay(100);
   }
-  await stop();
+  await server.stop();
+  const where = logFile === undefined ? "see its output above" : `see ${logFile}`;
   throw new Refusal(
-    `cf dev didn't come up on port ${serverPort}${logFile === undefined ? "; see its output above" : `; see ${logFile}`}`,
+    `cf dev didn't come up on port ${serverPort} (${ended ?? "timed out"}); ${where}`,
   );
 };
 
@@ -236,6 +340,7 @@ interface Marker {
   status: "generating" | "generated";
   size: Size;
   seed: number;
+  claims?: Generated["claims"];
 }
 
 const readMarker = (): Marker | undefined => {
@@ -246,70 +351,83 @@ const readMarker = (): Marker | undefined => {
   }
 };
 
-/** Whether the state holds a project this script didn't generate. */
-const unmarkedProjects = () => {
-  if (readMarker() !== undefined) return false;
-  try {
-    return readdirSync(join(state, "v3", "do", "things-Project")).some(
-      (file) => !file.startsWith("metadata.sqlite"),
-    );
-  } catch {
-    return false;
-  }
+const writeMarker = (value: Marker) => writeFileSync(marker, `${JSON.stringify(value)}\n`);
+
+/**
+ * What the state holds: nothing yet, data this script generated, a
+ * generation that stopped partway, or state it didn't make, which it never
+ * writes into or deletes. Read before cf dev starts, since starting creates
+ * the state directory.
+ */
+const stateKind = (): "fresh" | "generated" | "partial" | "foreign" => {
+  const found = readMarker();
+  if (found?.status === "generated") return "generated";
+  if (found?.status === "generating") return "partial";
+  return existsSync(state) && readdirSync(state).length > 0 ? "foreign" : "fresh";
 };
 
-/** Generates dev data into the Worker at `base` unless the state already has data. */
-const seedInto = async (base: string) => {
-  const existing = readMarker();
-  if (existing?.status === "generated") return;
-  if (existing?.status === "generating") {
-    throw new Refusal(
-      "an earlier generation stopped partway; run mise run data:reset for a clean copy",
-    );
+/**
+ * Gets the state ready to serve before cf dev starts on it, and returns what
+ * to do once it's up: generate into fresh state, or renew generated data's
+ * claims. The "generating" marker goes down first, so a run that stops
+ * partway leaves state the next run recognizes as its own.
+ */
+const prepare = (): ((base: string) => Promise<void>) => {
+  const kind = stateKind();
+  if (kind === "partial") {
+    throw new Refusal("an earlier generation stopped partway; mise run data:reset starts over");
   }
-  if (unmarkedProjects()) {
-    say(`${state} has projects data:seed didn't write; leaving them as they are`);
-    return;
+  if (kind === "foreign") {
+    say(`${state} holds state data:seed didn't write; serving it as it is`);
+    return async () => {};
   }
-  say(`generating ${size} dev data (seed ${seed}) into ${projects.join(", ")}`);
-  const record = (status: Marker["status"]) =>
-    writeFileSync(marker, `${JSON.stringify({ status, size, seed } satisfies Marker)}\n`);
-  record("generating");
-  await generate(base, { size, seed, log: say });
-  record("generated");
+  if (kind === "generated") {
+    return async (base) => {
+      const claims = readMarker()?.claims ?? [];
+      if (claims.length > 0) await renewClaims(base, claims);
+    };
+  }
+  mkdirSync(state, { recursive: true });
+  writeMarker({ status: "generating", size, seed });
+  return async (base) => {
+    say(`generating ${size} dev data (seed ${seed}) into ${projects.join(", ")}`);
+    const generated = await generate(base, { size, seed, log: say });
+    writeMarker({ status: "generated", size, seed, claims: generated.claims });
+  };
 };
 
-/** Seeds through the running Worker, or a temporary one on a free port. */
-const seed_ = async () => {
-  const running = runningServer();
-  if (running !== undefined) return seedInto(`http://127.0.0.1:${running.port}`);
-  if (readMarker()?.status === "generated") {
-    say("dev data already generated; mise run data:reset replaces it");
-    return;
-  }
-  const server = await startServer(await freePort(), join(wranglerDir, "things-dev-seed.log"));
+/** Generates dev data into a temporary Worker on a free port, unless there is some. */
+const seedHeld = async () => {
+  const kind = stateKind();
+  if (kind === "generated")
+    return say("dev data already generated; mise run data:reset replaces it");
+  if (kind === "foreign") return say(`${state} holds state data:seed didn't write; leaving it`);
+  const seedPort = await freePort();
+  await preflight(seedPort);
+  const after = prepare();
+  const server = await startServer(seedPort, join(wranglerDir, "things-dev-seed.log"));
   try {
-    await seedInto(server.base);
+    await after(server.base);
   } finally {
     await server.stop();
   }
 };
 
-const reset = async () => {
-  const running = runningServer();
-  if (running !== undefined) {
+const seedCommand = async () => {
+  await acquire();
+  await seedHeld();
+};
+
+const resetCommand = async () => {
+  await acquire();
+  if (stateKind() === "foreign") {
     throw new Refusal(
-      `a Worker is serving this state on port ${running.port} (pid ${running.pid}); stop web-dev or worker-dev first`,
-    );
-  }
-  if (unmarkedProjects()) {
-    throw new Refusal(
-      `${state} has projects data:seed didn't write. Move it aside (mv ${state} ${state}.old) and rerun.`,
+      `${state} holds state data:seed didn't write. Move it aside (mv ${state} ${state}.old) and rerun.`,
     );
   }
   rmSync(state, { recursive: true, force: true });
   say(`cleared ${state}`);
-  await seed_();
+  await seedHeld();
 };
 
 // ---- serving ----
@@ -320,84 +438,87 @@ const banner = (base: string) => {
   say(`Claude Code: THINGS_MCP_URL=${base}/mcp claude --plugin-dir harness/claude-code`);
 };
 
-/** Starts the Worker on `port` and generates dev data into fresh state. */
-const startSeeded = async (logFile?: string) => {
+/** Starts the Worker on `port` and readies its data. */
+const startReady = async (logFile?: string) => {
+  await preflight(port);
+  const after = prepare();
   const server = await startServer(port, logFile);
-  try {
-    await seedInto(server.base);
-  } catch (error) {
-    await server.stop();
-    throw error;
+  const work = after(server.base).then(() => undefined);
+  const ended = await Promise.race([work, server.exited]);
+  if (ended !== undefined) {
+    work.catch(() => {});
+    throw new Refusal(`cf dev ${ended} while its dev data was readied`);
   }
   banner(server.base);
   return server;
 };
 
-/** Waits for cf dev to exit or a signal to stop it. */
-const exited = (server: Server) =>
-  new Promise<void>((resolve) => server.child.once("exit", () => resolve()));
+/** Waits for the first of `children` to end, then stops the rest; fails unless a signal stopped them. */
+const serveUntilEnd = async (children: Array<[string, Child]>) => {
+  const [name, how] = await Promise.race(
+    children.map(([name, child]) => child.exited.then((how) => [name, how] as const)),
+  );
+  if (stopping) return new Promise<never>(() => {});
+  await stopAll();
+  throw new Refusal(`${name} ${how}`);
+};
 
 const serveWorker = async () => {
-  const server = await startSeeded();
-  await exited(server);
-  say("cf dev exited");
-  await server.stop();
+  await acquire();
+  const server = await startReady();
+  await serveUntilEnd([["cf dev", server]]);
 };
 
 const serveWeb = async () => {
-  // Checked before anything starts, so a second run doesn't stop the first
-  // one's Worker before failing on vite's port.
+  // After acquire, which refuses while another run serves and stops a vite
+  // a killed run left, so what still holds the port is someone else's.
+  await acquire();
   if (!(await portFree(vitePort))) {
-    throw new Refusal(
-      `port ${vitePort} is held, by another web-dev or a vite an interrupted run left behind. Stop it and rerun.`,
-    );
+    throw new Refusal(`port ${vitePort} is held by another process. Stop it and rerun.`);
   }
   const log = join(wranglerDir, "things-dev-server.log");
-  const server = await startSeeded(log);
+  const server = await startReady(log);
   say(`Worker log: ${log}`);
-  say(`vite on http://localhost:${vitePort}: edit packages/dashboard/src and the page updates`);
-  const vite = spawn(
+  say(`vite on http://127.0.0.1:${vitePort}: edit packages/dashboard/src and the page updates`);
+  // Its own process group, like the Worker's, so stopping it stops vite and
+  // not only pnpm. Its stdin is closed: a background group reading the
+  // terminal would be stopped.
+  const vite = startGroup(
     "pnpm",
-    ["exec", "vite", "--open", "--strictPort", "--port", String(vitePort)],
-    {
-      cwd: dashboard,
-      env: { ...process.env, THINGS_WEB_PORT: String(port) },
-      stdio: "inherit",
-    },
+    ["exec", "vite", "--open", "--strictPort", "--host", "127.0.0.1", "--port", String(vitePort)],
+    { cwd: dashboard, env: { ...process.env, THINGS_WEB_PORT: String(port) }, output: "inherit" },
   );
-  const viteExited = new Promise<void>((resolve) => vite.once("exit", () => resolve()));
-  cleanups.add(async () => {
-    if (vite.exitCode === null && vite.signalCode === null) vite.kill("SIGTERM");
-    await viteExited;
-  });
-  const which = await Promise.race([
-    viteExited.then(() => "vite exited"),
-    exited(server).then(() => "cf dev exited"),
+  held = { ...held!, vite: vite.pid };
+  writeHeld();
+  await serveUntilEnd([
+    ["cf dev", server],
+    ["vite", vite],
   ]);
-  say(which);
-  await Promise.all([...cleanups].map((cleanup) => cleanup()));
 };
 
 const commands: Record<string, () => Promise<void>> = {
   worker: serveWorker,
   web: serveWeb,
-  seed: seed_,
-  reset,
+  seed: seedCommand,
+  reset: resetCommand,
 };
 
-const main = commands[command ?? ""];
+const main = commands[command];
 const problem = argumentError();
 if (main === undefined || problem !== undefined) {
   if (problem !== undefined) say(problem);
   process.stderr.write(
-    "usage: dev.ts worker|web [--port <port>] | seed|reset [--size small|large] [--seed <n>]\n",
+    "usage: dev.ts worker|web [--port <port>] [--size small|large] [--seed <n>] | seed|reset [--size small|large] [--seed <n>]\n",
   );
   process.exit(2);
 }
 try {
   await main();
+  release();
   process.exit(0);
 } catch (error) {
+  await stopAll();
+  release();
   if (!(error instanceof Refusal)) throw error;
   say(error.message);
   process.exit(1);

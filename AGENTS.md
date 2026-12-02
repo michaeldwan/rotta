@@ -111,13 +111,15 @@ The dev loop runs the Worker locally under `cf dev`, on loopback only, with
 generated data. No account, backup or live store is involved.
 
 **Editing `packages/dashboard/src`? Use `mise run web-dev`.** It serves the
-Worker on port 8787, as `mise run worker-dev` does, and Vite HMR on port 5173
-in front of it, with the Worker's output in
+Worker on port 8787, as `mise run worker-dev` does, and Vite HMR on
+`127.0.0.1:5173` in front of it, with the Worker's output in
 `packages/worker/.wrangler/things-dev-server.log`. Ctrl-C stops both. `--port`
-after `--` picks another Worker port. A Worker an earlier run left behind is
-stopped and replaced, never reused, since it runs that run's code. Don't
-replace this loop with manual rebuild/restart attempts. Writes from the page and
-through MCP reach an open page live, over the Vite proxy's WebSocket.
+after `--` picks another Worker port. One run at a time serves a checkout's
+state: a second `web-dev`, `worker-dev` or `data:reset` refuses while the first
+is alive. A Worker or Vite a killed run left behind is stopped and replaced,
+never reused, since it runs that run's code. Don't replace this loop with
+manual rebuild/restart attempts. Writes from the page and through MCP reach an
+open page live, over the Vite proxy's WebSocket.
 
 `mise run worker-dev` serves the Worker alone, for MCP sessions. It keeps
 `cf dev`'s state in `packages/worker/.wrangler/state` across restarts. Every
@@ -130,11 +132,12 @@ doesn't fire under `cf dev`.
 Both generate dev data into fresh state before serving, as `mise run data:seed`
 does: the projects `things`, `acme/web` and `inbox`, written through MCP by
 `packages/worker/scripts/devData.ts`. They cover deep nesting, long titles and
-bodies, goals in every state, comments from several agents, every edge type, a
-live claim, and tags. `data:seed` leaves generated data alone and never writes
-into state it didn't generate. `mise run data:reset` clears the state and
-generates again, refusing while a Worker serves it or when the state holds
-projects `data:seed` didn't write. Both take `--size small|large` and
+bodies, goals in every state, comments from several agents, every edge type,
+tags, and a claim, which each start of the loop renews. `data:seed` leaves
+generated data alone and never writes into state it didn't generate, such as
+state from before this loop. `mise run data:reset` clears generated state,
+including projects and things added since, and generates again. It refuses
+state it didn't generate. Both take `--size small|large` and
 `--seed <n>` after `--`; `large` adds enough plans and notes to judge layout and
 density. The same arguments give the same things, ids included.
 

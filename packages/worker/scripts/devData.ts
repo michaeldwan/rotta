@@ -38,7 +38,8 @@ const agents = {
   },
   pi: { client: "pi", model: "claude-sonnet-5-5", host: "devbox", session: "s-pi-1" },
   codex: { client: "codex-mcp-client", model: "gpt-5.5", host: "laptop", session: "s-codex-1" },
-  human: { client: "things-dashboard" },
+  // The agent the dashboard's own writes are recorded as.
+  human: { client: "web" },
 } satisfies Record<string, Agent>;
 
 type Json = Record<string, unknown>;
@@ -357,7 +358,8 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     message: "The queue lands behind a flag.",
     token: done.items[0]!.token,
   });
-  // A live claim, which expires 30 minutes after generation.
+  // A live claim. It expires 30 minutes after its last renewal, so each dev
+  // loop start renews it (renewClaims).
   await as.codex("claim", { ids: [id(banner)] });
   await as.claude("add_comment", { id: id(deep.at(-1)!), body: longBody });
 
@@ -508,7 +510,7 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     tags: ["sync"],
   });
   rest.op("link", { source: newer, target: old, type: "supersedes" });
-  rest.op("link", { source: newer, target: plan, type: "relates_to" });
+  rest.op("link", { source: newer, target: id(plan), type: "relates_to" });
   rest.create({ type: "note", title: "Untagged thought with no body" });
   const restIds = await run(as.codex, rest);
   await as.pi("add_comment", { id: restIds[reviewable]!, body: "Ready for review." });
@@ -528,6 +530,7 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     await run(as.pi, notes);
   }
   log(`things: generated (${size})`);
+  return [{ project, id: id(banner) }];
 };
 
 /** A random plan: goals in a random state, a task tree up to four deep, some closed. */
@@ -618,14 +621,31 @@ const inbox = async (base: string, r: Random, log: (line: string) => void) => {
 /** The projects generate writes, in the order it writes them. */
 export const projects = ["things", "acme/web", "inbox"] as const;
 
+/** What generate wrote that a later run needs: the things it claimed, by project and id. */
+export interface Generated {
+  readonly claims: ReadonlyArray<{ readonly project: string; readonly id: number }>;
+}
+
+/**
+ * Claims `claims` again, as the agent that first did, so the dev data keeps
+ * a claimed thing after the first claim expires. One someone else holds now
+ * is left to them.
+ */
+export const renewClaims = async (base: string, claims: Generated["claims"]): Promise<void> => {
+  for (const { project, id } of claims) {
+    await client(base, project, agents.codex)("claim", { ids: [id] }).catch(() => {});
+  }
+};
+
 /** Writes the dev projects into the Worker at `base`, e.g. http://127.0.0.1:8787. */
-export const generate = async (base: string, options: GenerateOptions): Promise<void> => {
+export const generate = async (base: string, options: GenerateOptions): Promise<Generated> => {
   if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(base)) {
     throw new Error(`dev data goes only to a loopback Worker, not ${base}`);
   }
   const log = options.log ?? (() => {});
   const r = random(options.seed);
-  await thingsProject(base, r, options.size, log);
+  const claims = await thingsProject(base, r, options.size, log);
   await acmeWeb(base, r, log);
   await inbox(base, r, log);
+  return { claims };
 };

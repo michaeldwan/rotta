@@ -11,7 +11,7 @@ const tool = async (origin: string, project: string, name: string, args: object)
 
 it("generates every dev project with goals in each state and a live claim", async () => {
   await withScratchWorker({ vars: ["THINGS_DEV_EMAIL=dev@example.com"] }, async ({ origin }) => {
-    await generate(origin, { size: "small", seed: 1 });
+    const generated = await generate(origin, { size: "small", seed: 1 });
 
     const all = { filter: { status: ["open", "done", "canceled"] }, fields: ["id", "title"] };
     for (const project of projects) {
@@ -30,8 +30,21 @@ it("generates every dev project with goals in each state and a live claim", asyn
       await tool(origin, "things", "show", { ids: [review["id"]], fields: ["goals"] })
     ).items;
     const goals = plan!["goals"] as Array<{ state: string; verdict?: string }>;
-    expect(new Set(goals.map((goal) => goal.verdict ?? "none"))).toEqual(
-      new Set(["none", "approved", "rejected", "achieved", "unmet"]),
-    );
+    // An approved goal edited since reads declared again.
+    expect(goals.map((goal) => [goal.verdict ?? "none", goal.state])).toEqual([
+      ["none", "declared"],
+      ["approved", "approved"],
+      ["rejected", "declared"],
+      ["achieved", "achieved"],
+      ["unmet", "approved"],
+      ["approved", "declared"],
+    ]);
+    const claimed = things.items.find((thing) => thing["claim"] !== undefined)!;
+    expect(generated.claims).toEqual([{ project: "things", id: claimed["id"] }]);
+
+    // Large adds filler plans and notes, with request shapes small never sends.
+    await generate(origin, { size: "large", seed: 2 });
+    const large = await tool(origin, "things", "list", all);
+    expect(large.items.length).toBeGreaterThan(things.items.length + 300);
   });
 });
