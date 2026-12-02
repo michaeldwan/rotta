@@ -289,9 +289,9 @@ describe("the dashboard API", () => {
     assert.notStrictEqual(await version(), afterMcp);
   });
 
-  it("writes a status with compare-and-swap, as the owner alone, and MCP reads it back", async () => {
+  it("writes a status with compare-and-swap, as web and the owner, and MCP reads it back", async () => {
     const note = await mcp("create", { title: "note" });
-    // A dashboard write's actor is its user, whatever X-Things-* headers it carries.
+    // A dashboard write's actor is agent web and its user, whatever X-Things-* headers it carries.
     const written = await postStatus(
       note.id,
       { from: "open", status: "canceled", message: "not needed" },
@@ -301,7 +301,7 @@ describe("the dashboard API", () => {
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
     assert.strictEqual(body.status, "canceled");
-    assert.deepStrictEqual(body.updated_by, { user: "md" });
+    assert.deepStrictEqual(body.updated_by, { user: "md", agent: "web" });
 
     const shown = await mcp("show", { ids: [note.id], fields: ["status", "comments"] });
     assert.strictEqual(shown.items[0].status, "canceled");
@@ -382,7 +382,7 @@ describe("the dashboard API", () => {
     assert.strictEqual(wrongMethod.status, 404);
   });
 
-  it("serves a project whose name has a slash, and records the owner as a write's user", async () => {
+  it("serves a project whose name has a slash, and records web and the owner as a write's actor", async () => {
     const note = await mcp("create", { title: "a demo note" }, "scratch/demo");
     const forest = await getJson("/scratch/demo/-/api/forest");
     assert.include(JSON.stringify(forest), "a demo note");
@@ -398,7 +398,7 @@ describe("the dashboard API", () => {
     );
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
-    assert.deepStrictEqual(body.updated_by, { user: "md" });
+    assert.deepStrictEqual(body.updated_by, { user: "md", agent: "web" });
     // Its things aren't another project's, and a prefix of its name is no project.
     assert.notInclude(JSON.stringify(await getJson("/things/-/api/forest")), "a demo note");
     assert.strictEqual((await get("/scratch/")).status, 404);

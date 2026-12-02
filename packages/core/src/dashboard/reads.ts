@@ -1,47 +1,21 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
-import type { Caller } from "../Caller.ts";
-import type { ThingsError } from "../errors.ts";
-import type { IdCounter } from "../IdCounter.ts";
 import { composeDetails } from "../model/detail.ts";
 import { sortNodes, type ForestNode } from "../model/forest.ts";
-import { thingJson, thingResultJson, type ThingRecord } from "../model/records.ts";
-import {
-  attachDetails,
-  getThing,
-  loadThingRow,
-  thingColumns,
-  toRecord,
-  type ThingRow,
-} from "../model/things.ts";
-import { allFields, project } from "../fields.ts";
-import { writeTransaction } from "../model/transaction.ts";
-import { setStatus } from "../operations/mutations.ts";
+import { thingJson, type ThingRecord } from "../model/records.ts";
+import { attachDetails, getThing, thingColumns, toRecord, type ThingRow } from "../model/things.ts";
 import type { ThingId } from "../ThingId.ts";
 import { Frontier, Status } from "../tools/inputs.ts";
-import type {
-  Forest,
-  Meta,
-  SearchResponse,
-  StatusWriteRequest,
-  StatusWriteResponse,
-  Thing,
-  TreeNode,
-} from "./schema.ts";
-import {
-  parseThingRef,
-  resolveAlias,
-  resolveThingRef,
-  type AmbiguousPrefixError,
-} from "./thingRef.ts";
+import type { Forest, Meta, SearchResponse, Thing, TreeNode } from "./schema.ts";
+import { parseThingRef, resolveAlias, resolveThingRef } from "./thingRef.ts";
 
-// The dashboard's reads and its one write, over a project's database. The
+// The dashboard's reads, over a project's database. The
 // server's /<project>/-/api routes run these and encode the results with
 // the schemas in schema.ts.
 
 /** A SQL failure is a defect here, as in the operations: the host reports it as internal. */
-const orDie = <A, E, R>(program: Effect.Effect<A, E | SqlError, R>) =>
+export const orDie = <A, E, R>(program: Effect.Effect<A, E | SqlError, R>) =>
   program.pipe(Effect.catchIf(isSqlError, (error) => Effect.die(error))) as Effect.Effect<
     A,
     Exclude<E, SqlError>,
@@ -263,58 +237,3 @@ export const vocabulary: Pick<Meta, "statuses" | "frontiers" | "terminal"> = {
   frontiers: Frontier.literals,
   terminal: Status.literals.filter(isTerminal),
 };
-
-/** A status write that lost the race: the thing no longer has the status the client saw. */
-export class StatusConflictError extends Schema.TaggedError<StatusConflictError>()(
-  "StatusConflictError",
-  { expected: Status, current: Status },
-) {
-  get code() {
-    return "conflict" as const;
-  }
-  override get message() {
-    return `status conflict: expected ${this.expected}, but it is ${this.current}`;
-  }
-  get detail(): Record<string, unknown> {
-    return { expected: this.expected, current: this.current };
-  }
-}
-
-/**
- * Changes a thing's status if it still has the status the client saw
- * (`from`), as `close` or `reopen` would change it: a done or canceled needs a message,
- * a close is refused while its gates hold, and a cancel cascades. The check
- * and the write are one transaction.
- */
-export const writeStatus = (
-  ref: string,
-  request: StatusWriteRequest,
-): Effect.Effect<
-  StatusWriteResponse,
-  ThingsError | AmbiguousPrefixError | StatusConflictError,
-  SqlClient | IdCounter | Caller
-> =>
-  Effect.gen(function* () {
-    // One write transaction holds the check and the write, so its
-    // CommitListener runs after the commit, not inside an enclosing one.
-    return yield* orDie(
-      writeTransaction(
-        Effect.gen(function* () {
-          const id = yield* resolveThingRef(ref);
-          const before = yield* loadThingRow(id);
-          if (before.status !== request.from) {
-            return yield* new StatusConflictError({
-              expected: request.from,
-              current: before.status,
-            });
-          }
-          const result = yield* setStatus(id, request.status, request.message);
-          return project(thingResultJson(result), allFields);
-        }),
-      ),
-    );
-  }) as Effect.Effect<
-    StatusWriteResponse,
-    ThingsError | AmbiguousPrefixError | StatusConflictError,
-    SqlClient | IdCounter | Caller
-  >;

@@ -43,7 +43,7 @@ async function parseError(res: Response): Promise<ApiRequestError> {
     const body = (await res.json()) as ApiError;
     if (body?.error) message = body.error;
     if (body?.code) code = body.code;
-    detail = body?.detail;
+    detail = body !== null && "detail" in body ? body.detail : undefined;
   } catch {
     // Non-JSON error body; keep the status line.
   }

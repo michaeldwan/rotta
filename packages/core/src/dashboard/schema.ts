@@ -1,4 +1,16 @@
 import { Schema } from "effect";
+import {
+  ClaimHeldDetail,
+  EdgeDetail,
+  EdgeNotFoundDetail,
+  ForeignNoteParentDetail,
+  GoalsRequirePlanDetail,
+  NotFoundDetail,
+  OpenDescendantsDetail,
+  TaskParentDetail,
+  UnachievedGoalsDetail,
+  ValidationDetail,
+} from "../errors.ts";
 import { Frontier, Status, ThingType } from "../tools/inputs.ts";
 import {
   Actor,
@@ -11,6 +23,7 @@ import {
   EffectEntry,
   FrontierReason,
   Goal,
+  SkippedGoal,
   summaryFields,
   ThingClaim,
   thingFields,
@@ -152,13 +165,72 @@ export type SearchResponse = typeof SearchResponse.Type;
 export const VersionResponse = Schema.Struct({ data_version: Schema.Int });
 export type VersionResponse = typeof VersionResponse.Type;
 
-/** Every failure: `{error, code, detail?}`, the shape the MCP tools refuse with. */
-export const ApiError = Schema.Struct({
-  error: Schema.String,
-  code: Schema.String,
-  detail: optional(Schema.Unknown),
+const failure = <C extends string, D extends Schema.Top | undefined = undefined>(
+  code: C,
+  detail?: D,
+) =>
+  Schema.Struct({
+    error: Schema.String,
+    code: Schema.Literal(code),
+    ...((detail === undefined ? {} : { detail }) as D extends Schema.Top
+      ? { readonly detail: D }
+      : {}),
+  });
+
+/** A failure whose detail is there for some causes of it and not others. */
+const failureMaybe = <C extends string, D extends Schema.Top>(code: C, detail: D) =>
+  Schema.Struct({ error: Schema.String, code: Schema.Literal(code), detail: optional(detail) });
+
+/** The detail of a 409 `conflict`: the status sent as `from`, the one the thing has, and which thing. */
+export const StatusConflictDetail = Schema.Struct({
+  expected: Status,
+  current: Status,
+  /** The thing that no longer has the status sent: set by every write but the status write, which names it in its path. */
+  thing_id: optional(Schema.Int),
 });
+export type StatusConflictDetail = typeof StatusConflictDetail.Type;
+
+/**
+ * Every failure: `{error, code, detail?}`, keyed by `code`. `error` is the
+ * reason to show. A refusal from the core carries the code and message the
+ * MCP tool refusing the same write gives, and its fields in `detail`; the
+ * rest are the API's own: `conflict` (a write that lost a race), `too_large`,
+ * `invalid_json`, `ambiguous_prefix` (an imported id's prefix naming several
+ * things), and the guard's and host's refusals.
+ */
+export const ApiError = Schema.Union([
+  failureMaybe("validation", ValidationDetail),
+  failureMaybe("not_found", Schema.Union([NotFoundDetail, EdgeNotFoundDetail])),
+  failure("cycle", EdgeDetail),
+  failure("duplicate_edge", EdgeDetail),
+  failure("empty_update"),
+  failure("claim_held", ClaimHeldDetail),
+  failure("open_descendants", OpenDescendantsDetail),
+  failure("unachieved_goals", UnachievedGoalsDetail),
+  failure("goals_require_plan", GoalsRequirePlanDetail),
+  failure("task_parent_required", TaskParentDetail),
+  failure("foreign_note_parent", ForeignNoteParentDetail),
+  failure(
+    "ambiguous_prefix",
+    Schema.Struct({
+      prefix: Schema.String,
+      matches: Schema.Array(
+        Schema.Struct({ id: Schema.Int, alias: Schema.String, title: Schema.String }),
+      ),
+      count: Schema.Int,
+    }),
+  ),
+  failure("conflict", StatusConflictDetail),
+  failure("too_large", Schema.Struct({ limit: Schema.Int })),
+  failure("invalid_json"),
+  failure("cross_origin"),
+  failure("unsupported_media_type"),
+  failure("forbidden_host"),
+  failure("unauthorized"),
+  failure("internal"),
+]);
 export type ApiError = typeof ApiError.Type;
+export type ApiErrorCode = ApiError["code"];
 
 /**
  * GET api/meta: the project, the vocabularies the controls offer, the store
@@ -181,7 +253,8 @@ export type Meta = typeof Meta.Type;
 /**
  * POST api/things/{id}/status. `from` is the status the client saw: the write
  * lands only while the thing still has it. `message` is required for done and
- * canceled, and lands as a comment.
+ * canceled, and lands as a comment. Closing a plan moves its open notes to the
+ * inbox, as `CloseRequest` does.
  */
 export const StatusWriteRequest = Schema.Struct({
   status: Status,
@@ -190,17 +263,123 @@ export const StatusWriteRequest = Schema.Struct({
 });
 export type StatusWriteRequest = typeof StatusWriteRequest.Type;
 
-/** The detail of a 409 `conflict`: the status sent as `from`, and the one the thing has. */
-export const StatusConflictDetail = Schema.Struct({ expected: Status, current: Status });
-export type StatusConflictDetail = typeof StatusConflictDetail.Type;
-
-/** The status write's result: the thing after the write, and the write's effects. */
-export const StatusWriteResponse = Schema.Struct({
+/**
+ * A thing after a write, and what else the write changed (`effects`): work a
+ * cancel cascaded to, notes a close moved to the inbox, parents a move
+ * removed.
+ */
+export const WriteResult = Schema.Struct({
   ...thingFields,
   ...detailFields,
   effects: optional(Schema.Array(EffectEntry)),
 });
-export type StatusWriteResponse = typeof StatusWriteResponse.Type;
+export type WriteResult = typeof WriteResult.Type;
+
+/** The status write's result. */
+export const StatusWriteResponse = WriteResult;
+export type StatusWriteResponse = WriteResult;
+
+const ThingId = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
+const NonBlank = Schema.String.pipe(Schema.check(Schema.isPattern(/\S/u)));
+const nonEmpty = <S extends Schema.Top>(item: S) =>
+  Schema.Array(item).pipe(Schema.check(Schema.isMinLength(1)));
+
+/**
+ * A thing a write names, with the status the client saw (`from`): the write
+ * lands only while every thing it names still has the status sent, else it
+ * answers 409 `conflict` and changes nothing.
+ */
+export const SeenThing = Schema.Struct({ id: ThingId, from: Status });
+export type SeenThing = typeof SeenThing.Type;
+
+/** The things a batch write names, each once, in the order it writes them. */
+const SeenThings = nonEmpty(SeenThing);
+
+/**
+ * POST api/move: makes `parent` each thing's only child_of parent, or, for
+ * null, removes every parent, as `move` does. All or nothing.
+ */
+export const MoveRequest = Schema.Struct({ things: SeenThings, parent: Schema.NullOr(ThingId) });
+export type MoveRequest = typeof MoveRequest.Type;
+
+/**
+ * POST api/make-task: changes each thing's type to task, as `update` does,
+ * after moving it under `parent` when one is given. A task needs a plan or
+ * task parent. All or nothing.
+ */
+export const MakeTaskRequest = Schema.Struct({ things: SeenThings, parent: optional(ThingId) });
+export type MakeTaskRequest = typeof MakeTaskRequest.Type;
+
+/**
+ * POST api/close: closes each thing done or canceled with the message, as
+ * `close` does. Closing a plan first takes every open note under it, at any
+ * depth, out of it: each loses its child_of parents inside the plan, so one
+ * with no other parent goes to the inbox. All or nothing.
+ */
+export const CloseRequest = Schema.Struct({
+  things: SeenThings,
+  status: Schema.Literals(["done", "canceled"]),
+  message: NonBlank,
+});
+export type CloseRequest = typeof CloseRequest.Type;
+
+/** POST api/things/{id}/reopen: reopens a closed thing, as `reopen` does. */
+export const ReopenRequest = Schema.Struct({ from: Status, message: optional(Schema.String) });
+export type ReopenRequest = typeof ReopenRequest.Type;
+
+/**
+ * POST api/things/{id}/approve: approves the plan's named goals, or every one
+ * awaiting approval, as `approve_goals` does.
+ */
+export const ApproveRequest = Schema.Struct({
+  from: Status,
+  goals: optional(nonEmpty(ThingId)),
+  reason: optional(Schema.String),
+});
+export type ApproveRequest = typeof ApproveRequest.Type;
+
+/** POST api/things/{id}/comments: adds a comment, as `add_comment` does, answering the `Comment`. */
+export const CommentRequest = Schema.Struct({
+  body: Schema.String,
+  title: optional(Schema.String),
+});
+export type CommentRequest = typeof CommentRequest.Type;
+
+/**
+ * POST api/things/{id}/release: drops the live claim on the thing, whoever
+ * holds it, and records who released it as a comment. The body is `{}`: an
+ * empty Struct would take any value at all.
+ */
+export const ReleaseRequest = Schema.Record(Schema.String, Schema.Never);
+export type ReleaseRequest = typeof ReleaseRequest.Type;
+
+/** POST api/things: creates an open thing, as `create` does; a note when no type is given. */
+export const CreateRequest = Schema.Struct({
+  title: NonBlank,
+  type: optional(ThingType),
+  body: optional(Schema.String),
+  parent: optional(ThingId),
+  subtype: optional(Schema.String),
+});
+export type CreateRequest = typeof CreateRequest.Type;
+
+/** A batch write's result: each thing it names after the write, in the order sent. */
+export const BatchWriteResponse = Schema.Struct({ items: Schema.Array(WriteResult) });
+export type BatchWriteResponse = typeof BatchWriteResponse.Type;
+
+/** The approve write's result: the plan, and the goals it left alone, as approve_goals says. */
+export const ApproveResponse = Schema.Struct({
+  ...WriteResult.fields,
+  skipped: optional(Schema.Array(SkippedGoal)),
+});
+export type ApproveResponse = typeof ApproveResponse.Type;
+
+/** The release's result: the thing, and the claim it dropped; no `released` when none was live. */
+export const ReleaseResponse = Schema.Struct({
+  ...WriteResult.fields,
+  released: optional(ThingClaim),
+});
+export type ReleaseResponse = typeof ReleaseResponse.Type;
 
 /**
  * What needs attention in a project: the open plans that need a person
