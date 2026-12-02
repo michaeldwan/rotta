@@ -11,7 +11,7 @@ import {
   type Store,
   StoreError,
 } from "@things/server";
-import { files } from "@things/web/assets";
+import { files } from "@things/dashboard/assets";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import type { WorkerEnv } from "./env.ts";

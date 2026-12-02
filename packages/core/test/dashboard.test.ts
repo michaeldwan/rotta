@@ -3,20 +3,15 @@ import { Effect, Schema } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
-  Forest,
-  forest,
   ProjectActivity,
   projectActivity,
   search,
   searchLimit,
   SearchResponse,
-  StatusWriteResponse,
   thingDetail,
   Thing,
   ThingList,
   thingList,
-  writeStatus,
-  type TreeNode,
 } from "../src/dashboard/index.ts";
 import {
   expectedFrontier,
@@ -46,61 +41,6 @@ import {
   tick,
   type Json,
 } from "./helpers.ts";
-
-const outline = (nodes: ReadonlyArray<TreeNode>): Array<unknown> =>
-  nodes.map((node) =>
-    node.children === undefined ? node.thing.title : [node.thing.title, outline(node.children)],
-  );
-
-describe("forest", () => {
-  test("nests every root's child_of subtree, in tree's sibling order, and encodes as Forest", () =>
-    Effect.gen(function* () {
-      const plan = yield* approvedPlan("plan");
-      yield* tick;
-      const older = yield* task("older task", plan.id);
-      yield* tick;
-      const newer = yield* task("newer task", plan.id);
-      yield* tick;
-      const note = yield* create("note under older");
-      yield* parent(note.id, older.id);
-      yield* tick;
-      yield* create("loose note");
-      yield* tick;
-      const done = yield* createClosed("done note");
-      yield* run("link", { source: newer.id, target: older.id, type: "blocks" });
-
-      const roots = yield* forest;
-      // Live before closed, plans before notes; under the plan, the open blocker
-      // (newer) moves ahead of the task it blocks.
-      assert.deepStrictEqual(outline(roots), [
-        ["plan", ["newer task", ["older task", ["note under older"]]]],
-        "loose note",
-        "done note",
-      ]);
-      const encoded = (yield* Schema.encodeEffect(Forest)(roots)) as ReadonlyArray<Json>;
-      assert.strictEqual(encoded[0]!.thing.frontier, "blocked");
-      assert.deepStrictEqual(
-        encoded[0]!.children[0].thing.edges.outgoing.blocks.map((e: Json) => e.id),
-        [older.id],
-      );
-      assert.strictEqual(encoded[2]!.thing.id, done.id);
-      assert.notProperty(encoded[2]!, "children");
-    }));
-
-  test("shows a thing under each of its parents", () =>
-    Effect.gen(function* () {
-      const a = yield* create("a");
-      const b = yield* create("b");
-      const shared = yield* create("shared");
-      yield* parent(shared.id, a.id);
-      yield* parent(shared.id, b.id);
-      const roots = yield* forest;
-      assert.deepStrictEqual(outline(roots).toSorted(), [
-        ["a", ["shared"]],
-        ["b", ["shared"]],
-      ]);
-    }));
-});
 
 describe("thingList", () => {
   test("lists every live thing as a row: no body, properties or goal text", () =>
@@ -330,7 +270,7 @@ describe("thingDetail", () => {
       assert.strictEqual(missing.code, "not_found");
     }));
 
-  test("carries a live claim's holder, start and expiry, as the forest does", () =>
+  test("carries a live claim's holder, start and expiry, as the list does", () =>
     Effect.gen(function* () {
       const plan = yield* approvedPlan("plan");
       const step = yield* task("step", plan.id);
@@ -345,10 +285,11 @@ describe("thingDetail", () => {
         claimed_at: held.claimed_at,
         expires_at: held.expires_at,
       });
-      const roots = (yield* Schema.encodeEffect(Forest)(yield* forest)) as ReadonlyArray<Json>;
-      assert.deepStrictEqual(roots[0]!.children[0].thing.claim, detail.claim);
+      const listed = (yield* Schema.encodeEffect(ThingList)(yield* thingList)) as Json;
+      const row = (id: number) => listed.things.find((thing: Json) => thing.id === id);
+      assert.deepStrictEqual(row(step.id).claim, detail.claim);
       // The plan holds no claim of its own.
-      assert.notProperty(roots[0]!.thing, "claim");
+      assert.notProperty(row(plan.id), "claim");
     }));
 });
 
@@ -378,8 +319,6 @@ describe("imported data", () => {
       const pick = (goals: ReadonlyArray<Json>) =>
         goals.map((g) => ({ outcome: g.outcome, verification: g.verification }));
 
-      const roots = (yield* Schema.encodeEffect(Forest)(yield* forest)) as ReadonlyArray<Json>;
-      assert.deepStrictEqual(pick(roots[0]!.thing.goals), expected);
       const detail = (yield* Schema.encodeEffect(Thing)(
         yield* thingDetail(String(plan.id)),
       )) as Json;
@@ -458,40 +397,5 @@ describe("search", () => {
       assert.strictEqual(result.items.length, searchLimit);
       assert.strictEqual(result.items[0]!.title, `thing ${searchLimit}`);
       assert.isTrue(result.has_more);
-    }));
-});
-
-describe("writeStatus", () => {
-  test("changes the status while the thing still has the one the client saw", () =>
-    Effect.gen(function* () {
-      const note = yield* create("note");
-      const result = yield* writeStatus(String(note.id), {
-        from: "open",
-        status: "done",
-        message: "shipped",
-      });
-      const encoded = (yield* Schema.encodeEffect(StatusWriteResponse)(result)) as Json;
-      assert.strictEqual(encoded.status, "done");
-      assert.strictEqual(encoded.title, "note");
-
-      const stale = yield* Effect.flip(
-        writeStatus(String(note.id), { from: "open", status: "canceled", message: "no" }),
-      );
-      assert.strictEqual(stale.code, "conflict");
-      assert.deepStrictEqual(stale.detail, { expected: "open", current: "done" });
-    }));
-
-  test("refuses what update refuses, and writes nothing", () =>
-    Effect.gen(function* () {
-      const note = yield* create("note");
-      const refused = yield* Effect.flip(
-        writeStatus(String(note.id), { from: "open", status: "done" }),
-      );
-      assert.strictEqual(refused.code, "validation");
-      assert.strictEqual((yield* thingDetail(String(note.id))).status, "open");
-      const missing = yield* Effect.flip(
-        writeStatus("999", { from: "open", status: "canceled", message: "no" }),
-      );
-      assert.strictEqual(missing.code, "not_found");
     }));
 });

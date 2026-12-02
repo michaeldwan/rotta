@@ -4,10 +4,9 @@ import { defineConfig } from "vite";
 import { writeAssetsModule } from "./scripts/assetsModule.ts";
 
 // The build goes to dist/site, then into dist/assets.js, the module that
-// `@things/dashboard/assets` names: each built file's bytes by its path, the
-// same shape as `@things/web/assets`. `things serve` serves it in place of the
-// Solid dashboard's build when THINGS_DASHBOARD=effect
-// (packages/cli/src/dashboardAssets.ts): index.html for every page, and the
+// `@things/dashboard/assets` names: each built file's bytes by its path.
+// `things serve` serves it (packages/cli/src/dashboardAssets.ts), as do the
+// compiled executable and the Worker: index.html for every page, and the
 // assets under /_/assets/, in the `_` segment the server keeps for itself.
 //
 // In dev, vite serves the app and proxies the server's own routes — /_/ (the

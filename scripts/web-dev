@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
 # The dashboard's iteration loop, behind `mise run web-dev`. Runs the two halves
 # a dev session needs as one foreground command: a vite dev server for
-# packages/web/src
+# packages/dashboard/src
 # (HMR, so an edit lands in the browser with no rebuild) in front of this
 # worktree's TS server (`things serve`, from source) on the dev store,
 # storage/dev — the server `mise run serve-dev` runs. Ctrl-C stops both.
-#
-#   scripts/web-dev [<package dir> <vite port>]
-#
-# The arguments run another dashboard package's vite instead, as `mise run
-# dashboard-dev` does for packages/dashboard on port 5175. The default is
-# packages/web on 5173.
 #
 # Without this, looking at a change cost `mise run web-build` plus a server
 # restart, and a restart that silently no-opped left the old build serving:
@@ -19,16 +13,15 @@
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
-package="${1:-packages/web}"
-# serve-dev's port, and the one each package's vite.config.ts proxies to by default.
+package="packages/dashboard"
+# serve-dev's port, and the one packages/dashboard/vite.config.ts proxies to by default.
 # Exporting it keeps the server and the proxy agreeing when the caller overrides it.
 port="${THINGS_WEB_PORT:-7719}"
 export THINGS_WEB_PORT="$port"
-# Vite's own default, unless the arguments name another. Pinned here (and with
-# --strictPort below) so a second session fails on the busy port instead of
+# Vite's own default. Pinned here (and with --strictPort below) so a second session fails on the busy port instead of
 # drifting to 5174 and leaving two dashboards up, one of them pointed at a
 # server this run is about to stop.
-ui_port="${2:-5173}"
+ui_port=5173
 store="$root/storage/dev"
 lock="$store/server.lock"
 

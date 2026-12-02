@@ -412,8 +412,8 @@ names its project. Both write `directory.db`, so they can run while
 `things serve` does.
 
 `things serve` records every write as the store owner, using `config.json`'s
-`owner` or falling back to `$USER`. Dashboard status writes record that user
-alone. The command serves requests on loopback without credentials.
+`owner` or falling back to `$USER`. Dashboard writes record that user with
+agent `web`. The command serves requests on loopback without credentials.
 
 The hosted server records the email verified by Cloudflare Access on each
 write. Everyone admitted by the Access policy can reach every project.
@@ -463,9 +463,11 @@ Claude Code plugin, since it drops its server too. Restrict shell access in
 test agent sessions. The pi worktree extension registers before an installed
 copy, which then adds nothing.
 
-`mise run web-dev` gives frontend HMR on 5173 over the worktree's dev server.
+The dashboard is `packages/dashboard`, an [Effect UI](https://github.com/Effect-TS/ui)
+app; its README describes it. `mise run web-dev` gives frontend HMR on 5173
+over the worktree's dev server, and `mise run web-test` runs its tests.
 `mise run web-live` gives HMR on 5174 over the installed live server already
-running. It never starts, stops or replaces that server, and its status writes
+running. It never starts, stops or replaces that server, and its writes
 are real. Use it only for authorized inspection of real-data layouts, never
 for branch backend verification. Dev pages carry a data-source pill; built
 pages don't.
@@ -578,7 +580,7 @@ overrides and multiline model IDs. Missing config means no overrides.
 thing with a body, writing the prompt on stdin and keeping stdout. Reads send
 each summary while it matches the thing's title, body and goal outcomes: on
 `list`, `tree` and `ready` rows, ancestors in `show`, edge entries, and in the
-dashboard's detail pane. Otherwise `summary` is null. Without the command,
+dashboard's thing page. Otherwise `summary` is null. Without the command,
 nothing is generated, and only summaries already stored and current are sent.
 `serve` reads it at startup. Use an absolute path to the program if it is
 outside the server's PATH. The command runs in the store's empty

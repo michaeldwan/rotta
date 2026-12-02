@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The dashboard's read-it-on-real-data loop, behind `mise run web-live`. Vite
-# serves packages/web/src with HMR, exactly as `mise run web-dev` does, but proxies the
+# serves packages/dashboard/src with HMR, exactly as `mise run web-dev` does, but proxies the
 # API to the server already running on the LIVE store instead of the dev one.
 #
 # It exists because dev-store data can't answer the questions a design change
@@ -19,8 +19,9 @@
 # This frontend reads the installed TS server's API. With no server on the
 # live store, there is nothing for it to read, and it says so and stops.
 #
-# Writes are real. The dashboard's status control posts to the live database
-# through the same core the MCP tools write with. There is no undo.
+# Writes are real. The dashboard's actions (triage, close, approve, comment,
+# capture, release) post to the live database through the same core the MCP
+# tools write with. There is no undo.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -66,16 +67,16 @@ echo "web-live: using the live-store server already running (pid $api_pid, port 
 # The API is the installed server's code. Say so when this branch changes the
 # server, because then what is on screen is this branch's frontend over another
 # build's server, and a difference you are looking at may be either one. The
-# server is packages/ except packages/web, the frontend vite serves here.
-if ! git -C "$root" diff --quiet main...HEAD -- packages ':(exclude)packages/web' 2>/dev/null; then
+# server is packages/ except packages/dashboard, the frontend vite serves here.
+if ! git -C "$root" diff --quiet main...HEAD -- packages ':(exclude)packages/dashboard' 2>/dev/null; then
 	echo "web-live: NOTE — this branch changes the server's code in packages/, but the server here is the installed one." >&2
 	echo "web-live: the frontend is this branch's; the server behind it is not. Use 'mise run web-dev' to exercise this branch's server." >&2
 fi
 
-echo "web-live: THIS IS THE LIVE STORE ($store). Status changes you make here are real and there is no undo." >&2
-echo "web-live: server on http://127.0.0.1:$port — edit packages/web/src and the browser updates; no rebuild, no restart" >&2
-cd "$root/packages/web"
-# THINGS_WEB_PORT is what packages/web/vite.config.ts reads to point its proxy, so
+echo "web-live: THIS IS THE LIVE STORE ($store). Writes you make here are real and there is no undo." >&2
+echo "web-live: server on http://127.0.0.1:$port — edit packages/dashboard/src and the browser updates; no rebuild, no restart" >&2
+cd "$root/packages/dashboard"
+# THINGS_WEB_PORT is what packages/dashboard/vite.config.ts reads to point its proxy, so
 # exporting the live server's port is what makes vite talk to it and not the dev
 # one.
 THINGS_WEB_PORT="$port" pnpm exec vite --open --strictPort --port "$ui_port"

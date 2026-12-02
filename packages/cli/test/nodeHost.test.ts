@@ -143,13 +143,13 @@ it("serves a linked app on loopback and records the authenticated user for MCP a
   assert.strictEqual(detail.status, 200);
   assert.nestedPropertyVal(await detail.json(), "created_by.user", "ann");
 
-  const updated = await fetch(`${origin}/example/-/api/things/${id}/status`, {
+  const updated = await fetch(`${origin}/example/-/api/close`, {
     method: "POST",
     headers: { authorization: "Bearer second", "content-type": "application/json" },
-    body: JSON.stringify({ from: "open", status: "done", message: "done" }),
+    body: JSON.stringify({ things: [{ id, from: "open" }], status: "done", message: "done" }),
   });
   assert.strictEqual(updated.status, 200);
-  assert.nestedPropertyVal(await updated.json(), "updated_by.user", "bob");
+  assert.nestedPropertyVal(await updated.json(), "items[0].updated_by.user", "bob");
 
   const [dash, secondExit] = await Promise.all([
     runCli(["dash", "--print", "--dir", app.dir]),

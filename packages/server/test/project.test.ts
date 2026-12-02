@@ -9,8 +9,8 @@ describe("parseDashboardPath", () => {
     ["/scratch/demo/", { project: "scratch/demo", rest: undefined }],
     ["/scratch/demo/-/42", { project: "scratch/demo", rest: ["42"] }],
     [
-      "/things/-/api/things/7/status",
-      { project: "things", rest: ["api", "things", "7", "status"] },
+      "/things/-/api/things/7/reopen",
+      { project: "things", rest: ["api", "things", "7", "reopen"] },
     ],
     ["/things/-/", { project: "things", rest: [] }],
     ["/a/-/b/-/c", { project: "a", rest: ["b", "-", "c"] }],

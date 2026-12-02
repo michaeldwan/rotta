@@ -1,4 +1,4 @@
-// The dashboard: the SPA built from packages/web and the JSON API it reads. A project's
+// The dashboard: the SPA built from packages/dashboard and the JSON API it reads. A project's
 // paths are its name, then `-` before what's in it; `-` and `_` are never a
 // segment of a name (project.ts), so neither can be read as one.
 //
@@ -9,13 +9,11 @@
 //                                          claimed, ready, inbox) and last
 //                                          change
 //   GET  /_/assets/*                       the SPA's built assets
-//   GET  /<project>/                       the SPA: the project's forest
+//   GET  /<project>/                       the SPA: the project's page
 //   GET  /<project>/-/<id>                 the SPA, focused on a thing; an
 //                                          imported thing's old id, or a unique
 //                                          prefix of it, redirects to its
 //                                          integer id
-//   GET  /<project>/-/api/forest           Forest: every thing's whole row,
-//                                          as a tree, for the Solid SPA
 //   GET  /<project>/-/api/things           ThingList: every live thing, open
 //                                          and closed, as a list row, outline
 //                                          or graph draws it: its own frontier,
@@ -32,8 +30,6 @@
 //   POST /<project>/-/api/close            CloseRequest → BatchWriteResponse;
 //                                          closing a plan takes its open
 //                                          notes out of it, to the inbox
-//   POST /<project>/-/api/things/<id>/status
-//                                          StatusWriteRequest → WriteResult
 //   POST /<project>/-/api/things/<id>/reopen
 //                                          ReopenRequest → WriteResult
 //   POST /<project>/-/api/things/<id>/approve
@@ -78,8 +74,9 @@ import { Store } from "./Store.ts";
 import { notifyingDatabase } from "./summaries.ts";
 
 /**
- * The SPA's build, which the host provides: the Node host serves `@things/web/assets`.
- * Without it the API still serves and the pages answer 503.
+ * The SPA's build, which the host provides: the Node host and the Worker
+ * serve `@things/dashboard/assets`. Without it the API still serves and the
+ * pages answer 503.
  */
 export class DashboardAssets extends Context.Service<
   DashboardAssets,
@@ -346,8 +343,6 @@ export const addDashboard = (options: {
       const [first, id, last, ...extra] = route;
       if (request.method === "GET" && route.length === 1) {
         switch (first) {
-          case "forest":
-            return withDatabase(project, Effect.flatMap(Dashboard.forest, json(Dashboard.Forest)));
           case "things":
             return withDatabase(
               project,
@@ -372,7 +367,6 @@ export const addDashboard = (options: {
           case "meta":
             return json(Dashboard.Meta)({
               project,
-              ...Dashboard.vocabulary,
               store: storeInfo,
               changes: options.changes ?? "poll",
             });
@@ -419,14 +413,6 @@ export const addDashboard = (options: {
         }
         if (request.method === "POST") {
           switch (last) {
-            case "status":
-              return write(
-                project,
-                request,
-                Dashboard.StatusWriteRequest,
-                Dashboard.WriteResult,
-                (body) => Dashboard.writeStatus(id, body),
-              );
             case "reopen":
               return write(
                 project,

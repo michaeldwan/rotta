@@ -7,7 +7,6 @@ packages:
   - packages/core
   - packages/server
   - packages/cli
-  - packages/web
   - packages/dashboard
   - packages/worker
 # Effect packages must all be on the same exact version; packages depend on

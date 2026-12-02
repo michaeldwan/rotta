@@ -1,7 +1,7 @@
 // The dashboard's API over the core: its reads, its writes, and the
-// wire schemas the server encodes with and the SPA (packages/web) takes its types from.
+// wire schemas the server encodes with and the dashboard (packages/dashboard) decodes with.
 export { projectActivity, thingList } from "./list.ts";
-export { dataVersion, forest, search, searchLimit, thingDetail, vocabulary } from "./reads.ts";
+export { dataVersion, search, searchLimit, thingDetail } from "./reads.ts";
 export {
   addComment,
   approveGoals,
@@ -12,7 +12,6 @@ export {
   releaseClaim,
   reopenThing,
   StatusConflictError,
-  writeStatus,
   type WriteError,
   type WriteServices,
 } from "./writes.ts";

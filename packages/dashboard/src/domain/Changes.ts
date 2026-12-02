@@ -5,7 +5,7 @@ import { Schema } from "effect";
 // the server over the api/changes WebSocket (`socket`, the hosted one), which
 // sends the current data version on connecting and each new one after a
 // write. Either way the page gets data versions, and refreshes its reads when
-// one is new. This is the Solid dashboard's `changes.ts`, carried over.
+// one is new.
 
 /** How often polling reads api/version. */
 export const pollMs = 500;

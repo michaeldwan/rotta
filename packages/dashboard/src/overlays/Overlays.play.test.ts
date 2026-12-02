@@ -49,9 +49,6 @@ const responses: Record<string, (url: URL) => unknown> = {
   "/_/status": () => ({ version: "dev", backups: [] }),
   "/things/-/api/meta": () => ({
     project: "things",
-    statuses: [],
-    frontiers: [],
-    terminal: [],
     store: { path: "/dev", live: false },
     changes: "poll",
   }),

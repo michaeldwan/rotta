@@ -28,9 +28,6 @@ const things = {
 
 const meta = {
   project: "things",
-  statuses: [],
-  frontiers: [],
-  terminal: [],
   store: { path: "/dev/store", live: false },
   changes: "poll" as const,
 };

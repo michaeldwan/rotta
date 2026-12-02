@@ -73,7 +73,7 @@ export const headerProject = (
  *
  *   /scratch/demo/          { project: "scratch/demo", rest: undefined }
  *   /scratch/demo/-/42      { project: "scratch/demo", rest: ["42"] }
- *   /things/-/api/forest    { project: "things", rest: ["api", "forest"] }
+ *   /things/-/api/things    { project: "things", rest: ["api", "things"] }
  */
 export const parseDashboardPath = (
   pathname: string,

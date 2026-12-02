@@ -21,7 +21,6 @@
     "@things/core": "workspace:*",
     "@things/dashboard": "workspace:*",
     "@things/server": "workspace:*",
-    "@things/web": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,7 +1,7 @@
 # @things/dashboard
 
-The things dashboard on [Effect UI](https://github.com/Effect-TS/ui), built
-beside the Solid dashboard in `packages/web` until it replaces it.
+The things dashboard on [Effect UI](https://github.com/Effect-TS/ui). `things
+serve`, the compiled executable and the Worker all serve its build.
 
 ## Layout
 
@@ -40,18 +40,20 @@ beside the Solid dashboard in `packages/web` until it replaces it.
 
 ## Commands
 
-- `mise run dashboard-build` builds it into `dist/assets.js`, the
-  `@things/dashboard/assets` module, the same shape as `@things/web/assets`.
-- `THINGS_DASHBOARD=effect` makes `things serve` from source serve this build
-  in place of the Solid one. `THINGS_DASHBOARD=effect mise run compile`
-  compiles it into the executable instead of the Solid one.
-- `mise run dashboard-dev` runs Vite on port 5175 in front of this worktree's
-  server on the dev store (port 7719, or `THINGS_WEB_PORT`), as
-  `mise run web-dev` does for the Solid dashboard. Effect UI's DevTools plugin
-  redraws a component edit in place, or reloads and restores each instance's
-  Model and query results, and adds its inspector overlay.
-- `mise run test:packages` runs the Stories, Scenes and Plays (`*.test.ts`
-  beside the components) with the other packages' suites.
+- `mise run web-build` builds it into `dist/assets.js`, the
+  `@things/dashboard/assets` module: each built file's bytes by its path.
+  `things serve` from source serves the build it finds when it starts
+  (`packages/cli/src/dashboardAssets.ts`), `mise run compile` compiles it
+  into the executable, and the Worker's build makes its own
+  (`packages/worker/scripts/buildHost.ts`).
+- `mise run web-dev` runs Vite on port 5173 in front of this worktree's
+  server on the dev store (port 7719, or `THINGS_WEB_PORT`). Effect UI's
+  DevTools plugin redraws a component edit in place, or reloads and restores
+  each instance's Model and query results, and adds its inspector overlay.
+- `mise run web-live` runs the same Vite on port 5174 in front of the
+  installed server already serving the live store. Its writes are real.
+- `mise run web-test` runs the Stories, Scenes and Plays (`*.test.ts` beside
+  the components), on vitest with `@effect/vitest`, in Node with no DOM.
 - In dev, the sidebar's footer shows a pill saying whether the server's
   store is real data or the dev store, from `api/meta`.
 
@@ -80,9 +82,8 @@ install from pkg.pr.new snapshots, every package at one commit of
 
 ## Built size
 
-At the pinned sha, with Vite 8 and the app shell: the entry chunk is 503 kB
-of JavaScript, 172 kB gzipped, with 29 kB of CSS; the graph's chunk is
-loaded only when the graph opens; the two variable fonts are 69 kB and
-71 kB. The skeleton before the shell was 371 kB, 127 kB gzipped. The Solid
-dashboard's build is 246 kB of JavaScript, 83 kB gzipped, with 36 kB of
-CSS.
+At the pinned sha, with Vite 8 and every area built: the entry chunk is
+693 kB of JavaScript, 237 kB gzipped, with 33 kB of CSS, over Vite's
+500 kB warning. The graph's chunk (25 kB, and 7 kB of CSS) and ELK, with its
+1.6 MB worker, load only when the graph opens. The two variable fonts are
+69 kB and 71 kB. The skeleton before the shell was 371 kB, 127 kB gzipped.

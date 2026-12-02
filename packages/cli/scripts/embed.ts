@@ -28,7 +28,7 @@ const replace = (name: string, path: string, contents: string) => ({
 
 /**
  * The plugins that build `dashboardAssets`, the module `mise run web-build`
- * or `mise run dashboard-build` writes, the prime text read now, `build`'s
+ * writes, the prime text read now, `build`'s
  * version and `environment` into the CLI.
  */
 export const embedPlugins = (options: {
@@ -37,12 +37,11 @@ export const embedPlugins = (options: {
   readonly environment: Environment;
 }) => [
   {
-    // src/dashboardAssets.ts imports a dashboard's build, or goes without one
-    // when there is none; a build always carries the one it was given, for
-    // either import.
+    // src/dashboardAssets.ts imports the dashboard's build, or goes without
+    // one when there is none; a build always carries the one it was given.
     name: "dashboard-assets",
     setup: (build: PluginBuild) => {
-      build.onResolve({ filter: /^@things\/(web|dashboard)\/assets$/ }, () => ({
+      build.onResolve({ filter: /^@things\/dashboard\/assets$/ }, () => ({
         path: options.dashboardAssets,
       }));
     },

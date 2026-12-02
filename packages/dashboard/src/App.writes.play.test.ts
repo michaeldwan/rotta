@@ -174,9 +174,6 @@ const ServerFake = (store: Store) =>
         "/_/status": () => ({ version: "dev", backups: [] }),
         "/things/-/api/meta": () => ({
           project: "things",
-          statuses: [],
-          frontiers: [],
-          terminal: [],
           store: { path: "/dev", live: false },
           changes: "poll",
         }),

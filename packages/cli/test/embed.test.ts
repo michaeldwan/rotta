@@ -37,7 +37,7 @@ it("replaces each module with one exporting the same names", async () => {
   assert.strictEqual(loads.length, replaced.length);
 });
 
-it("resolves either dashboard's build to the one it carries", () => {
+it("resolves the dashboard's build to the one it carries", () => {
   const resolves: Array<{ filter: RegExp; path: string }> = [];
   for (const plugin of embedPlugins({
     dashboardAssets: "/nonexistent/assets.js",
@@ -49,12 +49,9 @@ it("resolves either dashboard's build to the one it carries", () => {
       onLoad: () => {},
     });
   }
-  for (const specifier of ["@things/web/assets", "@things/dashboard/assets"]) {
-    const matching = resolves.filter(({ filter }) => filter.test(specifier));
-    assert.deepStrictEqual(
-      matching.map(({ path }) => path),
-      ["/nonexistent/assets.js"],
-      specifier,
-    );
-  }
+  const matching = resolves.filter(({ filter }) => filter.test("@things/dashboard/assets"));
+  assert.deepStrictEqual(
+    matching.map(({ path }) => path),
+    ["/nonexistent/assets.js"],
+  );
 });

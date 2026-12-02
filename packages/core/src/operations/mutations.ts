@@ -208,7 +208,7 @@ export const updateThing = (patch: UpdateInput) =>
   });
 
 /**
- * Sets a thing's status: what close, reopen and the dashboard's status write
+ * Sets a thing's status: what close, reopen and the dashboard's close and reopen
  * do. A change to done or canceled needs a message, which lands as a comment
  * narrating the transition, as any message does, and drops any claim.
  * Canceling cascades: it cancels the open work (not the notes) inside the

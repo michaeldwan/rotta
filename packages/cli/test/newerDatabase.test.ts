@@ -84,7 +84,7 @@ describe("a project database a newer build migrated", () => {
     assert.include(body.error, "migration 5");
     assert.include(body.error, "latest migration 4");
 
-    const api = await handler(new Request("http://127.0.0.1/things/-/api/forest"));
+    const api = await handler(new Request("http://127.0.0.1/things/-/api/things"));
     assert.strictEqual(api.status, 500);
     // The plain message, the same one MCP gives, not a stringified Cause.
     assert.deepStrictEqual(await api.json(), { error: body.error, code: "internal" });

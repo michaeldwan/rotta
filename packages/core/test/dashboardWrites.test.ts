@@ -14,7 +14,6 @@ import {
   releaseClaim,
   ReleaseResponse,
   reopenThing,
-  writeStatus,
   type WriteError,
 } from "../src/dashboard/index.ts";
 import { toRefusal } from "../src/errors.ts";
@@ -226,18 +225,6 @@ describe("dashboard writes", () => {
       assert.strictEqual(yield* status(work.id), "open");
     }));
 
-  test("the status write takes a closing plan's notes out of it too", () =>
-    Effect.gen(function* () {
-      const work = yield* plan("work");
-      const note = yield* create("note", { parent: work.id });
-      yield* asWeb(
-        writeStatus(String(work.id), { from: "open", status: "canceled", message: "no" }),
-      );
-      assert.strictEqual(yield* status(work.id), "canceled");
-      assert.deepStrictEqual(yield* parents(note.id), []);
-      assert.deepStrictEqual((yield* show(work.id)).updated_by, web.actor);
-    }));
-
   test("reopen, approve, comment and create land as their tools do", () =>
     Effect.gen(function* () {
       const note = yield* create("note");
@@ -329,7 +316,7 @@ describe("dashboard writes", () => {
             closeThings({ things: [{ id: work.id, from: "open" }], status: "done", message: "x" }),
           ),
         ),
-        yield* Effect.flip(asWeb(writeStatus(String(note.id), { from: "open", status: "done" }))),
+        yield* Effect.flip(asWeb(addComment(String(note.id), { body: "" }))),
         yield* Effect.flip(
           asWeb(moveThings({ things: [{ id: work.id, from: "open" }], parent: note.id })),
         ),

@@ -39,7 +39,6 @@ import type {
   ReleaseResponse,
   ReopenRequest,
   SeenThing,
-  StatusWriteRequest,
   WriteResult,
 } from "./schema.ts";
 import { resolveThingRef, type AmbiguousPrefixError } from "./thingRef.ts";
@@ -55,21 +54,16 @@ import { resolveThingRef, type AmbiguousPrefixError } from "./thingRef.ts";
 /** A write that lost the race: the thing no longer has the status the client saw. */
 export class StatusConflictError extends Schema.TaggedError<StatusConflictError>()(
   "StatusConflictError",
-  { expected: Status, current: Status, thing_id: Schema.optionalKey(Schema.Int) },
+  { expected: Status, current: Status, thing_id: Schema.Int },
 ) {
   get code() {
     return "conflict" as const;
   }
   override get message() {
-    const which = this.thing_id === undefined ? "" : ` on #${this.thing_id}`;
-    return `status conflict${which}: expected ${this.expected}, but it is ${this.current}`;
+    return `status conflict on #${this.thing_id}: expected ${this.expected}, but it is ${this.current}`;
   }
   get detail(): Record<string, unknown> {
-    return {
-      expected: this.expected,
-      current: this.current,
-      ...(this.thing_id === undefined ? {} : { thing_id: this.thing_id }),
-    };
+    return { expected: this.expected, current: this.current, thing_id: this.thing_id };
   }
 }
 
@@ -196,36 +190,6 @@ const closeOne = (id: ThingId, status: "done" | "canceled", message: string) =>
       ],
     } satisfies ThingResult;
   });
-
-/**
- * Changes a thing's status if it still has the status the client saw
- * (`from`), as `close` or `reopen` would change it: a done or canceled needs
- * a message, a close is refused while its gates hold, a cancel cascades, and
- * closing a plan takes its open notes out of it first, as `closeThings` does.
- * The check and the write are one transaction.
- */
-export const writeStatus = (
-  ref: string,
-  request: StatusWriteRequest,
-): Effect.Effect<WriteResult, WriteError, WriteServices> =>
-  transact(
-    Effect.gen(function* () {
-      const id = yield* resolveThingRef(ref);
-      const before = yield* loadThingRow(id);
-      if (before.status !== request.from) {
-        return yield* new StatusConflictError({
-          expected: request.from,
-          current: before.status,
-        });
-      }
-      if (request.status === "open") return asResult(yield* setStatus(id, "open", request.message));
-      if (request.message === undefined) {
-        // setStatus refuses a close without a message, as close's schema does.
-        return asResult(yield* setStatus(id, request.status, undefined));
-      }
-      return asResult(yield* closeOne(id, request.status, request.message));
-    }),
-  );
 
 /** Moves each thing under `parent`, or to no parent, as `move` does. All or nothing. */
 export const moveThings = (

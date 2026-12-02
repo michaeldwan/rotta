@@ -30,7 +30,7 @@ import {
 } from "../tools/outputs.ts";
 
 // The dashboard API's wire shapes, served at /<project>/-/api and read by
-// the SPA in packages/web, which imports these types. Unlike the tool outputs, nothing
+// the dashboard in packages/dashboard, which decodes with these Schemas. Unlike the tool outputs, nothing
 // here is projected: a detail read returns the whole thing, and the list
 // (`ThingList`) a fixed set of fields per thing. The shapes both describe (a
 // thing's fields, its edges, goals, comments and ancestors) are the tool
@@ -54,9 +54,9 @@ const Timestamp = Schema.String;
 const optional = Schema.optionalKey;
 
 /**
- * A thing as the API returns it. The forest's things carry edges; search rows
- * don't; the detail read adds comments, ancestor_ids, the thing's own
- * summary, and the ancestors those name, which show returns beside its items.
+ * A thing as the API returns it. Search rows carry no edges; the detail read
+ * adds edges, comments, ancestor_ids, the thing's own summary, and the
+ * ancestors those name, which show returns beside its items.
  */
 export const Thing = Schema.Struct({
   ...thingFields,
@@ -65,21 +65,6 @@ export const Thing = Schema.Struct({
   ancestors: optional(Schema.Array(Ancestor)),
 });
 export type Thing = typeof Thing.Type;
-
-/** A forest node: a thing and its child_of children, in display order. */
-export interface TreeNode {
-  readonly thing: Thing;
-  /** Left out for a leaf. */
-  readonly children?: ReadonlyArray<TreeNode>;
-}
-export const TreeNode: Schema.Codec<TreeNode> = Schema.Struct({
-  thing: Thing,
-  children: optional(Schema.Array(Schema.suspend((): Schema.Codec<TreeNode> => TreeNode))),
-}).annotate({ identifier: "TreeNode" });
-
-/** GET api/forest: every root (a thing with no child_of parent) and its subtree. */
-export const Forest = Schema.Array(TreeNode);
-export type Forest = typeof Forest.Type;
 
 /**
  * How many of a plan's goals are in each state (`GoalState`). `unmet` counts
@@ -185,8 +170,8 @@ const failureMaybe = <C extends string, D extends Schema.Top>(code: C, detail: D
 export const StatusConflictDetail = Schema.Struct({
   expected: Status,
   current: Status,
-  /** The thing that no longer has the status sent: set by every write but the status write, which names it in its path. */
-  thing_id: optional(Schema.Int),
+  /** The thing that no longer has the status sent. */
+  thing_id: Schema.Int,
 });
 export type StatusConflictDetail = typeof StatusConflictDetail.Type;
 
@@ -233,35 +218,18 @@ export type ApiError = typeof ApiError.Type;
 export type ApiErrorCode = ApiError["code"];
 
 /**
- * GET api/meta: the project, the vocabularies the controls offer, the store
- * behind the server, and how the page learns of a write. `store.live` says
+ * GET api/meta: the project, the store behind the server, and how the page
+ * learns of a write. `store.live` says
  * whether writes land in real data. `changes` is `poll` when the page reads
  * api/version on a timer, and `socket` when the server pushes each new data
  * version over the api/changes WebSocket, beginning with the current one.
  */
 export const Meta = Schema.Struct({
   project: Schema.String,
-  statuses: Schema.Array(Status),
-  frontiers: Schema.Array(Frontier),
-  /** The statuses a change to needs a message. */
-  terminal: Schema.Array(Status),
   store: Schema.Struct({ path: Schema.String, live: Schema.Boolean }),
   changes: Schema.Literals(["poll", "socket"]),
 });
 export type Meta = typeof Meta.Type;
-
-/**
- * POST api/things/{id}/status. `from` is the status the client saw: the write
- * lands only while the thing still has it. `message` is required for done and
- * canceled, and lands as a comment. Closing a plan moves its open notes to the
- * inbox, as `CloseRequest` does.
- */
-export const StatusWriteRequest = Schema.Struct({
-  status: Status,
-  from: Status,
-  message: optional(Schema.String),
-});
-export type StatusWriteRequest = typeof StatusWriteRequest.Type;
 
 /**
  * A thing after a write, and what else the write changed (`effects`): work a
@@ -274,10 +242,6 @@ export const WriteResult = Schema.Struct({
   effects: optional(Schema.Array(EffectEntry)),
 });
 export type WriteResult = typeof WriteResult.Type;
-
-/** The status write's result. */
-export const StatusWriteResponse = WriteResult;
-export type StatusWriteResponse = WriteResult;
 
 const ThingId = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
 const NonBlank = Schema.String.pipe(Schema.check(Schema.isPattern(/\S/u)));

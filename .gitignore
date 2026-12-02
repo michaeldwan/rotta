@@ -2,7 +2,6 @@
 /dist/
 
 # The dashboards' builds (vite) and the assets modules written from them.
-/packages/web/dist/
 /packages/dashboard/dist/
 
 # Editor
