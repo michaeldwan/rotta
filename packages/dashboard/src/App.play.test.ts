@@ -53,6 +53,7 @@ const responses: Record<string, () => unknown> = {
   }),
   "/things/-/api/version": () => ({ data_version: 1 }),
   "/things/-/api/things": () => things,
+  "/things/-/api/search": () => ({ items: [], has_more: false }),
 };
 
 const ServerFake = Layer.succeed(
@@ -100,10 +101,10 @@ it.layer(at_("/things"), { buildPerTest: true })("App as a Play", (it) => {
         .expect(HtmlLocator.role("link", { name: /Ship the shell/ }))
         .toHaveAttribute("href", "/things/-/1");
       yield* play.expect(Locator.text("Choose something in the list to read it here.")).toExist();
-      // The sidebar's Search asks the shell, which opens the overlays' dialog.
+      // The sidebar's Search asks the shell, which opens the palette; Cmd-K closes it.
       yield* play.click(inSidebar(HtmlLocator.role("button", { name: /^Search or jump/ })));
       yield* play.expect(HtmlLocator.role("dialog", { name: "Search or jump" })).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Close" }));
+      yield* play.press("k", { meta: true });
       yield* play.expect(HtmlLocator.role("dialog", { name: "Search or jump" })).toBeAbsent();
     }),
   );

@@ -1,6 +1,32 @@
 /* The overlays' rules, imported by Overlays.ts: the palette, capture, the
-   move picker and help. Seeded from the mockup for the overlays task
-   (T1306); the scrim and the shared pieces are in styles.css. */
+   move picker and help. Each is the kit's Dialog: the backdrop is the shared
+   `.scrim` (styles.css), and the viewport (`.ovp`) places the popup. */
+
+.overlay {
+  display: contents;
+}
+.ovp {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: start center;
+  padding: 12vh 16px 16px;
+  z-index: 51;
+  pointer-events: none;
+}
+.ovp > * {
+  pointer-events: auto;
+}
+.ovl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* the palette and the move picker */
 .pal {
   width: min(640px, 100%);
   background: var(--raise);
@@ -21,10 +47,26 @@
 .pres {
   max-height: min(420px, 56vh);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 6px;
 }
-.pres .gh {
+.pal .pgh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 10px 4px;
+  font-size: 12px;
+  color: var(--ink3);
+  font-weight: 500;
+}
+.pal .pgh b {
+  font-weight: 500;
+  color: var(--ink2);
+}
+.pal .pgh i {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
 }
 .po {
   display: grid;
@@ -35,28 +77,58 @@
   border-radius: 7px;
   width: 100%;
   text-align: left;
+  cursor: pointer;
+}
+.po:hover {
+  background: var(--hover);
 }
 .po.on {
   background: var(--sel);
 }
-.po .pid {
+.po .pog {
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+}
+.po .poid {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--ink3);
 }
-.po .pt {
+.po .pot {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.po .pa {
+.po .poa {
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.po mark {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+.pcut,
+.pmiss,
+.pstatus {
+  margin: 0;
+  padding: 8px 10px;
   font-size: 12px;
   color: var(--ink3);
 }
-.po mark {
-  background: color-mix(in srgb, var(--agent) 22%, transparent);
-  color: inherit;
-  border-radius: 2px;
+.pmiss b {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+.pstatus {
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+  color: var(--ink2);
 }
 .pfoot {
   border-top: 1px solid var(--line);
@@ -66,8 +138,15 @@
   display: flex;
   gap: 14px;
 }
-.cap {
+.pfoot kbd + kbd {
+  margin-left: 2px;
+}
+
+/* capture */
+.capwrap {
   width: min(620px, 100%);
+}
+.cap {
   background: var(--raise);
   border: 1px solid var(--line2);
   border-radius: 12px;
@@ -110,12 +189,19 @@
 .cap select:focus {
   border-color: var(--ink3);
 }
-.cap #cTitle {
+.cap [aria-invalid="true"] {
+  border-color: var(--you);
+}
+.cap .ctitle {
   font-size: 18px;
   font-weight: 500;
   border: 0;
   padding: 4px 0;
   background: none;
+}
+.cap .ctitle[aria-invalid="true"] {
+  border: 0;
+  box-shadow: inset 0 -1px var(--you);
 }
 .cap textarea {
   min-height: 90px;
@@ -132,43 +218,102 @@
   display: grid;
   gap: 4px;
 }
+.cap .cerr,
+.cap .cnote {
+  margin: 0;
+  font-size: 13px;
+}
+.cap .cerr {
+  color: var(--you);
+}
+.cap .cnote {
+  color: var(--ink2);
+}
 .cap .cf {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   font-size: 12px;
   color: var(--ink3);
 }
+.cap .cbtns {
+  display: flex;
+  gap: 8px;
+}
+
+/* help */
 .help {
   width: min(520px, 100%);
+  max-height: calc(100dvh - 12vh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
   background: var(--raise);
   border: 1px solid var(--line2);
   border-radius: 12px;
   box-shadow: var(--shadow);
-  padding: 18px 20px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 16px;
+  padding: 14px 20px 18px;
   font-size: 13px;
 }
+.help .hhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.help h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.help .hclose {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--ink3);
+}
+.help .hclose:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
 .help h3 {
-  grid-column: 1/-1;
-  margin: 6px 0 2px;
+  margin: 12px 0 6px;
   font-size: 12px;
   color: var(--ink3);
   font-weight: 500;
 }
-.help kbd {
+.help dl {
+  margin: 0;
+  display: grid;
+  /* one key column across the groups, as wide as the longest label */
+  grid-template-columns: 7em minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.help dl > div {
+  display: contents;
+}
+.help dt {
   justify-self: start;
 }
-.po mark {
-  background: color-mix(in srgb, var(--ink) 14%, transparent);
+.help dd {
+  margin: 0;
 }
-.po .pa {
-  white-space: nowrap;
-}
+
 @media (max-width: 900px) {
+  .ovp {
+    padding-top: 8px;
+  }
+  .help {
+    max-height: calc(100dvh - 24px);
+  }
   .cap .crow {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cap .cf > span:first-child {
+    display: none;
+  }
+  .cap .cbtns {
+    margin-left: auto;
+  }
+  .pfoot {
+    display: none;
   }
 }

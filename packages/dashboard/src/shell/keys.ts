@@ -113,6 +113,9 @@ export const keySubscription = <Id extends string, Msg>(
         ...(press.alt === undefined ? {} : { alt: press.alt }),
         ...(press.whileTyping === undefined ? {} : { whileTyping: press.whileTyping }),
         ...(press.repeat === undefined ? {} : { repeat: press.repeat }),
+        // The scope already says whether the binding listens over an overlay;
+        // a modal dialog (the kit's Dialog) would otherwise silence it.
+        ...((binding.scope ?? "page") === "page" ? {} : { whileModal: true }),
       }));
     }),
   );
