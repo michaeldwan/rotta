@@ -26,9 +26,24 @@
 //   GET  /<project>/-/api/things/<id>      Thing, with its detail: body,
 //                                          comments, ancestors, summary, and
 //                                          goals with their stamps
+//   POST /<project>/-/api/things           CreateRequest → WriteResult
+//   POST /<project>/-/api/move             MoveRequest → BatchWriteResponse
+//   POST /<project>/-/api/make-task        MakeTaskRequest → BatchWriteResponse
+//   POST /<project>/-/api/close            CloseRequest → BatchWriteResponse;
+//                                          closing a plan takes its open
+//                                          notes out of it, to the inbox
 //   POST /<project>/-/api/things/<id>/status
-//                                          StatusWriteRequest → StatusWriteResponse,
-//                                          409 conflict on a stale `from`
+//                                          StatusWriteRequest → WriteResult
+//   POST /<project>/-/api/things/<id>/reopen
+//                                          ReopenRequest → WriteResult
+//   POST /<project>/-/api/things/<id>/approve
+//                                          ApproveRequest → ApproveResponse
+//   POST /<project>/-/api/things/<id>/comments
+//                                          CommentRequest → Comment
+//   POST /<project>/-/api/things/<id>/release
+//                                          ReleaseRequest (`{}`) →
+//                                          ReleaseResponse; records the
+//                                          release as a comment
 //   GET  /<project>/-/api/search?q=        SearchResponse
 //   GET  /<project>/-/api/version          VersionResponse
 //   GET  /<project>/-/api/meta             Meta
@@ -40,8 +55,17 @@
 // <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
 // project's alias redirects (307) to the same path under the project's own
 // name. A project with no database has no paths: the dashboard creates none. The
-// shapes are the core's (`@things/core/dashboard`). A failure answers
-// `{error, code, detail?}`, with the HTTP status the code implies.
+// shapes are the core's (`@things/core/dashboard`), and responses are encoded
+// strictly: a field the schema doesn't name fails the response rather than
+// being dropped.
+//
+// Every write is recorded with agent `web` and the request's user when the
+// host's Identity names one. A write over things the client has seen sends
+// the status it saw for each as `from`, and is refused with a 409 `conflict`,
+// writing nothing, when one no longer has it. A batch is all or nothing. A
+// failure answers ApiError, `{error, code, detail?}`, with the HTTP status the
+// code implies; a refusal from the core carries the code and message its MCP
+// tool gives.
 import { Caller, type IdCounter } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
@@ -83,6 +107,10 @@ export const httpStatusFor = (code: string): number => {
     case "empty_update":
       return 400;
     case "conflict":
+    case "claim_held":
+    case "cycle":
+    case "duplicate_edge":
+    case "foreign_note_parent":
     case "open_descendants":
     case "unachieved_goals":
     case "task_parent_required":
@@ -122,25 +150,23 @@ const internal = (cause: Cause.Cause<unknown>) => {
 };
 
 const json = <A, I>(schema: Schema.Codec<A, I>) => {
-  const encode = HttpServerResponse.schemaJson(schema);
+  const encode = HttpServerResponse.schemaJson(schema, { onExcessProperty: "error" });
   return (value: A) =>
     encode(value, { headers: { "cache-control": "no-store" } }).pipe(Effect.orDie);
 };
 
-/** A status write's body is a few short fields; 64 KiB is generous. */
-const maxStatusBody = 64 * 1024;
+/** A write's body is a few short fields, or a batch of ids; 64 KiB is generous. */
+const maxWriteBody = 64 * 1024;
 
-const decodeStatusWrite = Schema.decodeUnknownEffect(Dashboard.StatusWriteRequest);
-
-/** Reads a status write's body: too large, not JSON, and not a StatusWriteRequest are each refused. */
-const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
+/** Reads a write's body: too large, not JSON, and not a `schema` are each refused. */
+const readBody = <A, I>(request: HttpServerRequest.HttpServerRequest, schema: Schema.Codec<A, I>) =>
   Effect.gen(function* () {
     const tooLarge: Refusal = {
-      message: `request body too large: the limit is ${maxStatusBody} bytes`,
+      message: `request body too large: the limit is ${maxWriteBody} bytes`,
       code: "too_large",
-      detail: { limit: maxStatusBody },
+      detail: { limit: maxWriteBody },
     };
-    if (Number(request.headers["content-length"] ?? 0) > maxStatusBody) {
+    if (Number(request.headers["content-length"] ?? 0) > maxWriteBody) {
       return yield* Effect.fail(tooLarge);
     }
     const text = yield* request.text.pipe(
@@ -150,7 +176,7 @@ const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
         detail: {},
       })),
     );
-    if (new TextEncoder().encode(text).length > maxStatusBody) return yield* Effect.fail(tooLarge);
+    if (new TextEncoder().encode(text).length > maxWriteBody) return yield* Effect.fail(tooLarge);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -161,7 +187,10 @@ const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
         detail: {},
       });
     }
-    return yield* decodeStatusWrite(parsed, { onExcessProperty: "error", errors: "all" }).pipe(
+    return yield* Schema.decodeUnknownEffect(schema)(parsed, {
+      onExcessProperty: "error",
+      errors: "all",
+    }).pipe(
       Effect.mapError((error): Refusal => ({
         message: error.message,
         code: "validation",
@@ -283,6 +312,31 @@ export const addDashboard = (options: {
         });
       });
 
+    /**
+     * Runs a write: reads its body as `request`, runs `run` as agent `web` and
+     * the request's user, and encodes its result as `response`.
+     */
+    const write = <Req, ReqI, Res, ResI>(
+      project: string,
+      request: HttpServerRequest.HttpServerRequest,
+      requestSchema: Schema.Codec<Req, ReqI>,
+      responseSchema: Schema.Codec<Res, ResI>,
+      run: (body: Req) => Effect.Effect<Res, Dashboard.WriteError, Dashboard.WriteServices>,
+    ) =>
+      withDatabase(
+        project,
+        Effect.gen(function* () {
+          const body = yield* readBody(request, requestSchema);
+          const user = yield* identity.user(request);
+          const result = yield* run(body).pipe(
+            Effect.provideService(Caller, {
+              actor: { agent: "web", ...(user === undefined ? {} : { user }) },
+            }),
+          );
+          return yield* json(responseSchema)(result);
+        }),
+      );
+
     /** A project's API: `route` is the path's segments after `/-/api/`. */
     const api = (
       project: string,
@@ -324,6 +378,38 @@ export const addDashboard = (options: {
             });
         }
       }
+      if (request.method === "POST" && route.length === 1) {
+        switch (first) {
+          case "things":
+            return write(project, request, Dashboard.CreateRequest, Dashboard.WriteResult, (body) =>
+              Dashboard.createFromDashboard(body),
+            );
+          case "move":
+            return write(
+              project,
+              request,
+              Dashboard.MoveRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.moveThings,
+            );
+          case "make-task":
+            return write(
+              project,
+              request,
+              Dashboard.MakeTaskRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.makeTasks,
+            );
+          case "close":
+            return write(
+              project,
+              request,
+              Dashboard.CloseRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.closeThings,
+            );
+        }
+      }
       if (first === "things" && id !== undefined && extra.length === 0) {
         if (request.method === "GET" && last === undefined) {
           return withDatabase(
@@ -331,19 +417,45 @@ export const addDashboard = (options: {
             Effect.flatMap(Dashboard.thingDetail(id), json(Dashboard.Thing)),
           );
         }
-        if (request.method === "POST" && last === "status") {
-          return withDatabase(
-            project,
-            Effect.gen(function* () {
-              const body = yield* readStatusBody(request);
-              // A dashboard write's actor is its user alone.
-              const user = yield* identity.user(request);
-              const result = yield* Dashboard.writeStatus(id, body).pipe(
-                Effect.provideService(Caller, { actor: user === undefined ? {} : { user } }),
+        if (request.method === "POST") {
+          switch (last) {
+            case "status":
+              return write(
+                project,
+                request,
+                Dashboard.StatusWriteRequest,
+                Dashboard.WriteResult,
+                (body) => Dashboard.writeStatus(id, body),
               );
-              return yield* json(Dashboard.StatusWriteResponse)(result);
-            }),
-          );
+            case "reopen":
+              return write(
+                project,
+                request,
+                Dashboard.ReopenRequest,
+                Dashboard.WriteResult,
+                (body) => Dashboard.reopenThing(id, body),
+              );
+            case "approve":
+              return write(
+                project,
+                request,
+                Dashboard.ApproveRequest,
+                Dashboard.ApproveResponse,
+                (body) => Dashboard.approveGoals(id, body),
+              );
+            case "comments":
+              return write(project, request, Dashboard.CommentRequest, Dashboard.Comment, (body) =>
+                Dashboard.addComment(id, body),
+              );
+            case "release":
+              return write(
+                project,
+                request,
+                Dashboard.ReleaseRequest,
+                Dashboard.ReleaseResponse,
+                () => Dashboard.releaseClaim(id),
+              );
+          }
         }
       }
       return Effect.succeed(noRoute(request, "API route"));

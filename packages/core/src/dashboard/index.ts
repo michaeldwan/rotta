@@ -1,15 +1,20 @@
-// The dashboard's API over the core: its reads, its status write, and the
+// The dashboard's API over the core: its reads, its writes, and the
 // wire schemas the server encodes with and the SPA (packages/web) takes its types from.
 export { projectActivity, thingList } from "./list.ts";
+export { dataVersion, forest, search, searchLimit, thingDetail, vocabulary } from "./reads.ts";
 export {
-  dataVersion,
-  forest,
-  search,
-  searchLimit,
+  addComment,
+  approveGoals,
+  closeThings,
+  createFromDashboard,
+  makeTasks,
+  moveThings,
+  releaseClaim,
+  reopenThing,
   StatusConflictError,
-  thingDetail,
-  vocabulary,
   writeStatus,
-} from "./reads.ts";
+  type WriteError,
+  type WriteServices,
+} from "./writes.ts";
 export * from "./schema.ts";
 export { AmbiguousPrefixError, parseThingRef } from "./thingRef.ts";
