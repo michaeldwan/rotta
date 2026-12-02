@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs the things CLI from this checkout's source, with the checkout's mise
-# node, in the caller's working directory:
+# Run push and pull from this checkout using mise's Node:
 #
-#   bin/things-dev <subcommand> [flags]
+#   bin/things-dev push <project> <url> [flags]
+#   bin/things-dev pull <project> <url> [flags]
 #
-# A CLI run from source has no default store: pass --dir a dev or scratch
-# store, never ~/.config/things.
+# The default SQLite store is this checkout's storage/dev. Pass --dir to
+# select a scratch store.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

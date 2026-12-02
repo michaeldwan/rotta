@@ -9,7 +9,6 @@ const topics = [
   "goal-verification",
   "delivery-review",
   "triage",
-  "operating",
   "reference",
 ];
 const clients: ClientInfo[] = [
@@ -78,7 +77,7 @@ describe("prime and procedure prompts", () => {
     });
 
     test(`${clientInfo.name} refuses an unknown or absent topic as a tool error`, async () => {
-      for (const args of [{ topic: "unknown-topic" }, {}]) {
+      for (const args of [{ topic: "unknown-topic" }, { topic: "operating" }, {}]) {
         const result = await client.callTool("prime", args, clientInfo);
         expect(result.isError).toBe(true);
         expect(result.refusal).toMatchObject({ code: "validation" });

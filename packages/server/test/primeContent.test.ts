@@ -84,20 +84,16 @@ describe("the prime text", () => {
     }
   });
 
-  // operating documents the CLI's own commands, which have no tool, so only
-  // the input syntax no MCP call takes is checked there.
   it("renders none of the CLI's input syntax", () => {
-    const check = (name: string, text: string, strict: boolean) => {
+    const check = (name: string, text: string) => {
       for (const forbidden of ["--body", "@file", "@path", "@-"]) {
         assert.notInclude(text, forbidden, name);
       }
-      if (strict) {
-        assert.notMatch(text, /--[a-z]/, `${name} names a CLI flag`);
-        assert.notMatch(text, /`things [a-z]/, `${name} names a CLI command`);
-      }
+      assert.notMatch(text, /--[a-z]/, `${name} names a CLI flag`);
+      assert.notMatch(text, /`things [a-z]/, `${name} names a CLI command`);
     };
-    check("instructions", renderInstructions(primeText, { project: "things", isNew: false }), true);
-    check("no project", renderNoProject(primeText), true);
+    check("instructions", renderInstructions(primeText, { project: "things", isNew: false }));
+    check("no project", renderNoProject(primeText));
 
     const configured: ConfigFile = {
       models: { standard: "some-model" },
@@ -109,7 +105,7 @@ describe("the prime text", () => {
           const rendered = renderTopic(primeText, topic, harness, config);
           assert.isTrue(Result.isSuccess(rendered), `${topic}/${harness}`);
           if (Result.isSuccess(rendered)) {
-            check(`${topic}/${harness}`, rendered.success, topic !== "operating");
+            check(`${topic}/${harness}`, rendered.success);
           }
         }
       }

@@ -335,7 +335,7 @@ export const tools = {
     name: "prime",
     title: "Load a procedure",
     description:
-      "Load a procedure for planning, implementing, executing, goal verification, delivery review, triage or operating the store, or the reference for the model's rules, rendered for your harness.",
+      "Load a procedure for planning, implementing, executing, goal verification, delivery review and triage, or the reference for the model's rules, rendered for your harness.",
     readOnly: true,
     destructive: false,
     input: Inputs.PrimeInput,
