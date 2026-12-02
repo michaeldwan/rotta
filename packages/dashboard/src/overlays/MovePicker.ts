@@ -5,7 +5,7 @@ import {
   moveUndo,
   refusedText,
   refusedToast,
-  seenOf,
+  Seen,
   Undo,
   WriteDone,
   WriteRefused,
@@ -25,7 +25,7 @@ import { markWords, queryWords } from "./paletteRows.ts";
 
 // The move picker: choose an open plan to move one or several notes under.
 // The lists and the thing page open it through the shell's
-// `RequestedOpenMovePicker({ ids })`. Type to filter the plans by title or
+// `RequestedOpenMovePicker({ things })`. Type to filter the plans by title or
 // id; up and down move the highlight, Enter or a click chooses, Escape
 // closes.
 //
@@ -33,12 +33,14 @@ import { markWords, queryWords } from "./paletteRows.ts";
 // tasks under it, which is how a note in the inbox becomes a task. The
 // picker stays open while the write is under way and closes once it lands,
 // reporting it to the shell's toast with an Undo that moves the notes back;
-// a refusal stays in the picker, so another plan can be chosen.
+// a refusal stays in the picker, so another plan can be chosen. The write
+// names the notes with the status the page saw when it opened the picker,
+// so a note another client deleted or closed meanwhile refuses it whole.
 
 export const MovePickerProps = Schema.Struct({
   project: Schema.String,
-  /** The notes to move. */
-  ids: Schema.Array(Schema.Number),
+  /** The notes to move, with the status the page saw. */
+  things: Schema.Array(Seen),
   /** The plan chosen is where the notes become tasks, not only where they move. */
   makeTask: Schema.Boolean,
 });
@@ -92,10 +94,12 @@ export const movingWhat = (ids: ReadonlyArray<number>): string =>
   ids.length === 1 ? `T${ids[0]}` : `${ids.length} notes`;
 
 /** What the picker asks: where the notes move, or where they become tasks. */
+const idsOf = (props: MovePickerProps): Array<number> => props.things.map(({ id }) => id);
+
 const question = (props: MovePickerProps): string =>
   props.makeTask
-    ? `Make ${movingWhat(props.ids)} ${props.ids.length === 1 ? "a task" : "tasks"} under which plan?`
-    : `Move ${movingWhat(props.ids)} under which plan?`;
+    ? `Make ${movingWhat(idsOf(props))} ${props.things.length === 1 ? "a task" : "tasks"} under which plan?`
+    : `Move ${movingWhat(idsOf(props))} under which plan?`;
 
 const listboxId = "move-results";
 const optionId = (id: number) => `move-option-${id}`;
@@ -136,14 +140,16 @@ export const MovePickerNoDeps = MovePickerDef.make({
       const list = AsyncResult.value($.queries.things);
       if ($.model.writing || list._tag === "None") return $.model;
       const index = indexThings(list.value.things);
-      const notes = $.props.ids.flatMap((note) => index.byId.get(note) ?? []);
-      if (notes.length === 0) return $.model;
-      const things = seenOf(notes);
+      const { things } = $.props;
+      if (things.length === 0) return $.model;
+      const ids = idsOf($.props);
+      const notes = ids.flatMap((note) => index.byId.get(note) ?? []);
       const request = $.props.makeTask
         ? WriteRequest.cases.MakeTask.make({ things, parent: id })
         : WriteRequest.cases.Move.make({ things, parent: id });
-      // Undo moves them back; making a task has no second write that reverses it.
-      const undo = $.props.makeTask ? null : moveUndo(notes, $.props.ids);
+      // Undo moves them back, to the parents the list shows; making a task
+      // has no second write that reverses it.
+      const undo = $.props.makeTask || notes.length !== ids.length ? null : moveUndo(notes, ids);
       return $.evolve({
         writing: true,
         notice: $.props.makeTask ? `Making tasks under T${id}…` : `Moving under T${id}…`,
@@ -191,8 +197,8 @@ export const MovePickerNoDeps = MovePickerDef.make({
                 .attr(
                   "aria-label",
                   h.props.makeTask
-                    ? `Make ${movingWhat(h.props.ids)} a task under a plan`
-                    : `Move ${movingWhat(h.props.ids)} under a plan`,
+                    ? `Make ${movingWhat(idsOf(h.props))} a task under a plan`
+                    : `Move ${movingWhat(idsOf(h.props))} under a plan`,
                 )
                 .children(
                   dialog

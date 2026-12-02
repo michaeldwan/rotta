@@ -176,10 +176,22 @@ describe("ThingPage", () => {
         .expect(HtmlLocator.role("button", { name: "Cancel" }))
         .toExist()
         .click(HtmlLocator.role("button", { name: "Move under a plan…" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [5], makeTask: false }))
+        .sent(
+          Shell,
+          ShellAction.RequestedOpenMovePicker({
+            things: [{ id: 5, from: "open" }],
+            makeTask: false,
+          }),
+        )
         // A task needs a parent, so a note in the inbox chooses one in the picker.
         .click(HtmlLocator.role("button", { name: "Make it a task" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [5], makeTask: true }));
+        .sent(
+          Shell,
+          ShellAction.RequestedOpenMovePicker({
+            things: [{ id: 5, from: "open" }],
+            makeTask: true,
+          }),
+        );
     }),
   );
 

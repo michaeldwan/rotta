@@ -35,7 +35,7 @@ phone it covers the list while a thing is open (the shell adds `.detail` to
 Send a `ShellAction` (`#shell/Shell`) from `update`:
 `RequestedCloseThing()` (Back), `RequestedOpenThing({ id })` (a crumb, a
 reference in a reason), `RequestedOpenGraph({ id })`,
-`RequestedOpenCapture({ parent })`, `RequestedOpenMovePicker({ ids })`.
+`RequestedOpenCapture({ parent })`, `RequestedOpenMovePicker({ things })`.
 A reference can also be a link: `projectHref(project, view, id)` from
 `../routes.ts`.
 

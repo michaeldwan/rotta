@@ -1,8 +1,9 @@
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
 import { Toaster, ToasterRelay, ToastProvider } from "@effect/ui-kit";
-import { Clock, Effect, Layer, Schema, Stream } from "effect";
+import { Clock, Duration, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { nextClaimExpiry } from "#domain/Thing";
 import { nextTheme, ThemeChoice, themeStorageKey } from "#domain/Theme";
 import { ListProjects } from "#queries/ListProjects";
 import { ProjectChanges } from "#queries/ProjectChanges";
@@ -35,7 +36,11 @@ import { AppRoute, type Place, placeOf, projectRoute, projectsHref } from "./rou
 // Data stays fresh by following the project's data version
 // (`ProjectChanges`): each new version invalidates the project's reads
 // (`RefreshProject`), whose entries keep their last result while they
-// refetch, so neither the list's scroll nor the selection moves.
+// refetch, so neither the list's scroll nor the selection moves. The version
+// is kept for each project visited, so coming back to one that changed
+// meanwhile refreshes its cached reads. A claim expires without a new
+// version, so the reads are also refreshed when the soonest claim the list
+// shows expires.
 //
 // Writes are the areas' own (#queries/SendWrite), and each reports what
 // happened with `RequestedToast`. The root shows it in the one toast (the
@@ -76,14 +81,19 @@ export const AppModel = Schema.Struct({
   now: Schema.Number,
   /** The last project open, for the All projects page's way back. */
   lastProject: Schema.NullOr(Schema.String),
-  /** The open project's data version as last seen, to tell a new one. */
-  version: Schema.NullOr(Schema.Number),
+  /**
+   * Each visited project's data version as last seen, to tell a new one: on
+   * coming back to a project, its cached reads are as of this version.
+   */
+  versions: Schema.Record(Schema.String, Schema.Number),
+  /** When the soonest claim the open project's list shows expires, in ms. */
+  claimExpiry: Schema.NullOr(Schema.Number),
   /** The last landed write, numbered, as the shell shares it. */
   written: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ids: Schema.Array(Schema.Number) })),
   /** How many toasts have been posted, to number the next. */
   toasts: Schema.Number,
-  /** The toast that shows an Undo, and the write it runs. */
-  undo: Schema.NullOr(Schema.Struct({ toast: Schema.String, undo: Undo })),
+  /** The toast that shows an Undo, the project it was posted in, and the write it runs. */
+  undo: Schema.NullOr(Schema.Struct({ toast: Schema.String, project: Schema.String, undo: Undo })),
 });
 export type AppModel = typeof AppModel.Type;
 
@@ -93,6 +103,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedNarrow: { narrow: Schema.Boolean },
   TickedClock: { now: Schema.Number },
   ChangedVersion: { version: Schema.Number },
+  SawClaims: { expiry: Schema.NullOr(Schema.Number) },
+  ClaimExpired: { project: Schema.String },
   ResolvedThingRef: { id: Schema.Number },
   ClickedUndo: { toast: Schema.String },
   DismissedToast: { id: Schema.String },
@@ -159,15 +171,26 @@ export class PostToast extends Command.Service<PostToast>()("things/PostToast", 
 const toastTimeout = (toast: Toast): number =>
   toast.tone === "refused" ? 9000 : toast.undo !== null ? 7000 : 4000;
 
-/** The step for a toast: posts it, keeps its Undo, and records a landed write as `written`. */
+/** How soon after the last refresh a claim's expiry refreshes again, when the server hadn't yet let it go. */
+const expiryGap = Duration.millis(500);
+
+/**
+ * The step for a toast: posts it, keeps its Undo with the project open, so
+ * the Undo writes there even after another project is opened, and records a
+ * landed write as `written`.
+ */
 const postToast = (model: AppModel, toast: Toast) => {
   const seq = model.toasts + 1;
   const id = `toast-${seq}`;
+  const place = placeOf(model.route);
   return {
     model: {
       ...model,
       toasts: seq,
-      undo: toast.undo === null ? null : { toast: id, undo: toast.undo },
+      undo:
+        toast.undo === null || place._tag !== "Project"
+          ? null
+          : { toast: id, project: place.project, undo: toast.undo },
       written:
         toast.tone === "done" && toast.ids.length > 0 ? { seq, ids: toast.ids } : model.written,
     },
@@ -224,6 +247,18 @@ const AppDef = Html.component({
           : undefined;
       },
     },
+    list: {
+      query: ThingList,
+      args: ({ model }) => {
+        const place = placeOf(model.route);
+        return place._tag === "Project" ? { project: place.project } : undefined;
+      },
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && !result.waiting
+          ? AppMessage.SawClaims({ expiry: nextClaimExpiry(result.value.things) })
+          : undefined,
+    },
     resolved: {
       query: ThingDetail,
       args: ({ model }) => unresolvedRef(placeOf(model.route)),
@@ -260,8 +295,8 @@ const requestedShellAction = AppDef.update("RequestedShellAction", ($, { action 
     RequestedOpenGraph: ({ id }) => $.evolve({ overlay: Overlay.cases.Graph.make({ id }) }),
     RequestedOpenCapture: ({ parent }) =>
       $.evolve({ overlay: Overlay.cases.Capture.make({ parent }) }),
-    RequestedOpenMovePicker: ({ ids, makeTask }) =>
-      $.evolve({ overlay: Overlay.cases.MovePicker.make({ ids, makeTask }) }),
+    RequestedOpenMovePicker: ({ things, makeTask }) =>
+      $.evolve({ overlay: Overlay.cases.MovePicker.make({ things, makeTask }) }),
     RequestedToast: ({ toast }) => {
       const { model, command } = postToast($.model, toast);
       return $.evolve(model).run(command);
@@ -292,7 +327,8 @@ export const AppNoDeps = AppDef.make({
       narrow: false,
       now: $.props.initialNow,
       lastProject: place._tag === "Project" ? place.project : null,
-      version: null,
+      versions: {},
+      claimExpiry: null,
       written: null,
       toasts: 0,
       undo: null,
@@ -306,9 +342,9 @@ export const AppNoDeps = AppDef.make({
       const sameProject = before._tag === "Project" && before.project === project;
       return $.evolve({
         route,
-        // Another project closes what was open over the last one and forgets its version.
+        // Another project closes what was open over the last one.
         overlay: sameProject ? $.model.overlay : none,
-        version: sameProject ? $.model.version : null,
+        claimExpiry: sameProject ? $.model.claimExpiry : null,
         lastProject: project ?? $.model.lastProject,
       });
     },
@@ -317,20 +353,31 @@ export const AppNoDeps = AppDef.make({
     TickedClock: ($, { now }) => $.evolve({ now }),
     ChangedVersion: ($, { version }) => {
       const place = placeOf($.model.route);
-      if (version === $.model.version) return $.model;
-      // The first version seen is the one the reads were just fetched at.
-      if ($.model.version === null || place._tag !== "Project") return $.evolve({ version });
-      return $.evolve({ version }).run(
+      if (place._tag !== "Project") return $.model;
+      const last = $.model.versions[place.project];
+      if (version === last) return $.model;
+      const versions = { ...$.model.versions, [place.project]: version };
+      // The first version seen of a project is the one its reads were just fetched at.
+      if (last === undefined) return $.evolve({ versions });
+      return $.evolve({ versions }).run(
         RefreshProject.make({ project: place.project }).pipe(Command.asNoop),
       );
     },
-    ClickedUndo: ($, { toast }) => {
+    SawClaims: ($, { expiry }) => $.evolve({ claimExpiry: expiry }),
+    ClaimExpired: ($, { project }) => {
       const place = placeOf($.model.route);
+      if (place._tag !== "Project" || place.project !== project) return $.model;
+      // The refreshed list sets the next expiry, which starts a new timer.
+      return $.evolve({ claimExpiry: null }).run(
+        RefreshProject.make({ project }).pipe(Command.asNoop),
+      );
+    },
+    ClickedUndo: ($, { toast }) => {
       const kept = $.model.undo;
-      if (kept === null || kept.toast !== toast || place._tag !== "Project") return $.model;
+      if (kept === null || kept.toast !== toast) return $.model;
       const { undo } = kept;
       return $.evolve({ undo: null }).run(
-        SendWrite.make({ project: place.project, request: undo.write }).pipe(
+        SendWrite.make({ project: kept.project, request: undo.write }).pipe(
           Command.match({
             onSuccess: (done) => AppMessage.SucceededSendWrite({ undo, done }),
             onFailure: (refused) => AppMessage.FailedSendWrite({ undo, refused }),
@@ -364,19 +411,37 @@ export const AppNoDeps = AppDef.make({
       return $.run(navigate("replace", projectRoute(place.project, place.view, id)));
     },
   },
-  subscriptions: ({ model }) => [
-    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-    HtmlSubscription.onMediaQuery("(max-width: 900px)", (narrow) =>
-      AppMessage.ChangedNarrow({ narrow }),
-    ),
-    Subscription.make(
-      "Clock",
-      Stream.tick("1 minute").pipe(
-        Stream.mapEffect(() => Clock.currentTimeMillis),
-        Stream.map((now) => AppMessage.TickedClock({ now })),
+  subscriptions: ({ model }) => {
+    const place = placeOf(model.route);
+    return [
+      Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+      HtmlSubscription.onMediaQuery("(max-width: 900px)", (narrow) =>
+        AppMessage.ChangedNarrow({ narrow }),
       ),
-    ),
-  ],
+      Subscription.make(
+        "Clock",
+        Stream.tick("1 minute").pipe(
+          Stream.mapEffect(() => Clock.currentTimeMillis),
+          Stream.map((now) => AppMessage.TickedClock({ now })),
+        ),
+      ),
+      place._tag === "Project" &&
+        model.claimExpiry !== null &&
+        Subscription.make(
+          "ClaimExpiry",
+          [place.project, model.claimExpiry] as const,
+          ([project, at]) =>
+            Stream.fromEffect(
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  Effect.sleep(Duration.max(Duration.millis(at - now), expiryGap)),
+                ),
+                Effect.as(AppMessage.ClaimExpired({ project })),
+              ),
+            ),
+        ),
+    ];
+  },
   head: ($) => {
     const place = placeOf($.model.route);
     return [
@@ -490,6 +555,7 @@ const Body = (h: AppH, model: AppModel) => {
 export const App = AppNoDeps.pipe(
   Component.provide([
     ProjectChanges.layer,
+    ThingList.layer,
     ThingDetail.layer,
     SendWrite.layer,
     Layer.provideMerge(PostToast.layer, Toaster.layer),

@@ -9,7 +9,8 @@ serve`, the compiled executable and the Worker all serve its build.
   the page (`Overlay`), the theme, the narrow layout and the clock, and
   shares them through `ShellProvider`. It lays out the sidebar, the list
   pane, the thing page, the overlays and the graph, and refreshes the
-  project's reads when the server reports a new data version.
+  project's reads when the server reports a new data version or the soonest
+  claim the list shows expires.
 - `src/routes.ts`: the URLs. `/` is All projects; everything else is a
   project's page, `/<project>/-/<id>?view=<view>`, where the project name may
   hold slashes and `<id>` may be an imported thing's old id, which App

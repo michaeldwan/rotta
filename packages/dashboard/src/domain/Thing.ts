@@ -65,6 +65,21 @@ export const thingState = (thing: StateFields): ThingState => {
   return "blocked";
 };
 
+/**
+ * When the soonest claim among `things` expires, in ms, or null when none is
+ * claimed. A claim expires without a write, so the data version doesn't move
+ * when it does: the shell refreshes at this time (App.ts).
+ */
+export const nextClaimExpiry = (things: ReadonlyArray<ListThing>): number | null => {
+  let soonest: number | null = null;
+  for (const thing of things) {
+    if (thing.claim === undefined) continue;
+    const at = Date.parse(thing.claim.expires_at);
+    if (soonest === null || at < soonest) soonest = at;
+  }
+  return soonest;
+};
+
 /** Whether a thing is closed: done or canceled. */
 export const isClosed = (thing: { readonly status: ListThing["status"] }): boolean =>
   thing.status !== "open";

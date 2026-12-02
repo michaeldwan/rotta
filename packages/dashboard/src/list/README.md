@@ -55,7 +55,7 @@ Send a `ShellAction` (`#shell/Shell`) from `update`:
 - `RequestedOpenThing({ id })` opens a thing as a new history entry (a click;
   on a phone the page covers the list).
 - `RequestedOpenGraph({ id })`, `RequestedOpenCapture({ parent })`,
-  `RequestedOpenMovePicker({ ids })` open those overlays.
+  `RequestedOpenMovePicker({ things })` open those overlays.
 
 A row can also be a plain link, `projectHref(project, view, id)` from
 `../routes.ts`: the Router follows it as a push.

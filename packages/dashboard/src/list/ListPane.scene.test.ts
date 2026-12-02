@@ -192,9 +192,27 @@ describe("ListPane", () => {
         .expect(HtmlLocator.role("toolbar"))
         .toHaveText(/2 selected/)
         .click(HtmlLocator.role("button", { name: "Move under a plan…" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [10, 11], makeTask: false }))
+        .sent(
+          Shell,
+          ShellAction.RequestedOpenMovePicker({
+            things: [
+              { id: 10, from: "open" },
+              { id: 11, from: "open" },
+            ],
+            makeTask: false,
+          }),
+        )
         .click(HtmlLocator.role("button", { name: "Make tasks" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [10, 11], makeTask: true }))
+        .sent(
+          Shell,
+          ShellAction.RequestedOpenMovePicker({
+            things: [
+              { id: 10, from: "open" },
+              { id: 11, from: "open" },
+            ],
+            makeTask: true,
+          }),
+        )
         .click(HtmlLocator.role("button", { name: "Clear" }))
         .expect(HtmlLocator.role("toolbar"))
         .toBeAbsent();
@@ -211,9 +229,21 @@ describe("ListPane", () => {
           .expect(HtmlLocator.role("checkbox", { name: "Select T9" }))
           .toBeChecked()
           .fireDocument("keydown", { key: "m" })
-          .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [9], makeTask: false }))
+          .sent(
+            Shell,
+            ShellAction.RequestedOpenMovePicker({
+              things: [{ id: 9, from: "open" }],
+              makeTask: false,
+            }),
+          )
           .fireDocument("keydown", { key: "t" })
-          .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [9], makeTask: true }))
+          .sent(
+            Shell,
+            ShellAction.RequestedOpenMovePicker({
+              things: [{ id: 9, from: "open" }],
+              makeTask: true,
+            }),
+          )
           .fireDocument("keydown", { key: "ArrowDown" })
           .sent(Shell, ShellAction.RequestedSelectThing({ id: 10 }));
       }),

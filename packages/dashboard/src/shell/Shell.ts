@@ -1,7 +1,7 @@
 import { Component, UiSchema } from "@effect/ui";
 import { Schema } from "effect";
 import { ViewName } from "#domain/View";
-import { Toast } from "#domain/Write";
+import { Seen, Toast } from "#domain/Write";
 
 // The shell's contract with the areas inside it: the list pane (list/), the
 // thing page (page/), the overlays (overlays/) and the graph (graph/).
@@ -32,7 +32,7 @@ export const Overlay = Schema.TaggedUnion({
   None: {},
   Palette: {},
   Capture: { parent: Schema.NullOr(Schema.Number) },
-  MovePicker: { ids: Schema.Array(Schema.Number), makeTask: Schema.Boolean },
+  MovePicker: { things: Schema.Array(Seen), makeTask: Schema.Boolean },
   Help: {},
   ProjectSwitcher: {},
   Graph: { id: Schema.NullOr(Schema.Number) },
@@ -93,7 +93,8 @@ export const shellValue = (value: Partial<ShellValue> = {}): ShellValue => ({
  *   plan with `id: null`.
  * - `RequestedOpenCapture`: open capture, under a plan or for the inbox.
  * - `RequestedOpenMovePicker`: choose a plan to move these notes under, or
- *   with `makeTask` to make them tasks under.
+ *   with `makeTask` to make them tasks under; each with the status the page
+ *   saw, which the write sends as it is.
  * - `RequestedToast`: say what a write did, or why it was refused, in the
  *   one toast, with its Undo. A landed write's toast also becomes
  *   `written`.
@@ -111,7 +112,7 @@ export const ShellAction = UiSchema.TaggedEnum({
   RequestedOpenView: { view: ViewName },
   RequestedOpenGraph: { id: Schema.NullOr(Schema.Number) },
   RequestedOpenCapture: { parent: Schema.NullOr(Schema.Number) },
-  RequestedOpenMovePicker: { ids: Schema.Array(Schema.Number), makeTask: Schema.Boolean },
+  RequestedOpenMovePicker: { things: Schema.Array(Seen), makeTask: Schema.Boolean },
   RequestedToast: { toast: Toast },
   RequestedOpenPalette: {},
   RequestedOpenProjectSwitcher: {},

@@ -65,7 +65,7 @@ describe("MovePicker", () => {
         const input = HtmlLocator.role("combobox", { name: "Find a plan by title or id" });
         const s = yield* HtmlScene.make(MovePickerNoDeps, {
           project: "things",
-          ids: [7, 8],
+          things: seen,
           makeTask: false,
         });
         s.loaded("things", { things })
@@ -92,6 +92,33 @@ describe("MovePicker", () => {
                 after: "",
               }),
             }),
+          )
+          .sent(Shell, ShellAction.RequestedCloseOverlay());
+      }),
+  );
+
+  it.effect(
+    "scene: sends every note it was opened with, as the page saw them, even one the list no longer has",
+    () =>
+      Effect.gen(function* () {
+        const input = HtmlLocator.role("combobox", { name: "Find a plan by title or id" });
+        const s = yield* HtmlScene.make(MovePickerNoDeps, {
+          project: "things",
+          things: seen,
+          makeTask: false,
+        });
+        // Another client deleted T8 while the picker was open.
+        s.loaded("things", { things: things.filter(({ id }) => id !== 8) })
+          .expectMount(ScrollHighlightIntoView({ highlight: 0 }))
+          .type(input, "T1")
+          .keydown(input, "Enter")
+          .expectExact(SendWrite);
+        assert.deepStrictEqual(s.pending[0]!.command.args, { project: "things", request });
+        s.resolve(SendWrite, moved)
+          .sent(
+            Shell,
+            // With T8 not in the list, its parent isn't known, so there's no Undo.
+            ShellAction.RequestedToast({ toast: doneToast(request, moved, null) }),
           )
           .sent(Shell, ShellAction.RequestedCloseOverlay());
       }),

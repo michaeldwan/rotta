@@ -303,7 +303,7 @@ const triage = (
   if (kind === "move" || (kind === "task" && orphans))
     return $.send(
       Shell,
-      ShellAction.RequestedOpenMovePicker({ ids: noteIds, makeTask: kind === "task" }),
+      ShellAction.RequestedOpenMovePicker({ things: seenOf(notes), makeTask: kind === "task" }),
     );
   const request =
     kind === "task"

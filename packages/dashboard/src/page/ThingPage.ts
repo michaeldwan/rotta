@@ -350,11 +350,14 @@ export const ThingArticle = ArticleDef.make({
       write($, (thing) => WriteRequest.cases.Release.make({ id: thing.id })),
     ClickedReopen: ($) =>
       write($, (thing) => WriteRequest.cases.Reopen.make({ things: seen(thing) })),
-    ClickedMoveUnderPlan: ($) =>
-      $.send(
+    ClickedMoveUnderPlan: ($) => {
+      const thing = shownThing($);
+      if (thing === undefined) return $.model;
+      return $.send(
         Shell,
-        ShellAction.RequestedOpenMovePicker({ ids: [$.props.thingId], makeTask: false }),
-      ),
+        ShellAction.RequestedOpenMovePicker({ things: seen(thing), makeTask: false }),
+      );
+    },
     ClickedMakeTask: ($) => {
       const thing = shownThing($);
       if (thing === undefined) return $.model;
@@ -362,7 +365,7 @@ export const ThingArticle = ArticleDef.make({
       if ((thing.parent_ids ?? []).length === 0)
         return $.send(
           Shell,
-          ShellAction.RequestedOpenMovePicker({ ids: [thing.id], makeTask: true }),
+          ShellAction.RequestedOpenMovePicker({ things: seen(thing), makeTask: true }),
         );
       return write($, () =>
         WriteRequest.cases.MakeTask.make({ things: seen(thing), parent: null }),
