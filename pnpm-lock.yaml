@@ -130,6 +130,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.6
+      elkjs:
+        specifier: 0.10.0
+        version: 0.10.0
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -2772,6 +2775,9 @@ packages:
 
   electron-to-chromium@1.5.397:
     resolution: {integrity: sha512-khGTy9U9x02KEtsKM8vx5A62BsRmcOsIgDpWr1ImE32Ax8GxHGPHZf+Eu9H8zOOyHJnB0jTbseyTHbq2XCT8yw==}
+
+  elkjs@0.10.0:
+    resolution: {integrity: sha512-v/3r+3Bl2NMrWmVoRTMBtHtWvRISTix/s9EfnsfEWApNrsmNjqgqJOispCGg46BPwIFdkag3N/HYSxJczvCm6w==}
 
   encodeurl@2.0.0:
     resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
@@ -6098,6 +6104,8 @@ snapshots:
   effect@4.1.6: {}
 
   electron-to-chromium@1.5.397: {}
+
+  elkjs@0.10.0: {}
 
   encodeurl@2.0.0: {}
 
