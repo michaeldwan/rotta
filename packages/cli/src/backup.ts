@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { describeCause } from "./describeCause.ts";
 
 /**
- * Why a backup was taken: `manual` by `things backup create` and by `things
- * push` for the rows it sends, `periodic` by `things serve`, `premigrate`
+ * Why a backup was taken: `manual` by `things push` for the rows it sends,
+ * `periodic` by the local server earlier builds ran, `premigrate`
  * before migrating a database that existed, `prepull` by `things pull
  * --replace` before it replaces the project's rows. A `prepull` backup is the
  * only copy of the rows a pull replaced, so retention leaves it alone
@@ -16,9 +16,6 @@ import { describeCause } from "./describeCause.ts";
  */
 export type Reason = "manual" | "periodic" | "premigrate" | "prepull";
 const reasons: ReadonlyArray<string> = ["manual", "periodic", "premigrate", "prepull"];
-
-/** A periodic backup is due when the newest one is older than this. */
-export const interval = 2 * 60 * 60 * 1000;
 
 const hour = 60 * 60 * 1000;
 
@@ -150,12 +147,10 @@ export const writeStamped = <E, R>(
 
 /**
  * Snapshots `database` into `backups` with `VACUUM INTO`, which reads one
- * consistent snapshot through its own connection, so it runs beside a server
- * writing the database, and writes no rows. Opening and closing the
- * connection may still recover or checkpoint the source, as any connection's
- * can. It isn't read-only: bun's SQLite then can't read a WAL database whose
- * `-wal` and `-shm` files are gone, as they are after the last connection to
- * it closes, and `PRAGMA query_only` refuses `VACUUM INTO`. The file is
+ * consistent snapshot through its own connection, so it runs beside another
+ * writer, and writes no rows. Opening and closing the connection may still
+ * recover or checkpoint the source, as any connection's can. It isn't
+ * read-only, since `PRAGMA query_only` refuses `VACUUM INTO`. The file is
  * named and written by `writeStamped`.
  */
 export const create = (
@@ -181,13 +176,6 @@ export const create = (
     ).pipe(Effect.mapError((cause) => (cause instanceof BackupError ? cause : wrap(cause))));
     return { path, reason, created_at: formatTime(time), size: statSync(path).size };
   }).pipe(Effect.scoped);
-
-/** Whether a periodic backup is due: none exists, or the newest is older than `interval`. */
-export const due = (backups: string, now: number): Effect.Effect<boolean, BackupError> =>
-  Effect.map(list(backups), (files) => {
-    const newest = files.find((file) => file.reason === "periodic");
-    return newest === undefined || now - Date.parse(newest.created_at) > interval;
-  });
 
 /**
  * Applies retention and returns what it deleted, oldest first. It keeps every
@@ -241,20 +229,3 @@ export const prune = (
         error instanceof BackupError ? error : failure(`backup: prune ${backups}`)(error),
     }),
   );
-
-/**
- * The periodic policy: a backup when one is due, then retention. Returns the
- * backup it took, if any.
- */
-export const runPeriodic = (
-  database: string,
-  backups: string,
-  now: number,
-): Effect.Effect<BackupFile | undefined, BackupError> =>
-  Effect.gen(function* () {
-    const created = (yield* due(backups, now))
-      ? yield* create(database, backups, "periodic", now)
-      : undefined;
-    yield* prune(backups, now);
-    return created;
-  });

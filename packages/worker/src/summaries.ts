@@ -1,8 +1,6 @@
 // Summaries on Cloudflare: the core's SummaryGenerator over Workers AI. The
-// local host runs `summaries.command` per summary; a Worker can't run a
-// process, so the hosted store asks a Workers AI text model through the
-// Worker's AI binding, when it has one, with the system prompt of the README's
-// example command. SUMMARY_MODEL (src/config.ts) names the model.
+// hosted store asks a Workers AI text model through the Worker's AI binding,
+// when it has one. SUMMARY_MODEL (src/config.ts) names the model.
 //
 // The model takes `messages` and `max_tokens` and answers as an OpenAI chat
 // completion (`choices[0].message.content`). Disable reasoning for DeepSeek

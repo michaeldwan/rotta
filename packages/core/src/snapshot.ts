@@ -1,7 +1,7 @@
 // A project's rows as JSON: what copies a whole project between a local store
 // and a hosted one. `readSnapshot` reads a project's database into a
 // `Snapshot`, and `loadSnapshot` makes a database's rows the snapshot's. Both
-// run on any SQLite `SqlClient` (node:sqlite, bun:sqlite, Durable Object).
+// run on any SQLite `SqlClient` (node:sqlite, Durable Object).
 //
 // A snapshot holds the project tables' rows, and SQLite's sequences: the
 // highest comment and stamp ids the project has handed out, so a copy never
@@ -348,7 +348,7 @@ export const validateRestoreSnapshot = (snapshot: Snapshot, current: Snapshot) =
  * it, `replace` is the state (`snapshotState`) of the rows to replace, and the
  * load is refused when the database's rows aren't in that state (`changed`):
  * a write since that state was read isn't lost. No write lands between the
- * check and the replace. On node:sqlite and bun:sqlite the transaction takes
+ * check and the replace. On node:sqlite the transaction takes
  * the write lock when it begins. A Durable Object's client
  * (`@effect/sql-sqlite-do`) has one connection, which the transaction holds
  * until it has committed: a statement from another request on that client

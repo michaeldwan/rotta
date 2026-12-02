@@ -65,7 +65,7 @@ const registered = (dir: string) =>
     ),
   ).then((projects) => projects.map((project) => project.name));
 
-/** The store's backups of a project, newest first, as `things backup list` prints them. */
+/** The store's backups of a project, newest first. */
 const backups = (dir: string, project: string) => Effect.runPromise(listBackups(dir, project));
 
 /** The files `push --replace` has saved for a hosted project. */

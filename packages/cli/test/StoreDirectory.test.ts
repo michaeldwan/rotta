@@ -1,9 +1,9 @@
 // A store directory's projects: names with '/' stored flat with '+', and
-// listed by their names; and the store each environment defaults to.
+// listed by their names; the directory that registers them; and the store
+// each environment defaults to.
 import { assert, describe, it } from "@effect/vitest";
 import { Directory } from "@things/core";
-import { Store } from "@things/server";
-import { Context, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   chmodSync,
@@ -15,14 +15,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, vi } from "vitest";
 import { developmentStore, type Environment } from "../src/environment.ts";
 import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
 import {
-  isLiveStore,
-  layerStoreDirectory,
   listProjects,
   openDirectory,
   paths,
@@ -113,42 +111,6 @@ describe("listProjects", () => {
   );
 });
 
-describe("layerStoreDirectory", () => {
-  it.effect("creates a slash-named project's database flat and lists it by name", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      writeFileSync(join(dir, "config.json"), JSON.stringify({ owner: "tester" }));
-      yield* Effect.gen(function* () {
-        const store = yield* Store;
-        yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
-        yield* Layer.build(store.database("things")).pipe(Effect.scoped);
-
-        assert.isTrue(existsSync(join(dir, "projects", "scratch+demo.db")));
-        assert.isTrue(existsSync(join(dir, "projects", "things.db")));
-        assert.notInclude(readdirSync(join(dir, "projects")), "scratch");
-        assert.deepStrictEqual(yield* store.projects, ["scratch/demo", "things"]);
-      }).pipe(Effect.provide(layerStoreDirectory(dir)));
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("hands every user of a project the one shared connection, kept between uses", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      yield* Effect.gen(function* () {
-        const store = yield* Store;
-        const client = (project: string) =>
-          Effect.map(store.connection(project), (context) => Context.get(context, SqlClient)).pipe(
-            Effect.scoped,
-          );
-        const first = yield* client("things");
-        assert.strictEqual(yield* client("things"), first);
-        assert.notStrictEqual(yield* client("other"), first);
-        assert.isTrue(existsSync(join(dir, "projects", "things.db")));
-      }).pipe(Effect.provide(layerStoreDirectory(dir)));
-    }).pipe(Effect.scoped),
-  );
-});
-
 describe("the store's directory", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -171,7 +133,7 @@ describe("the store's directory", () => {
 
   /**
    * Runs a directory operation on the store's `directory.db` through a second
-   * open of it, as a `things` command beside a running server does.
+   * open of it, as another `things` command does.
    */
   const onDirectory = <A, E>(dir: string, operation: Effect.Effect<A, E, SqlClient>) =>
     Effect.scoped(
@@ -181,28 +143,33 @@ describe("the store's directory", () => {
       ),
     );
 
-  /** Runs `use` with the store over `dir`, collecting what it warns. */
-  const withStore = <A, E>(dir: string, use: (store: Store["Service"]) => Effect.Effect<A, E>) =>
+  type Opened = Effect.Success<ReturnType<typeof openDirectory>>;
+
+  /** Opens the directory of the store over `dir`, collecting what it warns, and runs `use` with it. */
+  const withDirectory = <A, E>(dir: string, use: (directory: Opened) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
       const warnings: Array<string> = [];
-      const result = yield* Effect.gen(function* () {
-        return yield* use(yield* Store);
-      }).pipe(
-        Effect.provide(
-          layerStoreDirectory(dir, {
-            warn: (message) => Effect.sync(() => warnings.push(message)),
-          }),
+      const result = yield* Effect.scoped(
+        Effect.flatMap(
+          openDirectory(dir, (message) => Effect.sync(() => warnings.push(message))),
+          use,
         ),
       );
       return { result, warnings };
     });
 
+  /** The databases in `projects/` the directory keeps as its projects'. */
+  const databases = (dir: string, directory: Opened) =>
+    Effect.flatMap(listProjects(dir), (files) =>
+      Effect.map(directory(Directory.projectDatabases(files)), (kept) => kept.databases),
+    );
+
   it.effect("registers the owner and every project already in projects/ when it first opens", () =>
     Effect.gen(function* () {
       const dir = yield* store(["things", "scratch+demo"]);
-      const { result, warnings } = yield* withStore(dir, (store) =>
+      const { result, warnings } = yield* withDirectory(dir, (directory) =>
         Effect.all({
-          projects: store.directory.listProjects,
+          projects: directory(Directory.listProjects),
           users: onDirectory(dir, users),
         }),
       );
@@ -222,11 +189,11 @@ describe("the store's directory", () => {
     Effect.gen(function* () {
       const dir = yield* store(["things"], {});
       vi.stubEnv("USER", "someone");
-      yield* withStore(dir, () => onDirectory(dir, Directory.addAlias("things", "t")));
+      yield* withDirectory(dir, () => onDirectory(dir, Directory.addAlias("things", "t")));
       vi.stubEnv("USER", "another");
-      const { result } = yield* withStore(dir, (store) =>
+      const { result } = yield* withDirectory(dir, (directory) =>
         Effect.all({
-          projects: store.directory.listProjects,
+          projects: directory(Directory.listProjects),
           users: onDirectory(dir, users),
         }),
       );
@@ -237,38 +204,20 @@ describe("the store's directory", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("creates a project's database without registering it", () =>
-    Effect.gen(function* () {
-      const dir = yield* store([]);
-      const { result } = yield* withStore(dir, (store) =>
-        Effect.gen(function* () {
-          yield* store.connection("alpha").pipe(Effect.scoped);
-          yield* Layer.build(store.database("scratch/demo")).pipe(Effect.scoped);
-          return yield* store.directory.listProjects;
-        }),
-      );
-      // The server registers a project before its first write creates the
-      // database (serverProjectDatabase.test.ts).
-      assert.deepStrictEqual(result, []);
-      assert.isTrue(existsSync(join(dir, "projects", "alpha.db")));
-      assert.isTrue(existsSync(join(dir, "projects", "scratch+demo.db")));
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("renames a project to its database's name when that differs only in case", () =>
     Effect.gen(function* () {
       const dir = yield* store(["Alpha"]);
-      yield* withStore(dir, () => onDirectory(dir, Directory.addAlias("Alpha", "beta")));
+      yield* withDirectory(dir, () => onDirectory(dir, Directory.addAlias("Alpha", "beta")));
       // Renamed by hand, or the store copied from another filesystem.
       renameCase(join(dir, "projects", "Alpha.db"), join(dir, "projects", "alpha.db"));
       // A database named like an alias is refused.
       writeFileSync(join(dir, "projects", "beta.db"), "");
 
-      const { result, warnings } = yield* withStore(dir, (store) =>
+      const { result, warnings } = yield* withDirectory(dir, (directory) =>
         Effect.all({
-          projects: store.directory.listProjects,
-          databases: store.projects,
-          alias: store.directory.resolveProject("BETA"),
+          projects: directory(Directory.listProjects),
+          databases: databases(dir, directory),
+          alias: directory(Directory.resolveProject("BETA")),
         }),
       );
       assert.deepStrictEqual(result, {
@@ -289,10 +238,10 @@ describe("the store's directory", () => {
         // Only a case-sensitive filesystem holds several; the core's shared
         // directory cases cover which is kept on any.
         const dir = yield* store(["alpha", "ALPHA", "Alpha"]);
-        const opened = yield* withStore(dir, (store) =>
+        const opened = yield* withDirectory(dir, (directory) =>
           Effect.all({
-            projects: store.directory.listProjects,
-            databases: store.projects,
+            projects: directory(Directory.listProjects),
+            databases: databases(dir, directory),
           }),
         );
         // The first by name registers the project.
@@ -307,10 +256,10 @@ describe("the store's directory", () => {
         }
 
         const reopen = () =>
-          withStore(dir, (store) =>
+          withDirectory(dir, (directory) =>
             Effect.all({
-              projects: store.directory.listProjects,
-              databases: store.projects,
+              projects: directory(Directory.listProjects),
+              databases: databases(dir, directory),
             }),
           );
         // Once ALPHA.db is gone, the first left by name is the project's,
@@ -335,15 +284,15 @@ describe("the store's directory", () => {
   it.effect("sees another connection's writes to the directory without reopening it", () =>
     Effect.gen(function* () {
       const dir = yield* store(["things"]);
-      const { result } = yield* withStore(dir, (store) =>
+      const { result } = yield* withDirectory(dir, (directory) =>
         Effect.gen(function* () {
-          const before = yield* store.directory.resolveProject("t");
-          // Another open of the directory, as a `things` command beside a
-          // running server makes, with its own connection.
+          const before = yield* directory(Directory.resolveProject("t"));
+          // Another open of the directory, as another `things` command
+          // makes, with its own connection.
           yield* Effect.flatMap(openDirectory(dir), (other) =>
             other(Directory.addAlias("things", "t")),
           ).pipe(Effect.scoped);
-          const after = yield* store.directory.resolveProject("t");
+          const after = yield* directory(Directory.resolveProject("t"));
           return { before, after };
         }),
       );
@@ -401,8 +350,8 @@ describe("writeProject", () => {
     }).pipe(Effect.scoped),
   );
 
-  // A server's first write to the project, landing while this one is still
-  // being built: the server's database is the project's, and stays.
+  // Another writer's first write to the project, landing while this one is still
+  // being built: the other writer's database is the project's, and stays.
   it.effect("refuses, leaving a database another writer created while it ran", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
@@ -523,16 +472,9 @@ describe("resolveDirectory", () => {
 
   it("takes --dir in every environment", () => {
     vi.stubEnv("THINGS_DIR", "/elsewhere");
-    for (const env of ["production", "development", "test"] as const) {
+    for (const env of ["development", "test"] as const) {
       assert.strictEqual(resolved("/store", env), "/store");
     }
-  });
-
-  it("defaults production to THINGS_DIR, else ~/.config/things", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    assert.strictEqual(resolved(undefined, "production"), "/elsewhere");
-    vi.stubEnv("THINGS_DIR", "");
-    assert.strictEqual(resolved(undefined, "production"), join(homedir(), ".config", "things"));
   });
 
   it("defaults development to the checkout's storage/dev, ignoring THINGS_DIR", () => {
@@ -546,21 +488,5 @@ describe("resolveDirectory", () => {
     vi.stubEnv("THINGS_DIR", "/elsewhere");
     const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "test")));
     assert.include(error.message, "--dir");
-  });
-});
-
-describe("isLiveStore", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("is every production store, and outside production only the store production defaults to", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
-    assert.isTrue(isLiveStore("/scratch", "production"));
-    for (const env of ["development", "test"] as const) {
-      assert.isFalse(isLiveStore("/scratch", env));
-      assert.isTrue(isLiveStore("/elsewhere", env));
-      assert.isTrue(isLiveStore(join(homedir(), ".config", "things"), env));
-    }
   });
 });

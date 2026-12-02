@@ -9,37 +9,24 @@ implementation.
 
 ## Tooling and checks
 
-mise manages Node 24, pnpm, bun and the task runner (`mise.toml`). bun only
-compiles and runs the `things` executables, released or installed; development and tests run on Node. Dependencies
+mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
 install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
-- `mise run compile -- [--production] [--out <dir>] [<target>...]` compiles standalone `things`
-  executables with bun, the same files built in, for darwin-arm64, darwin-x64,
-  linux-x64, linux-arm64 or `all` (default this machine's, into
-  `dist/release`): `<target>/things` and the release tarball with its `.sha256`.
-  Darwin targets build only on macOS. A clean tree at a release tag's exact
-  commit gets the tag's version and is production; anything else is a dev
-  build, development unless `--production`. Don't pass it to test a branch.
-- `mise run test:compiled` compiles this machine's executable in a temporary
-  directory and runs the black-box MCP suite against it.
 - `mise run lint` typechecks the workspace and runs oxlint.
-- `mise run test` runs package, workerd, Worker and dashboard tests, and the black-box
-  MCP suite against both the Node server and the Worker under `cf dev`
-  (`test:mcp:hosted`).
+- `mise run test` runs package, workerd, Worker and dashboard tests, and the
+  black-box MCP suite against the Worker under `cf dev` (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
-- `mise run ci` runs the MCP suite against the linked Cloudflare and Node
-  examples, then lint, test, fmt-check and test:compiled,
-  as CI does. Each example is installed outside the workspace in a temporary
-  directory. The Cloudflare example runs first so it builds its own assets
-  and embedded prime from a fresh checkout.
+- `mise run ci` runs the MCP suite against the linked Cloudflare example, then
+  lint, test and fmt-check, as CI does. The example is installed outside the
+  workspace in a temporary directory, and runs first so it builds its own
+  assets and embedded prime from a fresh checkout.
 - `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
   `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`,
   `harness/codex/.codex-plugin/plugin.json` and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
-  The tag starts `.github/workflows/release.yml`, which builds and tests each
-  platform on its own runner and publishes the GitHub release; a suffixed tag
-  publishes a prerelease.
+  The tag starts `.github/workflows/release.yml`, which publishes the GitHub
+  release; a suffixed tag publishes a prerelease.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
@@ -52,41 +39,29 @@ Node with no DOM, by `mise run web-test` rather than `test:packages`. `tests/wor
 ## Stores and safety
 
 **Spec from live, behavior verified against a dev or scratch store.** This
-project's backlog is the live `things` project. Read task specs with MCP `show`.
-Never create test records there: deletion is irreversible, not cleanup with undo.
+project's backlog is the `things` project on the hosted server. Read task specs
+with MCP `show`. Never create test records there: deletion is irreversible, not
+cleanup with undo.
 
-The installed `~/bin/things serve` serves the live store on port 7720 by
-default. Run it under a supervisor of your choice to keep it running.
-The store defaults to `$THINGS_DIR`, else `~/.config/things`. One project
-is one database in `projects/`; backups are in
-`backups/<project>/`. A slash in a project name becomes `+` in both file paths.
-`directory.db` holds the store's users, projects and aliases; its backups are in
-`backups/@directory/`. `backups/@hosted/<project>/` holds the hosted rows a
-`things push --replace` replaced.
+The CLI is `things push` and `things pull`, run from a checkout with
+`bin/things-dev`. They copy a whole project between a Worker and a local store
+directory of SQLite files. One project is one database in `projects/`; backups
+are in `backups/<project>/`. A slash in a project name becomes `+` in both file
+paths. `directory.db` holds the store's users, projects and aliases; its
+backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
+hosted rows a `things push --replace` replaced.
 
-The build fixes the CLI's environment (`packages/cli/src/environment.ts`),
-which picks the store without `--dir`. A release build, or one compiled with
-`--production` as binstall does, is production: `$THINGS_DIR`, else
-`~/.config/things`. Source and any other build are development: the build
-checkout's `storage/dev`, ignoring `THINGS_DIR`. Under vitest it's test, with no
-default. `--dir` isn't permission to pass a live path:
-opening an existing database can migrate it or replace its derived views.
-Never open live project databases with branch code. Backups, not live database
-files or WAL sidecars, are the source for dev copies.
+Without `--dir`, the store is the checkout's `storage/dev`
+(`packages/cli/src/environment.ts`); under vitest there is none. Opening an
+existing database can migrate it or replace its derived views, so pass `--dir`
+only on a scratch or dev store.
 
-**No branch installs over the live installation.** `mise run binstall` refuses
-outside `main`; it replaces the shared `~/bin/things` with a fresh compile.
-`mise run dogfood` also updates harness integrations for agents on PATH,
-naming and skipping absent agents without changing
-their integration files, and `scripts/install-codex` alone rewrites `~/.codex/config.toml`
-unless `CODEX_HOME` names a scratch directory. Don't use any of them to test a
-branch. Don't restart or replace the live server to inspect branch behavior. A bounded task can forbid these actions
-on `main` too -- follow its boundaries.
-
-For scratch installation verification, `scripts/install-cli` takes an explicit
-bin directory. Keep it isolated, and give the installed `things` `--dir` on a
-scratch store for every store command, since it defaults to the live store.
-The installer refuses an unrelated `things` or a symlink.
+**No branch installs over the live integrations.** `mise run dogfood` refuses
+outside `main`. It updates the harness integrations for agents on PATH, naming
+and skipping absent agents without changing their integration files, and
+`scripts/install-codex` alone rewrites `~/.codex/config.toml` unless
+`CODEX_HOME` names a scratch directory. Don't use either to test a branch. A
+bounded task can forbid these actions on `main` too -- follow its boundaries.
 
 **Deploy from the separate deployment repo.** Follow the
 [Cloudflare setup skill](skills/things-cloudflare-setup/SKILL.md) and
@@ -101,14 +76,14 @@ real data. Get approval for the target project and backup key before calling
 **`things push` and `things pull` write a real project.** A push creates a
 project on the server it names, or with `--replace` replaces one. A pull
 creates a local project, or with `--replace` replaces one's rows. Neither
-command runs against the live store or a deployed server without the human's go.
+command runs against a deployed server without the human's go.
 Verify them with `--dir` on a scratch store and a Worker under `cf dev` on
 loopback, which needs no sign-in.
 
 ## Development loops
 
 The dev loop runs the Worker locally under `cf dev`, on loopback only, with
-generated data. No account, backup or live store is involved.
+generated data. No account, backup or hosted data is involved.
 
 **Editing `packages/dashboard/src`? Use `mise run web-dev`.** It serves the
 Worker on port 8787, as `mise run worker-dev` does, and Vite HMR on
@@ -144,20 +119,18 @@ density. The same arguments give the same things, ids included.
 
 To look at a real project, copy it in rather than pointing a dev UI at it. From
 a `main` checkout, so the copy matches the hosted migrations, pull it into a
-scratch store and take a backup:
+scratch store:
 
 ```sh
 scratch="$(mktemp -d)"
 bin/things-dev pull things https://<hosted things> --dir "$scratch"
-bin/things-dev backup create things --dir "$scratch"
 ```
 
-Then, with `worker-dev` or `web-dev` running, push that backup over the
-generated `things`:
+Then, with `worker-dev` or `web-dev` running, push it over the generated
+`things`:
 
 ```sh
-bin/things-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace \
-  --snapshot "$scratch"/backups/things/<backup>.db
+bin/things-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace
 ```
 
 A push is refused when the branch has migrations the copy lacks.
@@ -180,7 +153,7 @@ Claude Code tools are `mcp__plugin_things_things__*`; pi tools are
 Claude Code, and `/things-plan`, `/things-execute` and `/things-triage` in pi,
 load procedures through MCP `prime`. The server also exposes `planning`,
 `execute` and `triage` MCP prompts. `.claude/settings.json` denies Bash calls
-to the installed `things` CLI; don't reach around that restriction.
+to a `things` command on PATH; don't reach around that restriction.
 
 A test session must explicitly use a dev MCP URL, such as `worker-dev`'s. From
 this worktree:
@@ -193,10 +166,10 @@ THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
 codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
 ```
 
-Without the URL override, each uses live. Codex reads neither variable when it
+Without the URL override, each uses its configured default. Codex reads neither variable when it
 runs: its server URL is the one `scripts/install-codex` wrote, and it finds the
 project from git. Limit shell tools when testing agents.
-Check for extra MCP configurations pointing at live. `--strict-mcp-config`
+Check for extra MCP configurations pointing at the hosted server. `--strict-mcp-config`
 isn't a substitute -- it also drops Claude Code's plugin server. The worktree
 pi extension claims registration before an installed copy; only one registers.
 For delegated pi tests, verify that each worker loads the Things extension and
@@ -212,14 +185,12 @@ uses the dev MCP URL.
   import.
 - `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
   dashboard API and Mustache prime rendering.
-- `packages/cli/` -- CLI host using `@effect/sql-sqlite-node` over `node:sqlite`
-  (`@effect/sql-sqlite-bun` under bun): store directories, serve, backups,
-  push and pull (`src/transfer.ts`, with browser sign-in in
-  `src/signIn.ts`) and compiling.
+- `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
+  sign-in in `src/signIn.ts`), and the local store directories and backups
+  they use, on `node:sqlite` through `@effect/sql-sqlite-node`.
 - `packages/dashboard/` (`@things/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@things/dashboard/assets` module of
-  the built files, which the CLI serves from, a compiled things carries and
-  the Worker bundles. Its README describes the app and its tests, and how the
+  the built files, which the Worker bundles. Its README describes the app and its tests, and how the
   Effect UI snapshot is pinned and moved.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
@@ -227,7 +198,8 @@ uses the dev MCP URL.
   integrations and procedure entry points. None runs CLI agent commands or
   session-start hooks. `scripts/install-codex` installs the Codex one, and
   `.agents/plugins/marketplace.json` makes the repo root its marketplace.
-- `tests/mcp/` -- black-box HTTP/MCP suite against source on temporary stores.
+- `tests/mcp/` -- black-box HTTP/MCP suite against the Worker under `cf dev`,
+  on fresh local state per file.
 - `packages/worker/` (`@things/worker`) -- the Cloudflare host. It exports
   `createWorker`, the Access middleware and `thingsWorker` for a separate
   deployment repo to link. See `examples/cloudflare/`. The Worker uses the
@@ -248,14 +220,15 @@ uses the dev MCP URL.
 
 Core behavior belongs in `packages/core/test/`, directly against the operation
 or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,
-and CLI process coverage in `packages/cli/test/` for serve, backup, push
-or pull.
+and CLI process coverage in `packages/cli/test/` for push or pull. A case that
+edits a project's or the directory's storage directly runs in
+`packages/worker/test/`, through `runInDurableObject` or `onDirectory`.
 Shared core cases run on Node SQLite and workerd; use `@things/core/testing` for
 the common frontier fixture. IDs are opaque results in integration tests --
 pass them back rather than pinning their format. Don't snapshot error prose or
 whole tool outputs.
 
-Use `tests/mcp/launcher.ts` to start/stop test servers, never a live or dev daemon.
+Use `tests/mcp/launcher.ts` to start/stop test servers, never a hosted server or a dev loop.
 `createClient(url, project)` in `client.ts` exposes `tool` for successful setup,
 `callTool` for parsed refusals, and `request` for protocol calls. Multi-result
 operations return `{items:[...]}`; prime returns text.

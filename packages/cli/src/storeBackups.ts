@@ -1,17 +1,17 @@
 // Backups across a store directory: `backups/<project>/` for each project, `<project>`
 // its file name (`projectFileName`), and `backups/@directory/` for the directory,
-// `directory.db`. With no project named, each command takes in the directory too.
+// `directory.db`. With no project named, each operation takes in the directory too.
 import { projectNameError } from "@things/core";
 import { StoreError } from "@things/server";
 import { Effect } from "effect";
 import { existsSync, readdirSync } from "node:fs";
-import { BackupError, type BackupFile, create, list, prune, runPeriodic } from "./backup.ts";
+import { BackupError, type BackupFile, create, list, prune } from "./backup.ts";
 import { listProjects, paths, projectFromFileName } from "./StoreDirectory.ts";
 
-/** A backup and the project it belongs to, as the `backup` commands print it. */
+/** A backup and the project it belongs to. */
 export type ProjectBackup = { readonly project: string } & BackupFile;
 
-/** A backup of the store's directory, `directory.db`, as the `backup` commands print it. */
+/** A backup of the store's directory, `directory.db`. */
 export type DirectoryBackup = { readonly directory: true } & BackupFile;
 
 /** A backup in the store: a project's or the directory's. */
@@ -137,65 +137,4 @@ export const pruneBackups = (
     project,
     (name) => Effect.map(prune(paths(dir).backups(name), now), withProject(name)),
     Effect.map(prune(paths(dir).directoryBackups, now), ofDirectory),
-  );
-
-/**
- * One periodic check, of a project or of the directory: the backup it took, if
- * one was due, or why it failed.
- */
-export type PeriodicResult = ({ readonly project: string } | { readonly directory: true }) &
-  ({ readonly created: BackupFile | undefined } | { readonly error: BackupError });
-
-const periodic = (
-  database: string,
-  backups: string,
-  now: number,
-  of: { readonly project: string } | { readonly directory: true },
-  name: string,
-): Effect.Effect<PeriodicResult> =>
-  runPeriodic(database, backups, now).pipe(
-    Effect.match({
-      onSuccess: (created): PeriodicResult => ({ ...of, created }),
-      onFailure: (error): PeriodicResult => ({
-        ...of,
-        error: new BackupError({
-          message: `periodic backup of ${name}: ${error.message}`,
-          cause: error,
-        }),
-      }),
-    }),
-  );
-
-/**
- * The periodic policy over every project, then the directory when the store
- * has one: a backup of each whose newest periodic one is older than two
- * hours, then retention. A failure, naming the project or `directory.db`, is
- * its result, and the others are still checked. Fails only when the projects
- * can't be listed.
- */
-export const periodicBackups = (
-  dir: string,
-  now: number,
-): Effect.Effect<ReadonlyArray<PeriodicResult>, StoreError> =>
-  Effect.flatMap(listProjects(dir), (projects) =>
-    Effect.gen(function* () {
-      const results = yield* Effect.forEach(projects, (project) =>
-        periodic(
-          paths(dir).database(project),
-          paths(dir).backups(project),
-          now,
-          { project },
-          project,
-        ),
-      );
-      if (!hasDirectory(dir)) return results;
-      const directory = yield* periodic(
-        paths(dir).directory,
-        paths(dir).directoryBackups,
-        now,
-        { directory: true },
-        "directory.db",
-      );
-      return [...results, directory];
-    }),
   );

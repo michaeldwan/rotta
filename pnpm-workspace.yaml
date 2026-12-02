@@ -14,7 +14,6 @@ packages:
 catalog:
   effect: 4.1.6
   '@effect/platform-node': 4.1.6
-  '@effect/sql-sqlite-bun': 4.1.6
   '@effect/sql-sqlite-do': 4.1.6
   '@effect/sql-sqlite-node': 4.1.6
   '@effect/vitest': 4.1.6

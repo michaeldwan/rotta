@@ -12,13 +12,12 @@ export class StoreError extends Data.TaggedError("StoreError")<{
 /**
  * The store a host serves: one database per project, the directory of its
  * users, projects and aliases, and the install's config. The host provides it
- * (the Node host from a directory of `projects/<project>.db` files, a `/` in a
- * name stored as `+`, a `directory.db` and a `config.json`). The directory
- * lists the projects. A project's first write registers it there before its
- * database is created (`layerProjectDatabase`), and a database the directory
- * lacks, such as one another process created while the server runs, is
- * registered by the next request that names a project or lists them
- * (`registerDatabases`).
+ * (the Worker from a Durable Object per project and its Directory object).
+ * The directory lists the projects. A project's first write registers it
+ * there before its database is created (`layerProjectDatabase`), and a
+ * database the directory lacks, such as one another process created while
+ * the server runs, is registered by the next request that names a project or
+ * lists them (`registerDatabases`).
  */
 export class Store extends Context.Service<
   Store,
@@ -77,8 +76,8 @@ export class Store extends Context.Service<
 /**
  * The directory operations the server runs, each the core's `Directory`
  * operation of the same name. A host answers them from wherever its directory
- * is: the Node host from `directory.db` (`makeStoreDirectory`), the Cloudflare
- * host from its Directory Durable Object. A failure to reach or read the
+ * is: the Cloudflare host from its Directory Durable Object
+ * (`makeStoreDirectory`). A failure to reach or read the
  * directory is a `StoreError`.
  */
 export interface StoreDirectory {

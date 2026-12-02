@@ -7,7 +7,7 @@
 //   push   a fresh backup of the local project, or a snapshot file, is sent
 //          to the server's POST /_/import
 //   pull   the rows the server's GET /_/export answers are loaded into the
-//          local project's database, which can be open in `things serve`
+//          local project's database, which another process can have open
 //
 // The copy takes the source project's own name, whichever alias or case
 // named the source, unless `--as` names it.
@@ -371,7 +371,7 @@ const snapshotFile = (path: string) =>
     });
     if (live) {
       return yield* refuse(
-        `${file} is a live database, not a backup: push the project by its name, or a backup of it (things backup create)`,
+        `${file} is a live database, not a backup: push the project by its name, or a backup of it`,
       );
     }
     return { file, snapshot: yield* readProjectFile(file) } satisfies Sent;
@@ -387,7 +387,7 @@ const localProject = (dir: string, name: string) =>
     return project;
   });
 
-/** A backup of `project` taken now, as `things backup create` takes one, read. */
+/** A backup of `project` taken now into its backups directory, read. */
 const freshBackup = (dir: string, project: string) =>
   Effect.gen(function* () {
     const [backup] = yield* createBackups(dir, project, Date.now());
@@ -566,7 +566,7 @@ export const pushProject = (options: PushOptions) =>
         : {
             name: `project ${from} in ${dir}`,
             migrations: snapshot.migrations,
-            update: "Update this things and open the project with it, as things serve does",
+            update: "Update this things and open the project with it",
           };
 
     // With nothing there to replace, a replace is a plain import.
@@ -699,8 +699,8 @@ export const saveProject = (dir: string, project: string, now: number) =>
 
 /**
  * Makes `project`'s rows in `dir` the snapshot's, in one transaction on a
- * connection of its own, so it works while `things serve` has the database
- * open: the server reads the new rows from then on. A project with no
+ * connection of its own, so it works while another process has the database
+ * open: that process reads the new rows from then on. A project with no
  * database gets one, in place only once the rows are in it (`writeProject`).
  * Without `replace` the project must have no things; with it, `replace` is
  * the state `saveProject` returned, and a project that has changed since is

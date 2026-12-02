@@ -70,11 +70,10 @@ import { errorResponse } from "./guard.ts";
 import { Identity } from "./Identity.ts";
 import { projectPath, registerDatabases, routeProject } from "./project.ts";
 import { Store } from "./Store.ts";
-import { notifyingDatabase } from "./summaries.ts";
 
 /**
- * The SPA's build, which the host provides: the Node host and the Worker
- * serve `@things/dashboard/assets`. Without it the API still serves and the
+ * The SPA's build, which the host provides: the Worker serves
+ * `@things/dashboard/assets`. Without it the API still serves and the
  * pages answer 503.
  */
 export class DashboardAssets extends Context.Service<
@@ -230,7 +229,7 @@ export const addDashboard = (options: {
     const connections = yield* RcMap.make({
       lookup: (project: string) =>
         Effect.gen(function* () {
-          const database = yield* Layer.build(notifyingDatabase(store, project));
+          const database = yield* store.connection(project);
           const version =
             options.dataVersion?.(project) ??
             Dashboard.dataVersion.pipe(

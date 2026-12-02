@@ -1,8 +1,6 @@
 [tools]
 node = "24"
 pnpm = "11.17.0"
-# Compiles the CLI into the standalone executables releases ship (mise run compile).
-bun = "1.4.2"
 
 # This repo's things project. The Claude Code plugin and the pi extension send
 # it to the things server as the X-Things-Project header; a shell with mise
@@ -52,17 +50,10 @@ run = "pnpm install"
 auto = true
 
 [tasks.web-build]
-description = "Build the dashboard (@things/dashboard, vite) into the assets module the CLI and the Worker serve it from"
-run = """
-#!/usr/bin/env bash
+description = "Build the dashboard (@things/dashboard, vite) into the assets module the Worker serves it from"
 # Builds packages/dashboard into packages/dashboard/dist/assets.js, the
-# @things/dashboard/assets module: each built file's bytes by its path. The
-# CLI serves the dashboard from it at / and /<project>/
-# (packages/cli/src/dashboardAssets.ts), from source after a server restart,
-# and a compiled things carries it.
-set -euo pipefail
-pnpm --filter @things/dashboard run build
-"""
+# @things/dashboard/assets module: each built file's bytes by its path.
+run = "pnpm --filter @things/dashboard run build"
 
 [tasks.web-dev]
 description = "The dashboard iteration loop: the Worker under cf dev on port 8787 (worker-dev), generating dev data first into fresh state, with vite in front on port 5173 (HMR on packages/dashboard/src). Ctrl-C stops both. Pass --port <port> after -- for another Worker port. Use this for any work on packages/dashboard/src."
@@ -73,33 +64,6 @@ run = "node packages/worker/scripts/dev.ts web"
 description = "Bootstrap a fresh worktree: install dependencies and build the dashboard"
 depends = ["web-build"]
 run = "echo 'worktree ready — mise run web-dev serves the Worker with dev data and the dashboard'"
-
-[tasks.compile]
-description = "Compile the CLI with bun into standalone executables and release tarballs. Arguments: [--production] [--out <dir>] [<target>...], targets darwin-arm64, darwin-x64, linux-x64, linux-arm64 or all; default this machine's, into dist/release."
-depends = ["web-build"]
-run = """
-#!/usr/bin/env bash
-# For each target, <out>/<target>/things is the executable, and
-# <out>/things-<version>-<target>.tar.gz holds it, with a .sha256 beside it.
-# The version is the release tag's when the tree is clean at a release tag's
-# exact commit, and the build is production; otherwise it's dev-<commit>, and
-# development unless --production. packages/cli/scripts/compile.ts describes
-# the rest.
-set -euo pipefail
-exec bun packages/cli/scripts/compile.ts "$@"
-"""
-
-[tasks."test:compiled"]
-description = "Compile this machine's executable into a temporary directory and run the black-box MCP suite against it"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-target="$(node -p 'process.platform + "-" + process.arch')"
-out="$(mktemp -d)"
-trap 'rm -rf "$out"' EXIT
-mise run compile -- --out "$out" "$target"
-THINGS_TEST_SERVER="$out/$target/things" mise run test:mcp
-"""
 
 [tasks.web-test]
 description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard, vitest with @effect/vitest)"
@@ -166,7 +130,6 @@ mise run test:mcp:example:cloudflare
 mise run lint
 mise run --jobs 1 test
 mise run fmt-check
-mise run test:compiled
 """
 
 [tasks.release]
@@ -176,20 +139,6 @@ run = "./scripts/release"
 [tasks.check]
 description = "Full check: lint + test"
 depends = ["lint", "test"]
-
-[tasks.binstall]
-description = "Install this machine's compiled CLI as ~/bin/things"
-depends = ["web-build"]
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-branch="$(git branch --show-current)"
-if [ "$branch" != "main" ]; then
-  echo "mise run binstall: refusing on branch '$branch' — this replaces the single shared ~/bin/things used by worktrees and sessions, and things migrates a project's database when it opens it. Running an unmerged branch's code against the live store silently upgrades your real data to unreviewed migrations. Switch to the main checkout to install. To try an install from a branch, run scripts/install-cli with a scratch bin dir." >&2
-  exit 1
-fi
-scripts/install-cli "$HOME/bin"
-"""
 
 [tasks."data:seed"]
 description = "Generate dev data through a temporary Worker into fresh state (packages/worker/.wrangler/state). Arguments after --: [--size small|large] [--seed <n>]; the same ones give the same data."
@@ -202,6 +151,14 @@ depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts reset"
 
 [tasks.dogfood]
-description = "Install the compiled CLI and integrations for Claude Code, pi and Codex when available on PATH"
-depends = ["binstall"]
-run = "./scripts/install-harnesses"
+description = "Install the things integrations for Claude Code, pi and Codex when available on PATH, from the main checkout"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+branch="$(git branch --show-current)"
+if [ "$branch" != "main" ]; then
+  echo "mise run dogfood: refusing on branch '$branch' — the integrations load this checkout in place, so every session would run this branch's harness code. Switch to the main checkout to install." >&2
+  exit 1
+fi
+./scripts/install-harnesses
+"""

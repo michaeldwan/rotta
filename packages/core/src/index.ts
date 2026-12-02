@@ -51,7 +51,7 @@ export {
   summaryPrompt,
   type SummaryFailure,
 } from "./SummaryGenerator.ts";
-export { ConfigFile, Hooks, Models, Summaries, ThingsConfig } from "./ThingsConfig.ts";
+export { ConfigFile, Hooks, Models, ThingsConfig } from "./ThingsConfig.ts";
 export { projectNameError } from "./projectName.ts";
 export { parseThingId, ThingId } from "./ThingId.ts";
 export * as Inputs from "./tools/inputs.ts";

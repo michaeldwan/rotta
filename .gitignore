@@ -1,6 +1,3 @@
-# Compiled executables and release tarballs.
-/dist/
-
 # The dashboards' builds (vite) and the assets modules written from them.
 /packages/dashboard/dist/
 

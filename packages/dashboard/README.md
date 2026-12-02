@@ -1,7 +1,7 @@
 # @things/dashboard
 
-The things dashboard on [Effect UI](https://github.com/Effect-TS/ui). `things
-serve`, the compiled executable and the Worker all serve its build.
+The things dashboard on [Effect UI](https://github.com/Effect-TS/ui). The
+Worker serves its build.
 
 ## Layout
 
@@ -43,16 +43,12 @@ serve`, the compiled executable and the Worker all serve its build.
 
 - `mise run web-build` builds it into `dist/assets.js`, the
   `@things/dashboard/assets` module: each built file's bytes by its path.
-  `things serve` from source serves the build it finds when it starts
-  (`packages/cli/src/dashboardAssets.ts`), `mise run compile` compiles it
-  into the executable, and the Worker's build makes its own
+  The Worker serves it, and the Worker's build makes its own
   (`packages/worker/scripts/buildHost.ts`).
 - `mise run web-dev` runs Vite on port 5173 in front of this worktree's
-  server on the dev store (port 7719, or `THINGS_WEB_PORT`). Effect UI's
+  Worker under `cf dev` (port 8787) with generated data. Effect UI's
   DevTools plugin redraws a component edit in place, or reloads and restores
   each instance's Model and query results, and adds its inspector overlay.
-- `mise run web-live` runs the same Vite on port 5174 in front of the
-  installed server already serving the live store. Its writes are real.
 - `mise run web-test` runs the Stories, Scenes and Plays (`*.test.ts` beside
   the components), on vitest with `@effect/vitest`, in Node with no DOM.
 - In dev, the sidebar's footer shows a pill saying whether the server's

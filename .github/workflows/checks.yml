@@ -36,7 +36,3 @@ jobs:
 
       - name: Check formatting
         run: mise run fmt-check
-
-      # A bun difference shows here, before a release builds every platform.
-      - name: Run the MCP suite against the compiled linux-x64 executable
-        run: mise run test:compiled

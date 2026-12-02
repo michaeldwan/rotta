@@ -1,8 +1,7 @@
 // Prime over MCP: the instructions a project's server carries, and the topics
 // the `prime` tool and the procedure prompts return. The text is the Mustache
 // source in the repo's `prime/` directory, which a host loads and provides as
-// `PrimeText` (the Node host reads the files from source and builds them into
-// its bundle; a Workers host bundles them).
+// `PrimeText` (the Worker bundles them).
 import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
 import { Context, Result } from "effect";
 import Mustache from "mustache";

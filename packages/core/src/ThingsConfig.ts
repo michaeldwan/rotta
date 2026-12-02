@@ -16,16 +16,6 @@ export const Hooks = Schema.Struct({
 export type Hooks = typeof Hooks.Type;
 
 /**
- * Summary generation. `command` is the program and its arguments, run with a
- * summary's prompt on stdin to print the summary on stdout. Absent, nothing
- * is generated.
- */
-export const Summaries = Schema.Struct({
-  command: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
-});
-export type Summaries = typeof Summaries.Type;
-
-/**
  * The per-install `config.json`. Decoding ignores unknown keys. Projects are
  * discovered from their databases, not this file.
  */
@@ -33,7 +23,6 @@ export const ConfigFile = Schema.Struct({
   owner: Schema.optionalKey(Schema.String),
   models: Schema.optionalKey(Models),
   hooks: Schema.optionalKey(Hooks),
-  summaries: Schema.optionalKey(Summaries),
   harness: Schema.optionalKey(
     Schema.Record(
       Schema.String,
