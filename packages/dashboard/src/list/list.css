@@ -69,17 +69,6 @@
 .batch .sp {
   flex: 1;
 }
-.lh .notice {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 8px;
-  padding: 6px 6px 6px 10px;
-  border-radius: 7px;
-  background: var(--sunk);
-  color: var(--ink2);
-}
 .rows {
   overflow: auto;
   flex: 1;

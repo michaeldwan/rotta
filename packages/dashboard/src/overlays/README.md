@@ -50,10 +50,13 @@ palette result opens with `RequestedOpenThing({ id })`.
 
 ## Writes
 
-Saving a capture and moving notes are the actions task's (T1308). Until
-then `Capture`'s `RequestedSave` checks the draft and `MovePicker`'s
-`ChosePlan` says what the move would do, each in a status line; those two
-handlers are where the writes go.
+`Capture`'s `RequestedSave` checks the draft and creates the thing, and
+`MovePicker`'s `ChosePlan` moves the notes under the plan chosen, or with
+`makeTask` makes them tasks under it. Each sends `SendWrite`
+(`#queries/SendWrite`) and stays open until it lands: capture then opens the
+new thing, and the picker closes, each reporting with
+`ShellAction.RequestedToast` (the move with an Undo that moves the notes
+back). A refusal stays in the overlay's status line and the toast.
 
 ## Keys
 

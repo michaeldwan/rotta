@@ -7,18 +7,23 @@ export {
   Actor,
   BackupStatus,
   ApiError as ApiErrorBody,
+  ApproveResponse,
+  BatchWriteResponse,
+  Comment,
   FrontierReason,
   GoalCounts,
   ListThing,
   Meta,
   ProjectCounts,
   ProjectsResponse,
+  ReleaseResponse,
   SearchResponse,
   ServerStatus,
   Thing,
   ThingClaim,
   ThingList,
   VersionResponse,
+  WriteResult,
 } from "@things/core/dashboard/schema";
 
 /**

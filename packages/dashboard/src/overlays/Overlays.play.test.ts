@@ -10,7 +10,8 @@ import { AppRoute } from "../routes.ts";
 
 // The overlays in the app as it ships, over a fake of the server's API that
 // answers the search as the server does: recent things for a blank query,
-// title matches otherwise, `has_more` past `limit`.
+// title matches otherwise, `has_more` past `limit`; and creates what capture
+// saves.
 
 const at = "2026-12-01T12:00:00Z";
 const limit = 3;
@@ -59,12 +60,44 @@ const responses: Record<string, (url: URL) => unknown> = {
   "/things/-/api/search": (url) => search(url.searchParams.get("q") ?? ""),
 };
 
+/** What capture created, by id, as the server answers it. */
+const created = new Map<number, ReturnType<typeof asFound>>();
+
+/** Creates a thing from a capture's request body, as POST api/things does. */
+const create = (request: HttpClientRequest.HttpClientRequest) => {
+  const body =
+    request.body._tag === "Uint8Array"
+      ? JSON.parse(new TextDecoder().decode(request.body.body))
+      : {};
+  const id = 100 + created.size;
+  const thing = {
+    id,
+    title: body.title,
+    type: body.type ?? "note",
+    status: "open",
+    frontier: "open",
+    updated_at: at,
+    ...(body.parent === undefined ? {} : { parent_ids: [body.parent] }),
+    body: body.body ?? "",
+    created_at: at,
+  };
+  created.set(id, thing);
+  return HttpClientResponse.fromWeb(request, Response.json(thing));
+};
+
 const ServerFake = Layer.succeed(
   HttpClient.HttpClient,
   HttpClient.make((request, url) => {
+    if (request.method === "POST" && url.pathname === "/things/-/api/things")
+      return Effect.succeed(create(request));
     const one = /^\/things\/-\/api\/things\/(\d+)$/.exec(url.pathname);
     const thing = one === null ? undefined : things.find((t) => t.id === Number(one[1]));
-    const body = one === null ? responses[url.pathname]?.(url) : thing && asFound(thing);
+    const body =
+      one === null
+        ? responses[url.pathname]?.(url)
+        : thing === undefined
+          ? created.get(Number(one[1]))
+          : asFound(thing);
     return Effect.succeed(
       HttpClientResponse.fromWeb(
         request,
@@ -183,9 +216,18 @@ it.layer(at_("/things"), { buildPerTest: true })("the global keys", (it) => {
       yield* play.expect(HtmlLocator.role("alert")).toHaveText("A task goes under a plan.");
       yield* play.change(HtmlLocator.role("combobox", { name: "Under" }), "1");
       yield* play.click(HtmlLocator.role("button", { name: "Save" }));
+      // Saving creates it, says so in the toast, and opens it.
       yield* play
-        .expect(HtmlLocator.role("status"))
-        .toHaveText(/This would create a task, “Write the tests”, under T1\./);
+        .expect(Locator.inside(Locator.className("toast"), Locator.text("Saved T100 under T1")))
+        .toExist();
+      yield* play.expect(capture).toBeAbsent();
+      yield* play
+        .expect(HtmlLocator.role("heading", { name: "Write the tests", level: 1 }))
+        .toExist();
+
+      // Discarding a draft creates nothing.
+      yield* play.press("c");
+      yield* play.type(title, "Never saved");
       yield* play.click(HtmlLocator.role("button", { name: "Discard" }));
       yield* play.expect(capture).toBeAbsent();
 

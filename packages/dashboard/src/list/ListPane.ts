@@ -3,10 +3,22 @@ import { LineIcon } from "#components/Glyph";
 import { indexThings, type ThingIndex } from "#domain/Thing";
 import { relativeTime } from "#domain/Time";
 import { ViewName, viewInfo } from "#domain/View";
+import {
+  cancelMessage,
+  doneToast,
+  refusedToast,
+  seenOf,
+  undoOf,
+  Undo,
+  WriteDone,
+  WriteRefused,
+  WriteRequest,
+} from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
 import { ThingList } from "#queries/ThingList";
 import { keySubscription } from "#shell/keys";
 import { Overlay, Shell, ShellAction } from "#shell/Shell";
-import { Component, UiSchema, type View } from "@effect/ui";
+import { Command, Component, UiSchema, type View } from "@effect/ui";
 import { Html, HtmlCommand } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -17,6 +29,7 @@ import {
   expandable,
   inboxNotes,
   inboxSubtypes,
+  nextAfter,
   treeRows,
   viewCount,
   viewGroups,
@@ -35,9 +48,13 @@ import {
 // previous row, replacing the history entry. Whenever the selection
 // changes, the pane scrolls its row into view.
 //
-// Writes aren't wired here: Move under a plan opens the shell's move picker,
-// and Make a task and Cancel, from the keys or the batch bar, say in the
-// header what they would do, until the actions task wires them (T1308).
+// Triage writes from the keys (M, T, X) and the batch bar: Move under a plan
+// opens the shell's move picker; Make a task makes notes that already have a
+// parent tasks, and opens the picker to choose one for notes that don't;
+// Cancel cancels. The pane sends the write itself (#queries/SendWrite) and
+// reports it to the shell's toast, with an Undo for a cancel. Once notes
+// leave the Inbox, the selection moves to the next note (`nextAfter`),
+// whichever area wrote: the pane follows the shell's `written`.
 
 export const ListPaneProps = Schema.Struct({
   project: Schema.String,
@@ -53,8 +70,10 @@ export const ListPaneModel = Schema.Struct({
   picked: Schema.Array(Schema.Number),
   /** The rows open in the Plans tree. */
   expanded: Schema.Array(Schema.Number),
-  /** What an action that isn't wired yet would have done. */
-  notice: Schema.NullOr(Schema.String),
+  /** The notes a write from this pane is under way for, which the keys leave alone until it lands. */
+  writing: Schema.Array(Schema.Number),
+  /** The last of the shell's `written` that the selection followed. */
+  followed: Schema.NullOr(Schema.Number),
   /** The selection last scrolled into view. */
   shown: Schema.NullOr(Schema.Number),
 });
@@ -74,8 +93,15 @@ export const ListPaneMessage = UiSchema.TaggedEnum({
   ClickedBatchMove: {},
   ClickedBatchTask: {},
   ClickedBatchCancel: {},
-  ClickedDismissNotice: {},
-  ChangedSelection: { id: Schema.NullOr(Schema.Number) },
+  ChangedShell: {},
+  SucceededSendWrite: {
+    request: WriteRequest,
+    done: WriteDone,
+    undo: Schema.NullOr(Undo),
+    from: Schema.NullOr(Schema.Number),
+    next: Schema.NullOr(Schema.Number),
+  },
+  FailedSendWrite: { request: WriteRequest, refused: WriteRefused },
   LoadedThings: {},
   CompletedScrollToRow: { id: Schema.Number, found: Schema.Boolean },
 });
@@ -101,7 +127,8 @@ const initial: ListPaneModel = {
   subtype: "all",
   picked: [],
   expanded: [],
-  notice: null,
+  writing: [],
+  followed: null,
   shown: null,
 };
 
@@ -150,14 +177,6 @@ const pickedNotes = (index: ThingIndex, model: ListPaneModel): ReadonlyArray<num
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-/** What a triage key or button would do to these notes, until it's wired. */
-const wouldDo = (kind: "task" | "cancel", ids: ReadonlyArray<number>): string => {
-  const what = ids.length === 1 ? `T${ids[0]}` : `${ids.length} notes`;
-  return kind === "task"
-    ? `Not wired yet: this would make ${what} ${plural(ids.length, "a task", "tasks")}.`
-    : `Not wired yet: this would cancel ${what}.`;
-};
-
 const ListPaneDef = Html.component({
   name: "ListPane",
   props: ListPaneProps,
@@ -166,7 +185,7 @@ const ListPaneDef = Html.component({
   reads: {
     shell: {
       owner: Shell,
-      onChange: (shell) => ListPaneMessage.ChangedSelection({ id: shell.thingId }),
+      onChange: () => ListPaneMessage.ChangedShell(),
     },
   },
   queries: {
@@ -178,7 +197,7 @@ const ListPaneDef = Html.component({
         AsyncResult.isSuccess(result) ? ListPaneMessage.LoadedThings() : undefined,
     },
   },
-  restore: (model) => ({ ...model, notice: null, shown: null }),
+  restore: (model) => ({ ...model, writing: [], shown: null }),
 });
 
 /** The `$` every handler gets, for the helpers below that several share. */
@@ -191,12 +210,12 @@ const indexOf = ($: Pick<Update, "queries">): ThingIndex | undefined => {
   return result._tag === "Some" ? indexThings(result.value.things) : undefined;
 };
 
-/** Scrolls the selected row into view when the selection isn't the one last shown. */
-const showSelection = ($: Update) => {
+/** Scrolls the selected row into view when the selection isn't the one last shown, with `patch` to the Model. */
+const showSelection = ($: Update, patch: Partial<ListPaneModel> = {}) => {
   const id = $.reads.shell.thingId;
-  if (id === $.model.shown) return $.model;
-  if (id === null) return $.evolve({ shown: null });
-  return $.evolve({ shown: id }).run(
+  if (id === $.model.shown) return Object.keys(patch).length === 0 ? $.model : $.evolve(patch);
+  if (id === null) return $.evolve({ ...patch, shown: null });
+  return $.evolve({ ...patch, shown: id }).run(
     HtmlCommand.scrollIntoView(
       RowRef.at(id),
       ({ found }) => ListPaneMessage.CompletedScrollToRow({ id, found }),
@@ -249,9 +268,7 @@ const pressedKey = ($: Update, key: ListKeyId) => {
     case "cancel": {
       if (!openNote) return $.model;
       const picked = view === "inbox" ? pickedNotes(index, $.model) : [];
-      const ids = picked.length > 0 ? picked : [selected.id];
-      if (key === "move") return $.send(Shell, ShellAction.RequestedOpenMovePicker({ ids }));
-      return $.evolve({ notice: wouldDo(key, ids) });
+      return triage($, index, key, picked.length > 0 ? picked : [selected.id]);
     }
     case "pick": {
       if (view !== "inbox" || !openNote) return $.model;
@@ -264,6 +281,80 @@ const pressedKey = ($: Update, key: ListKeyId) => {
       });
     }
   }
+};
+
+/**
+ * Triage on notes: open the move picker, make them tasks, or cancel them.
+ * Notes with no parent become tasks under a plan chosen in the picker. A
+ * write names the status each note had when the page saw it, so one that
+ * changed underneath is refused, and remembers the note to select once
+ * they leave the Inbox.
+ */
+const triage = (
+  $: Update,
+  index: ThingIndex,
+  kind: "move" | "task" | "cancel",
+  ids: ReadonlyArray<number>,
+) => {
+  const notes = ids.flatMap((id) => index.byId.get(id) ?? []);
+  if (notes.length === 0 || notes.some((note) => $.model.writing.includes(note.id))) return $.model;
+  const noteIds = notes.map((note) => note.id);
+  const orphans = notes.some((note) => (note.parent_ids ?? []).length === 0);
+  if (kind === "move" || (kind === "task" && orphans))
+    return $.send(
+      Shell,
+      ShellAction.RequestedOpenMovePicker({ ids: noteIds, makeTask: kind === "task" }),
+    );
+  const request =
+    kind === "task"
+      ? WriteRequest.cases.MakeTask.make({ things: seenOf(notes), parent: null })
+      : WriteRequest.cases.Close.make({
+          things: seenOf(notes),
+          status: "canceled",
+          message: cancelMessage,
+        });
+  const { thingId, now } = $.reads.shell;
+  const next =
+    $.props.view === "inbox"
+      ? nextAfter(rowIds("inbox", index, $.model, now), thingId, noteIds)
+      : null;
+  return $.evolve({ writing: (writing) => [...writing, ...noteIds] }).run(
+    SendWrite.make({ project: $.props.project, request }).pipe(
+      Command.match({
+        onSuccess: (done) =>
+          ListPaneMessage.SucceededSendWrite({
+            request,
+            done,
+            undo: request._tag === "Close" ? undoOf(request, done) : null,
+            from: thingId,
+            next,
+          }),
+        onFailure: (refused) => ListPaneMessage.FailedSendWrite({ request, refused }),
+      }),
+    ),
+  );
+};
+
+/**
+ * After the shell changed: moves the selection past notes a write took out
+ * of the Inbox, when the shell reports a new one (`written`) and the
+ * selected note was one of them; else scrolls the selection into view.
+ */
+const changedShell = ($: Update) => {
+  const { written, thingId, now } = $.reads.shell;
+  if (written === null || written.seq === $.model.followed) return showSelection($);
+  const followed = { followed: written.seq };
+  const index = indexOf($);
+  if ($.props.view !== "inbox" || index === undefined || thingId === null)
+    return showSelection($, followed);
+  if (!written.ids.includes(thingId)) return showSelection($, followed);
+  const rows = rowIds("inbox", index, $.model, now);
+  // The list may already hold what the write left; then where the note was is lost.
+  if (!rows.includes(thingId)) return showSelection($, followed);
+  const next = nextAfter(rows, thingId, written.ids);
+  return next === null
+    ? $.evolve(followed).send(Shell, ShellAction.RequestedCloseThing())
+    : $.evolve(followed).send(Shell, ShellAction.RequestedSelectThing({ id: next }));
 };
 
 /** The batch bar's notes, or the step that does nothing when none are ticked. */
@@ -299,12 +390,42 @@ export const ListPaneNoDeps = ListPaneDef.make({
       return $.evolve({ picked: (ids) => [...ids, ...shown.filter((id) => !ids.includes(id))] });
     },
     ClickedClearPicked: ($) => $.evolve({ picked: [] }),
-    ClickedBatchMove: ($) =>
-      batch($, (ids) => $.send(Shell, ShellAction.RequestedOpenMovePicker({ ids }))),
-    ClickedBatchTask: ($) => batch($, (ids) => $.evolve({ notice: wouldDo("task", ids) })),
-    ClickedBatchCancel: ($) => batch($, (ids) => $.evolve({ notice: wouldDo("cancel", ids) })),
-    ClickedDismissNotice: ($) => $.evolve({ notice: null }),
-    ChangedSelection: ($) => showSelection($),
+    ClickedBatchMove: ($) => batch($, (ids) => triage($, indexOf($)!, "move", ids)),
+    ClickedBatchTask: ($) => batch($, (ids) => triage($, indexOf($)!, "task", ids)),
+    ClickedBatchCancel: ($) => batch($, (ids) => triage($, indexOf($)!, "cancel", ids)),
+    ChangedShell: ($) => changedShell($),
+    SucceededSendWrite: ($, { request, done, undo, from, next }) => {
+      const ids = new Set(done.things.map((thing) => thing.id));
+      const step = $.evolve({
+        writing: (writing) => writing.filter((id) => !ids.has(id)),
+        picked: (picked) => picked.filter((id) => !ids.has(id)),
+      });
+      const toast = ShellAction.RequestedToast({ toast: doneToast(request, done, undo) });
+      // The selection moves first, so the shell's `written` finds it past the notes already.
+      // Only while the note the write started from is still the one selected.
+      if ($.props.view !== "inbox" || from === null || !ids.has(from))
+        return step.send(Shell, toast);
+      if ($.reads.shell.thingId !== from) return step.send(Shell, toast);
+      return step
+        .send(
+          Shell,
+          next === null
+            ? ShellAction.RequestedCloseThing()
+            : ShellAction.RequestedSelectThing({ id: next }),
+        )
+        .send(Shell, toast);
+    },
+    FailedSendWrite: ($, { request, refused }) => {
+      const ids = new Set(
+        request._tag === "Close" || request._tag === "MakeTask"
+          ? request.things.map((thing) => thing.id)
+          : [],
+      );
+      return $.evolve({ writing: (writing) => writing.filter((id) => !ids.has(id)) }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: refusedToast(request, refused) }),
+      );
+    },
     LoadedThings: ($) => showSelection($),
     // A row that wasn't drawn yet (the list still loading) is scrolled to once it is.
     CompletedScrollToRow: ($, { id, found }) =>
@@ -532,21 +653,10 @@ export const ListPaneNoDeps = ListPaneDef.make({
             h.h1(info.label, count === undefined ? null : h.span(String(count))),
             h.p(info.blurb),
             view === "inbox" && inboxPart(),
-            model.notice !== null &&
-              h.p
-                .class("notice")
-                .attr("role", "status")
-                .children(
-                  model.notice,
-                  h.button
-                    .class("tlink")
-                    .on("click", ListPaneMessage.ClickedDismissNotice())
-                    .children("Dismiss"),
-                ),
           ),
         h.div.class("rows").children(body()),
       );
   },
 });
 
-export const ListPane = ListPaneNoDeps.pipe(Component.provide(ThingList.layer));
+export const ListPane = ListPaneNoDeps.pipe(Component.provide([ThingList.layer, SendWrite.layer]));

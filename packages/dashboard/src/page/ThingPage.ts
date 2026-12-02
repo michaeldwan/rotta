@@ -31,6 +31,18 @@ import {
   type Reason,
   type ThingIndex,
 } from "#domain/Thing";
+import {
+  cancelMessage,
+  closePlanMessage,
+  doneToast,
+  infoToast,
+  refusedToast,
+  undoOf,
+  WriteDone,
+  WriteRefused,
+  WriteRequest,
+} from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
 import { ThingDetail } from "#queries/ThingDetail";
 import { ThingList } from "#queries/ThingList";
 import { Overlay, Shell, ShellAction, type ShellValue } from "#shell/Shell";
@@ -65,8 +77,10 @@ import {
 // What is under it and its links come from the slim list (`ThingList`).
 //
 // Buttons that write (close, approve, release, make a task, cancel, reopen,
-// comment) say what they would do in a notice: the actions task (T1308)
-// wires them to the write API.
+// comment) send the write themselves (#queries/SendWrite), naming the status
+// the page shows as `from`, and report what happened, or the server's
+// reason, to the shell's toast, with an Undo for a close or cancel. Copying
+// reports there too.
 
 export const ThingPageProps = Schema.Struct({
   project: Schema.String,
@@ -87,8 +101,6 @@ export const ThingArticleProps = Schema.Struct({
 export type ThingArticleProps = typeof ThingArticleProps.Type;
 
 const Ids = Schema.Array(Schema.Number);
-
-const Notice = Schema.Struct({ id: Schema.Number, text: Schema.String });
 
 export const ThingArticleModel = Schema.Struct({
   /** Close plan… was pressed, and the person hasn't answered. */
@@ -111,8 +123,8 @@ export const ThingArticleModel = Schema.Struct({
   query: Schema.String,
   /** The comment being written. */
   draft: Schema.String,
-  /** What the page last reported, and its number, which its dismissal names. */
-  notice: Schema.NullOr(Notice),
+  /** A write from the page is under way; its buttons wait for it. */
+  writing: Schema.Boolean,
 });
 export type ThingArticleModel = typeof ThingArticleModel.Type;
 
@@ -126,7 +138,8 @@ export const ThingArticleMessage = UiSchema.TaggedEnum({
   ClickedCopyCommand: { command: Schema.String },
   SucceededCopyText: { what: Schema.String },
   FailedCopyText: { what: Schema.String },
-  CompletedWaitBeforeDismissal: { notice: Schema.Number },
+  SucceededSendWrite: { request: WriteRequest, done: WriteDone },
+  FailedSendWrite: { request: WriteRequest, refused: WriteRefused },
   ClickedOpenGraph: {},
   ClickedClosePlan: {},
   PressedCloseKey: {},
@@ -189,25 +202,8 @@ export const CopyLink = Command.make(
     ),
 );
 
-/** Waits while a notice shows, then says so, naming the notice. */
-export const WaitBeforeDismissal = Command.make(
-  "WaitBeforeDismissal",
-  { args: { notice: Schema.Number } },
-  ({ notice }) =>
-    Effect.sleep("4 seconds").pipe(Effect.as(Msg.CompletedWaitBeforeDismissal({ notice }))),
-);
-
 const toggle = (ids: ReadonlyArray<number>, id: number): ReadonlyArray<number> =>
   ids.includes(id) ? ids.filter((each) => each !== id) : [...ids, id];
-
-/** The next notice after the model's, saying `text`. */
-const nextNotice = (model: ThingArticleModel, text: string) => ({
-  id: (model.notice?.id ?? 0) + 1,
-  text,
-});
-
-/** What a write button says it would do, until the actions task (T1308) wires it. */
-const unwired = (what: string, id: number) => `${what} T${id}: not wired to the server yet`;
 
 /** The open thing in the list's shape, from the detail read, for the state, reasons and bar. */
 export const asListThing = (thing: Thing): ListThing => ({
@@ -271,10 +267,36 @@ const ArticleDef = Html.component({
     },
     things: { query: ThingList, args: ({ props }) => ({ project: props.project }), restore: false },
   },
-  restore: (model) => ({ ...model, notice: null, goalMenu: null }),
+  restore: (model) => ({ ...model, writing: false, goalMenu: null }),
 });
 
 type H = Html.H<ThingArticleMessage>;
+
+/** The `$` every handler gets, for the helpers that several share. */
+const anyUpdate = ArticleDef.update(($) => $.model);
+type Update = Parameters<typeof anyUpdate>[0];
+
+/** The open thing as the page last read it, once it has. */
+const shownThing = ($: Pick<Update, "queries">): Thing | undefined =>
+  AsyncResult.isSuccess($.queries.detail) ? $.queries.detail.value : undefined;
+
+/** Sends a write the page asked for, made from the thing as the page shows it. */
+const write = ($: Update, make: (thing: Thing) => WriteRequest | undefined) => {
+  const thing = shownThing($);
+  if (thing === undefined || $.model.writing) return $.model;
+  const request = make(thing);
+  if (request === undefined) return $.model;
+  return $.evolve({ writing: true, confirming: false, goalMenu: null }).run(
+    SendWrite.make({ project: $.props.project, request }).pipe(
+      Command.match({
+        onSuccess: (done) => Msg.SucceededSendWrite({ request, done }),
+        onFailure: (refused) => Msg.FailedSendWrite({ request, refused }),
+      }),
+    ),
+  );
+};
+
+const seen = (thing: Thing) => [{ id: thing.id, from: thing.status }];
 
 export const ThingArticle = ArticleDef.make({
   init: () => ({
@@ -288,7 +310,7 @@ export const ThingArticle = ArticleDef.make({
     allClosed: false,
     query: "",
     draft: "",
-    notice: null,
+    writing: false,
   }),
   update: {
     ClickedBack: ($) => $.send(Shell, ShellAction.RequestedCloseThing()),
@@ -303,56 +325,76 @@ export const ThingArticle = ArticleDef.make({
         }),
       ),
     ClickedCopyCommand: ($, { command }) => $.run(CopyText.make({ text: command, what: command })),
-    SucceededCopyText: ($, { what }) => {
-      const notice = nextNotice($.model, `Copied ${what}`);
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    FailedCopyText: ($, { what }) => {
-      const notice = nextNotice($.model, `Couldn't copy ${what}`);
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    CompletedWaitBeforeDismissal: ($, { notice }) =>
-      $.model.notice?.id === notice ? $.evolve({ notice: null }) : $.model,
+    SucceededCopyText: ($, { what }) =>
+      $.send(Shell, ShellAction.RequestedToast({ toast: infoToast(`Copied ${what}`) })),
+    FailedCopyText: ($, { what }) =>
+      $.send(Shell, ShellAction.RequestedToast({ toast: infoToast(`Couldn't copy ${what}`) })),
     ClickedOpenGraph: ($) => $.send(Shell, ShellAction.RequestedOpenGraph({ id: $.props.thingId })),
     ClickedClosePlan: ($) => $.evolve({ confirming: true }),
     PressedCloseKey: ($) =>
       isReviewablePlan($.queries.detail) ? $.evolve({ confirming: true }) : $.model,
     ClickedKeepOpen: ($) => $.evolve({ confirming: false }),
-    ClickedConfirmClose: ($) => {
-      const notice = nextNotice($.model, unwired("Closing", $.props.thingId));
-      return $.evolve({ notice, confirming: false }).run(
-        WaitBeforeDismissal.make({ notice: notice.id }),
+    ClickedConfirmClose: ($) =>
+      write($, (thing) =>
+        WriteRequest.cases.Close.make({
+          things: seen(thing),
+          status: "done",
+          message: closePlanMessage,
+        }),
+      ),
+    ClickedApproveGoals: ($) =>
+      write($, (thing) =>
+        WriteRequest.cases.Approve.make({ id: thing.id, from: thing.status, goals: null }),
+      ),
+    ClickedReleaseClaim: ($) =>
+      write($, (thing) => WriteRequest.cases.Release.make({ id: thing.id })),
+    ClickedReopen: ($) =>
+      write($, (thing) => WriteRequest.cases.Reopen.make({ things: seen(thing) })),
+    ClickedMoveUnderPlan: ($) =>
+      $.send(
+        Shell,
+        ShellAction.RequestedOpenMovePicker({ ids: [$.props.thingId], makeTask: false }),
+      ),
+    ClickedMakeTask: ($) => {
+      const thing = shownThing($);
+      if (thing === undefined) return $.model;
+      // A task needs a parent: a note in the inbox gets one in the picker.
+      if ((thing.parent_ids ?? []).length === 0)
+        return $.send(
+          Shell,
+          ShellAction.RequestedOpenMovePicker({ ids: [thing.id], makeTask: true }),
+        );
+      return write($, () =>
+        WriteRequest.cases.MakeTask.make({ things: seen(thing), parent: null }),
       );
     },
-    ClickedApproveGoals: ($) => {
-      const notice = nextNotice($.model, unwired("Approving the goals of", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    ClickedReleaseClaim: ($) => {
-      const notice = nextNotice($.model, unwired("Releasing the claim on", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    ClickedReopen: ($) => {
-      const notice = nextNotice($.model, unwired("Reopening", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    ClickedMoveUnderPlan: ($) =>
-      $.send(Shell, ShellAction.RequestedOpenMovePicker({ ids: [$.props.thingId] })),
-    ClickedMakeTask: ($) => {
-      const notice = nextNotice($.model, unwired("Making a task of", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
-    ClickedCancelNote: ($) => {
-      const notice = nextNotice($.model, unwired("Canceling", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
-    },
+    ClickedCancelNote: ($) =>
+      write($, (thing) =>
+        WriteRequest.cases.Close.make({
+          things: seen(thing),
+          status: "canceled",
+          message: cancelMessage,
+        }),
+      ),
+    SucceededSendWrite: ($, { request, done }) =>
+      $.evolve({
+        writing: false,
+        draft: (draft) => (request._tag === "Comment" ? "" : draft),
+      }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: doneToast(request, done, undoOf(request, done)) }),
+      ),
+    FailedSendWrite: ($, { request, refused }) =>
+      $.evolve({ writing: false }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: refusedToast(request, refused) }),
+      ),
     RequestedOpenGoalMenu: ($, { goal }) => $.evolve({ goalMenu: goal }),
     RequestedCloseGoalMenu: ($) => $.evolve({ goalMenu: null }),
     PickedGoalMenuItem: ($, { goal, value }) => {
       if (value !== "approve") return $.evolve({ goalMenu: null });
-      const notice = nextNotice($.model, unwired(`Approving goal ${goal} of`, $.props.thingId));
-      return $.evolve({ goalMenu: null, notice }).run(
-        WaitBeforeDismissal.make({ notice: notice.id }),
+      return write($, (thing) =>
+        WriteRequest.cases.Approve.make({ id: thing.id, from: thing.status, goals: [goal] }),
       );
     },
     ToggledResult: ($, { goal }) => $.evolve({ results: (ids) => toggle(ids, goal) }),
@@ -372,9 +414,9 @@ export const ThingArticle = ArticleDef.make({
     PressedEscapeInFilter: ($) => $.evolve({ query: "" }),
     UpdatedDraft: ($, { draft }) => $.evolve({ draft }),
     RequestedSendComment: ($) => {
-      if ($.model.draft.trim() === "") return $.model;
-      const notice = nextNotice($.model, unwired("Commenting on", $.props.thingId));
-      return $.evolve({ notice }).run(WaitBeforeDismissal.make({ notice: notice.id }));
+      const body = $.model.draft;
+      if (body.trim() === "") return $.model;
+      return write($, (thing) => WriteRequest.cases.Comment.make({ id: thing.id, body }));
     },
     PressedReplyKey: ($) => $.run(HtmlCommand.Focus.make({ ref: CommentBox }).pipe(Command.asNoop)),
   },
@@ -406,13 +448,6 @@ export const ThingArticle = ArticleDef.make({
           return Page(h, contextOf(h.props.project, h.reads.shell, index), model, thing, index);
         },
       }),
-      model.notice === null
-        ? null
-        : h.div
-            .key(String(model.notice.id))
-            .class("toast")
-            .attr("role", "status")
-            .children(model.notice.text),
     ),
 });
 
@@ -1240,5 +1275,5 @@ export const ThingPageNoDeps = Html.component({
 });
 
 export const ThingPage = ThingPageNoDeps.pipe(
-  Component.provide([ThingDetail.layer, ThingList.layer]),
+  Component.provide([ThingDetail.layer, ThingList.layer, SendWrite.layer]),
 );

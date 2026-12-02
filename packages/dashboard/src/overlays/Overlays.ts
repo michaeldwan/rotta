@@ -133,7 +133,10 @@ export const Overlays = Html.component({
         Capture(h, { props: { project, initialParent: overlay.parent } }),
       project !== null &&
         overlay._tag === "MovePicker" &&
-        MovePicker(h, { key: overlay.ids.join(","), props: { project, ids: overlay.ids } }),
+        MovePicker(h, {
+          key: `${overlay.makeTask ? "task" : "move"}:${overlay.ids.join(",")}`,
+          props: { project, ids: overlay.ids, makeTask: overlay.makeTask },
+        }),
       overlay._tag === "Help" &&
         Dialog(h, {
           props: { open: true },

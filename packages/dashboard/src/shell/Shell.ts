@@ -1,6 +1,7 @@
 import { Component, UiSchema } from "@effect/ui";
 import { Schema } from "effect";
 import { ViewName } from "#domain/View";
+import { Toast } from "#domain/Write";
 
 // The shell's contract with the areas inside it: the list pane (list/), the
 // thing page (page/), the overlays (overlays/) and the graph (graph/).
@@ -23,14 +24,15 @@ import { ViewName } from "#domain/View";
 
 /**
  * What is open over the page: nothing, the palette, capture (under a parent
- * plan, or the inbox), the move picker for notes, help, the project switcher,
- * or the graph around a thing (`id`), or of every root plan (`id: null`).
+ * plan, or the inbox), the move picker for notes (`makeTask` when the plan
+ * chosen is where they become tasks), help, the project switcher, or the
+ * graph around a thing (`id`), or of every root plan (`id: null`).
  */
 export const Overlay = Schema.TaggedUnion({
   None: {},
   Palette: {},
   Capture: { parent: Schema.NullOr(Schema.Number) },
-  MovePicker: { ids: Schema.Array(Schema.Number) },
+  MovePicker: { ids: Schema.Array(Schema.Number), makeTask: Schema.Boolean },
   Help: {},
   ProjectSwitcher: {},
   Graph: { id: Schema.NullOr(Schema.Number) },
@@ -49,6 +51,9 @@ export type Overlay = typeof Overlay.Type;
  *   the list.
  * - `now`: the shell's clock in ms, which ticks each minute, for relative
  *   times (`relativeTime(iso, now)`).
+ * - `written`: the last write that landed from this page, numbered, with
+ *   the things it took from where they were (`Toast.ids`), so the list can
+ *   move its selection past them whichever area made the write.
  */
 export const ShellValue = Schema.Struct({
   project: Schema.NullOr(Schema.String),
@@ -57,6 +62,7 @@ export const ShellValue = Schema.Struct({
   overlay: Overlay,
   narrow: Schema.Boolean,
   now: Schema.Number,
+  written: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ids: Schema.Array(Schema.Number) })),
 });
 export type ShellValue = typeof ShellValue.Type;
 
@@ -68,6 +74,7 @@ export const shellValue = (value: Partial<ShellValue> = {}): ShellValue => ({
   overlay: Overlay.cases.None.make({}),
   narrow: false,
   now: Date.parse("2026-12-02T12:00:00Z"),
+  written: null,
   ...value,
 });
 
@@ -85,7 +92,11 @@ export const shellValue = (value: Partial<ShellValue> = {}): ShellValue => ({
  * - `RequestedOpenGraph`: open the graph around a thing, or of every root
  *   plan with `id: null`.
  * - `RequestedOpenCapture`: open capture, under a plan or for the inbox.
- * - `RequestedOpenMovePicker`: choose a plan to move these notes under.
+ * - `RequestedOpenMovePicker`: choose a plan to move these notes under, or
+ *   with `makeTask` to make them tasks under.
+ * - `RequestedToast`: say what a write did, or why it was refused, in the
+ *   one toast, with its Undo. A landed write's toast also becomes
+ *   `written`.
  * - `RequestedOpenPalette`, `RequestedOpenProjectSwitcher`,
  *   `RequestedOpenHelp`: open that overlay.
  * - `RequestedCloseOverlay`: close what is open over the page.
@@ -100,7 +111,8 @@ export const ShellAction = UiSchema.TaggedEnum({
   RequestedOpenView: { view: ViewName },
   RequestedOpenGraph: { id: Schema.NullOr(Schema.Number) },
   RequestedOpenCapture: { parent: Schema.NullOr(Schema.Number) },
-  RequestedOpenMovePicker: { ids: Schema.Array(Schema.Number) },
+  RequestedOpenMovePicker: { ids: Schema.Array(Schema.Number), makeTask: Schema.Boolean },
+  RequestedToast: { toast: Toast },
   RequestedOpenPalette: {},
   RequestedOpenProjectSwitcher: {},
   RequestedOpenHelp: {},
@@ -120,6 +132,7 @@ export const shellActionTags = [
   "RequestedOpenGraph",
   "RequestedOpenCapture",
   "RequestedOpenMovePicker",
+  "RequestedToast",
   "RequestedOpenPalette",
   "RequestedOpenProjectSwitcher",
   "RequestedOpenHelp",

@@ -40,8 +40,12 @@ A reference can also be a link: `projectHref(project, view, id)` from
 `../routes.ts`.
 
 Writes (status, goals, comments) aren't shell actions. The page's write
-buttons (Close plan, Approve, Release claim, Reopen, Make it a task, Cancel,
-Comment) only show a notice until the actions task (T1308) wires them.
+buttons (Close plan, Approve and a goal's Approve, Release claim, Reopen,
+Make it a task, Cancel, Comment) send the write themselves with `SendWrite`
+(`#queries/SendWrite`), naming the status the page shows as `from`, and
+report it with `ShellAction.RequestedToast`; a close or cancel offers Undo
+(`undoOf` in `#domain/Write`). Make it a task on a note in the inbox opens
+the move picker to choose its plan. Copying reports in the toast too.
 
 ## Keys
 

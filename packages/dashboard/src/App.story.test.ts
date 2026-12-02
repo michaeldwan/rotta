@@ -39,6 +39,7 @@ describe("App", () => {
         overlay: Overlay.cases.None.make({}),
         narrow: false,
         now,
+        written: null,
       });
     }),
   );
@@ -66,7 +67,7 @@ describe("App", () => {
       const opened = [
         [ShellAction.RequestedOpenPalette(), "Palette"],
         [ShellAction.RequestedOpenCapture({ parent: 7 }), "Capture"],
-        [ShellAction.RequestedOpenMovePicker({ ids: [3, 4] }), "MovePicker"],
+        [ShellAction.RequestedOpenMovePicker({ ids: [3, 4], makeTask: false }), "MovePicker"],
         [ShellAction.RequestedOpenHelp(), "Help"],
         [ShellAction.RequestedOpenProjectSwitcher(), "ProjectSwitcher"],
       ] as const;
@@ -76,8 +77,11 @@ describe("App", () => {
         s.send(act(ShellAction.RequestedCloseOverlay()));
         assert.strictEqual(s.model.overlay._tag, "None");
       }
-      s.send(act(ShellAction.RequestedOpenMovePicker({ ids: [3, 4] })));
-      assert.deepStrictEqual(s.model.overlay, Overlay.cases.MovePicker.make({ ids: [3, 4] }));
+      s.send(act(ShellAction.RequestedOpenMovePicker({ ids: [3, 4], makeTask: false })));
+      assert.deepStrictEqual(
+        s.model.overlay,
+        Overlay.cases.MovePicker.make({ ids: [3, 4], makeTask: false }),
+      );
     }),
   );
 

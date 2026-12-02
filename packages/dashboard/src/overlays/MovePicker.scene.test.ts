@@ -2,6 +2,9 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { ListThing } from "#domain/Thing";
+import { doneToast, WriteRequest } from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
+import { Shell, ShellAction } from "#shell/Shell";
 import { matchPlans, MovePickerNoDeps } from "./MovePicker.ts";
 import { ScrollHighlightIntoView } from "./Palette.ts";
 
@@ -22,7 +25,24 @@ const things = [
   thing(4, { title: "A task", type: "task", parent_ids: [1] }),
   thing(5, { title: "Rebuild the docs", updated_at: "2026-12-03T12:00:00Z" }),
   thing(12, { title: "Rebuild nothing" }),
+  thing(7, { title: "A note", type: "note", frontier: "open" }),
+  thing(8, { title: "Another note", type: "note", frontier: "open" }),
 ];
+
+const seen = [
+  { id: 7, from: "open" as const },
+  { id: 8, from: "open" as const },
+];
+const request = WriteRequest.cases.Move.make({ things: seen, parent: 1 });
+const moved = {
+  things: [
+    { id: 7, title: "A note", type: "note" as const, status: "open" as const },
+    { id: 8, title: "Another note", type: "note" as const, status: "open" as const },
+  ],
+  movedNotes: [],
+  cascaded: [],
+  skipped: 0,
+};
 
 describe("matchPlans", () => {
   it("finds open plans by title words or id, most recently changed first", () => {
@@ -38,24 +58,42 @@ describe("matchPlans", () => {
 });
 
 describe("MovePicker", () => {
-  it.effect("scene: filters the plans, moves the highlight and says what the move would do", () =>
-    Effect.gen(function* () {
-      const input = HtmlLocator.role("combobox", { name: "Find a plan by title or id" });
-      const s = yield* HtmlScene.make(MovePickerNoDeps, { project: "things", ids: [7, 8] });
-      s.loaded("things", { things })
-        .expectMount(ScrollHighlightIntoView({ highlight: 0 }))
-        .expect(input)
-        .toHaveAttribute("placeholder", "Move 2 notes under which plan?")
-        .type(input, "rebuild")
-        .expect(HtmlLocator.role("option", { name: /^T5 / }))
-        .toHaveAttribute("aria-selected", "true")
-        .keydown(input, "ArrowDown")
-        .expectMount(ScrollHighlightIntoView({ highlight: 1 }))
-        .expect(HtmlLocator.role("option", { name: /^T1 / }))
-        .toHaveAttribute("aria-selected", "true")
-        .keydown(input, "Enter")
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Moving comes with the write wiring. This would move 2 notes under T1.");
-    }),
+  it.effect(
+    "scene: filters the plans, moves the highlight and moves the notes under the one chosen",
+    () =>
+      Effect.gen(function* () {
+        const input = HtmlLocator.role("combobox", { name: "Find a plan by title or id" });
+        const s = yield* HtmlScene.make(MovePickerNoDeps, {
+          project: "things",
+          ids: [7, 8],
+          makeTask: false,
+        });
+        s.loaded("things", { things })
+          .expectMount(ScrollHighlightIntoView({ highlight: 0 }))
+          .expect(input)
+          .toHaveAttribute("placeholder", "Move 2 notes under which plan?")
+          .type(input, "rebuild")
+          .expect(HtmlLocator.role("option", { name: /^T5 / }))
+          .toHaveAttribute("aria-selected", "true")
+          .keydown(input, "ArrowDown")
+          .expectMount(ScrollHighlightIntoView({ highlight: 1 }))
+          .expect(HtmlLocator.role("option", { name: /^T1 / }))
+          .toHaveAttribute("aria-selected", "true")
+          .keydown(input, "Enter")
+          .expect(HtmlLocator.role("status"))
+          .toHaveText("Moving under T1…")
+          .expectExact(SendWrite)
+          .resolve(SendWrite, moved)
+          .sent(
+            Shell,
+            ShellAction.RequestedToast({
+              toast: doneToast(request, moved, {
+                write: WriteRequest.cases.Move.make({ things: seen, parent: null }),
+                after: "",
+              }),
+            }),
+          )
+          .sent(Shell, ShellAction.RequestedCloseOverlay());
+      }),
   );
 });

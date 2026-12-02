@@ -1,8 +1,20 @@
 import { StatusGlyph } from "#components/Glyph";
 import { indexThings, thingState, type ListThing } from "#domain/Thing";
+import {
+  doneToast,
+  moveUndo,
+  refusedText,
+  refusedToast,
+  seenOf,
+  Undo,
+  WriteDone,
+  WriteRefused,
+  WriteRequest,
+} from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
 import { ThingList } from "#queries/ThingList";
 import { Shell, ShellAction } from "#shell/Shell";
-import { Component, UiSchema } from "@effect/ui";
+import { Command, Component, UiSchema } from "@effect/ui";
 import { Dialog } from "@effect/ui-kit";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -17,21 +29,28 @@ import { markWords, queryWords } from "./paletteRows.ts";
 // id; up and down move the highlight, Enter or a click chooses, Escape
 // closes.
 //
-// Moving is the actions task's (T1308): until then choosing a plan says
-// what the move would do.
+// Choosing a plan moves the notes under it, or with `makeTask` makes them
+// tasks under it, which is how a note in the inbox becomes a task. The
+// picker stays open while the write is under way and closes once it lands,
+// reporting it to the shell's toast with an Undo that moves the notes back;
+// a refusal stays in the picker, so another plan can be chosen.
 
 export const MovePickerProps = Schema.Struct({
   project: Schema.String,
   /** The notes to move. */
   ids: Schema.Array(Schema.Number),
+  /** The plan chosen is where the notes become tasks, not only where they move. */
+  makeTask: Schema.Boolean,
 });
 export type MovePickerProps = typeof MovePickerProps.Type;
 
 export const MovePickerModel = Schema.Struct({
   query: Schema.String,
   highlight: Schema.Number,
-  /** What choosing a plan did, or would do. */
+  /** Why the last write was refused, or that one is under way. */
   notice: Schema.NullOr(Schema.String),
+  /** A write is under way. */
+  writing: Schema.Boolean,
 });
 export type MovePickerModel = typeof MovePickerModel.Type;
 
@@ -40,6 +59,8 @@ export const MovePickerMessage = UiSchema.TaggedEnum({
   PressedKey: { key: Schema.String },
   ChosePlan: { id: Schema.Number },
   RequestedCloseMovePicker: {},
+  SucceededSendWrite: { request: WriteRequest, done: WriteDone, undo: Schema.NullOr(Undo) },
+  FailedSendWrite: { request: WriteRequest, refused: WriteRefused },
 });
 export type MovePickerMessage = typeof MovePickerMessage.Type;
 
@@ -70,6 +91,12 @@ export const matchPlans = (
 export const movingWhat = (ids: ReadonlyArray<number>): string =>
   ids.length === 1 ? `T${ids[0]}` : `${ids.length} notes`;
 
+/** What the picker asks: where the notes move, or where they become tasks. */
+const question = (props: MovePickerProps): string =>
+  props.makeTask
+    ? `Make ${movingWhat(props.ids)} ${props.ids.length === 1 ? "a task" : "tasks"} under which plan?`
+    : `Move ${movingWhat(props.ids)} under which plan?`;
+
 const listboxId = "move-results";
 const optionId = (id: number) => `move-option-${id}`;
 
@@ -96,7 +123,7 @@ const plansOf = (model: MovePickerModel, queries: MovePickerQueries) => {
 };
 
 export const MovePickerNoDeps = MovePickerDef.make({
-  init: () => ({ query: "", highlight: 0, notice: null }),
+  init: () => ({ query: "", highlight: 0, notice: null, writing: false }),
   update: {
     UpdatedQuery: ($, { value }) => $.evolve({ query: value, highlight: 0, notice: null }),
     PressedKey: ($, { key }) => {
@@ -105,11 +132,40 @@ export const MovePickerNoDeps = MovePickerDef.make({
       if (key === "ArrowDown") return $.evolve({ highlight: Math.min(at + 1, last) });
       return $.evolve({ highlight: Math.max(at - 1, 0) });
     },
-    ChosePlan: ($, { id }) =>
-      $.evolve({
-        notice: `Moving comes with the write wiring. This would move ${movingWhat($.props.ids)} under T${id}.`,
-      }),
+    ChosePlan: ($, { id }) => {
+      const list = AsyncResult.value($.queries.things);
+      if ($.model.writing || list._tag === "None") return $.model;
+      const index = indexThings(list.value.things);
+      const notes = $.props.ids.flatMap((note) => index.byId.get(note) ?? []);
+      if (notes.length === 0) return $.model;
+      const things = seenOf(notes);
+      const request = $.props.makeTask
+        ? WriteRequest.cases.MakeTask.make({ things, parent: id })
+        : WriteRequest.cases.Move.make({ things, parent: id });
+      // Undo moves them back; making a task has no second write that reverses it.
+      const undo = $.props.makeTask ? null : moveUndo(notes, $.props.ids);
+      return $.evolve({
+        writing: true,
+        notice: $.props.makeTask ? `Making tasks under T${id}…` : `Moving under T${id}…`,
+      }).run(
+        SendWrite.make({ project: $.props.project, request }).pipe(
+          Command.match({
+            onSuccess: (done) => MovePickerMessage.SucceededSendWrite({ request, done, undo }),
+            onFailure: (refused) => MovePickerMessage.FailedSendWrite({ request, refused }),
+          }),
+        ),
+      );
+    },
     RequestedCloseMovePicker: ($) => $.send(Shell, ShellAction.RequestedCloseOverlay()),
+    SucceededSendWrite: ($, { request, done, undo }) =>
+      $.evolve({ writing: false, notice: null })
+        .send(Shell, ShellAction.RequestedToast({ toast: doneToast(request, done, undo) }))
+        .send(Shell, ShellAction.RequestedCloseOverlay()),
+    FailedSendWrite: ($, { request, refused }) =>
+      $.evolve({ writing: false, notice: refusedText(request, refused) }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: refusedToast(request, refused) }),
+      ),
   },
   view: (h, model) => {
     const plans = plansOf(model, h.queries);
@@ -132,11 +188,16 @@ export const MovePickerNoDeps = MovePickerDef.make({
             dialog.viewport(h.div.class("ovp")).children(
               dialog
                 .popup(h.div.class("pal"))
-                .attr("aria-label", `Move ${movingWhat(h.props.ids)} under a plan`)
+                .attr(
+                  "aria-label",
+                  h.props.makeTask
+                    ? `Make ${movingWhat(h.props.ids)} a task under a plan`
+                    : `Move ${movingWhat(h.props.ids)} under a plan`,
+                )
                 .children(
                   dialog
                     .initialFocus(h.input)
-                    .attr("placeholder", `Move ${movingWhat(h.props.ids)} under which plan?`)
+                    .attr("placeholder", question(h.props))
                     .attr("aria-label", "Find a plan by title or id")
                     .attr("autocomplete", "off")
                     .attr("spellcheck", "false")
@@ -225,4 +286,6 @@ export const MovePickerNoDeps = MovePickerDef.make({
   },
 });
 
-export const MovePicker = MovePickerNoDeps.pipe(Component.provide(ThingList.layer));
+export const MovePicker = MovePickerNoDeps.pipe(
+  Component.provide([ThingList.layer, SendWrite.layer]),
+);

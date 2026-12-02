@@ -1,10 +1,13 @@
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
-import { Clock, Effect, Schema, Stream } from "effect";
+import { Toaster, ToasterRelay, ToastProvider } from "@effect/ui-kit";
+import { Clock, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { nextTheme, ThemeChoice, themeStorageKey } from "#domain/Theme";
 import { ListProjects } from "#queries/ListProjects";
 import { ProjectChanges } from "#queries/ProjectChanges";
+import { SendWrite } from "#queries/SendWrite";
+import { refusedText, Undo, undoneText, WriteDone, WriteRefused, type Toast } from "#domain/Write";
 import { ThingDetail } from "#queries/ThingDetail";
 import { ThingList } from "#queries/ThingList";
 import { Overlay, ShellAction, type ShellValue } from "#shell/Shell";
@@ -33,6 +36,13 @@ import { AppRoute, type Place, placeOf, projectRoute, projectsHref } from "./rou
 // (`ProjectChanges`): each new version invalidates the project's reads
 // (`RefreshProject`), whose entries keep their last result while they
 // refetch, so neither the list's scroll nor the selection moves.
+//
+// Writes are the areas' own (#queries/SendWrite), and each reports what
+// happened with `RequestedToast`. The root shows it in the one toast (the
+// kit's ToastProvider, posted to through its Toaster), keeps its Undo, and
+// runs that second write itself, since the area that made the first may be
+// gone by the time Undo is pressed. A landed write also becomes the shell's
+// `written`, which the list follows to move its selection past what left it.
 
 const AppNavigation = Router.navigable(AppRoute);
 
@@ -68,6 +78,12 @@ export const AppModel = Schema.Struct({
   lastProject: Schema.NullOr(Schema.String),
   /** The open project's data version as last seen, to tell a new one. */
   version: Schema.NullOr(Schema.Number),
+  /** The last landed write, numbered, as the shell shares it. */
+  written: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ids: Schema.Array(Schema.Number) })),
+  /** How many toasts have been posted, to number the next. */
+  toasts: Schema.Number,
+  /** The toast that shows an Undo, and the write it runs. */
+  undo: Schema.NullOr(Schema.Struct({ toast: Schema.String, undo: Undo })),
 });
 export type AppModel = typeof AppModel.Type;
 
@@ -78,6 +94,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedClock: { now: Schema.Number },
   ChangedVersion: { version: Schema.Number },
   ResolvedThingRef: { id: Schema.Number },
+  ClickedUndo: { toast: Schema.String },
+  DismissedToast: { id: Schema.String },
+  SucceededSendWrite: { undo: Undo, done: WriteDone },
+  FailedSendWrite: { undo: Undo, refused: WriteRefused },
 });
 export type AppMessage = typeof AppMessage.Type;
 
@@ -113,6 +133,53 @@ export const RefreshProject = Command.make(
     ).pipe(Effect.as(Component.noop)),
 );
 
+/** Shows a toast, or replaces the one showing: the provider keeps one toast at a time. */
+export class PostToast extends Command.Service<PostToast>()("things/PostToast", {
+  args: {
+    id: Schema.String,
+    title: Schema.String,
+    type: Schema.String,
+    timeout: Schema.Number,
+  },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const toaster = yield* Toaster;
+      return (toast: {
+        readonly id: string;
+        readonly title: string;
+        readonly type: string;
+        readonly timeout: number;
+      }) => toaster.add(toast);
+    }),
+  );
+}
+
+/** How long a toast stays: longer for a refusal to read, or an Undo to reach. */
+const toastTimeout = (toast: Toast): number =>
+  toast.tone === "refused" ? 9000 : toast.undo !== null ? 7000 : 4000;
+
+/** The step for a toast: posts it, keeps its Undo, and records a landed write as `written`. */
+const postToast = (model: AppModel, toast: Toast) => {
+  const seq = model.toasts + 1;
+  const id = `toast-${seq}`;
+  return {
+    model: {
+      ...model,
+      toasts: seq,
+      undo: toast.undo === null ? null : { toast: id, undo: toast.undo },
+      written:
+        toast.tone === "done" && toast.ids.length > 0 ? { seq, ids: toast.ids } : model.written,
+    },
+    command: PostToast.make({
+      id,
+      title: toast.text,
+      type: toast.tone,
+      timeout: toastTimeout(toast),
+    }),
+  };
+};
+
 /** The thing segment to resolve: one in the URL that isn't an integer id. */
 export const unresolvedRef = (
   place: Place,
@@ -133,6 +200,7 @@ export const shellValueOf = (model: AppModel): ShellValue => {
     overlay: model.overlay,
     narrow: model.narrow,
     now: model.now,
+    written: model.written,
   };
 };
 
@@ -192,8 +260,12 @@ const requestedShellAction = AppDef.update("RequestedShellAction", ($, { action 
     RequestedOpenGraph: ({ id }) => $.evolve({ overlay: Overlay.cases.Graph.make({ id }) }),
     RequestedOpenCapture: ({ parent }) =>
       $.evolve({ overlay: Overlay.cases.Capture.make({ parent }) }),
-    RequestedOpenMovePicker: ({ ids }) =>
-      $.evolve({ overlay: Overlay.cases.MovePicker.make({ ids }) }),
+    RequestedOpenMovePicker: ({ ids, makeTask }) =>
+      $.evolve({ overlay: Overlay.cases.MovePicker.make({ ids, makeTask }) }),
+    RequestedToast: ({ toast }) => {
+      const { model, command } = postToast($.model, toast);
+      return $.evolve(model).run(command);
+    },
     RequestedOpenPalette: () => $.evolve({ overlay: Overlay.cases.Palette.make({}) }),
     RequestedOpenProjectSwitcher: () =>
       $.evolve({ overlay: Overlay.cases.ProjectSwitcher.make({}) }),
@@ -221,6 +293,9 @@ export const AppNoDeps = AppDef.make({
       now: $.props.initialNow,
       lastProject: place._tag === "Project" ? place.project : null,
       version: null,
+      written: null,
+      toasts: 0,
+      undo: null,
     };
   },
   update: {
@@ -249,6 +324,40 @@ export const AppNoDeps = AppDef.make({
         RefreshProject.make({ project: place.project }).pipe(Command.asNoop),
       );
     },
+    ClickedUndo: ($, { toast }) => {
+      const place = placeOf($.model.route);
+      const kept = $.model.undo;
+      if (kept === null || kept.toast !== toast || place._tag !== "Project") return $.model;
+      const { undo } = kept;
+      return $.evolve({ undo: null }).run(
+        SendWrite.make({ project: place.project, request: undo.write }).pipe(
+          Command.match({
+            onSuccess: (done) => AppMessage.SucceededSendWrite({ undo, done }),
+            onFailure: (refused) => AppMessage.FailedSendWrite({ undo, refused }),
+          }),
+        ),
+      );
+    },
+    DismissedToast: ($, { id }) =>
+      $.model.undo?.toast === id ? $.evolve({ undo: null }) : $.model,
+    SucceededSendWrite: ($, { undo, done }) => {
+      const { model, command } = postToast($.model, {
+        text: undoneText(undo, done),
+        tone: "done",
+        undo: null,
+        ids: [],
+      });
+      return $.evolve(model).run(command);
+    },
+    FailedSendWrite: ($, { undo, refused }) => {
+      const { model, command } = postToast($.model, {
+        text: `Couldn't undo. ${refusedText(undo.write, refused)}`,
+        tone: "refused",
+        undo: null,
+        ids: [],
+      });
+      return $.evolve(model).run(command);
+    },
     ResolvedThingRef: ($, { id }) => {
       const place = placeOf($.model.route);
       if (place._tag !== "Project" || unresolvedRef(place) === undefined) return $.model;
@@ -276,73 +385,113 @@ export const AppNoDeps = AppDef.make({
       Head.title(place._tag === "Project" ? place.project : "things"),
     ];
   },
-  view: (h, model) => {
-    const place = placeOf(model.route);
-    return ShellProvider(h, {
-      props: shellValueOf(model),
-      onEmit: { RequestedAction: ({ action }) => AppMessage.RequestedShellAction({ action }) },
-      view: () => {
-        if (place._tag === "Projects")
-          return h.div.children(
-            ProjectsPage(h, { props: { host: h.props.host, from: model.lastProject } }),
-            Overlays(h, { props: { project: null, overlay: model.overlay } }),
-          );
-        if (place._tag === "NotFound")
-          return h.main
-            .class("ppage")
-            .children(
-              h.div
-                .class("pin")
-                .children(
-                  h.h1("Nothing here"),
-                  h.p.class("lede").children(`No project page is at ${place.path}.`),
-                  h.a.class("btn").attr("href", projectsHref()).children("All projects"),
-                ),
-            );
-        const { project, view } = place;
-        const ref = unresolvedRef(place);
-        const unknownRef = ref !== undefined && AsyncResult.isFailure(h.queries.resolved);
-        return h.div.class("app", model.narrow && place.thing !== undefined && "detail").children(
-          TabBar(h, { key: project, props: { project, view, host: h.props.host } }),
-          Sidebar(h, {
-            key: project,
-            props: { project, view, host: h.props.host, theme: model.theme },
-          }),
-          ListPane(h, { key: project, props: { project, view, overlay: model.overlay } }),
-          unknownRef
-            ? h.main
-                .class("doc")
-                .children(
-                  h.div
-                    .class("none")
-                    .attr("role", "alert")
-                    .children(`No thing in ${project} has the id ${ref.ref}.`),
-                )
-            : ThingPage(h, {
-                key: project,
-                props: { project, thingId: place.thingId ?? null, overlay: model.overlay },
-              }),
-          Overlays(h, { props: { project, overlay: model.overlay } }),
-          model.overlay._tag === "Graph" &&
-            GraphView(h, {
-              key: project,
-              props: { project, id: model.overlay.id, overlay: model.overlay },
-              fallback: (result) =>
-                h.div
-                  .class("mapfull")
-                  .children(
-                    h.p
-                      .class("none")
-                      .children(
-                        result._tag === "Failure" ? "The graph couldn't be loaded." : "Loading…",
-                      ),
-                  ),
-            }),
-        );
-      },
-    });
-  },
+  view: (h, model) =>
+    ToastProvider(h, {
+      props: { limit: 1 },
+      onEmit: { Dismissed: ({ id }) => AppMessage.DismissedToast({ id }) },
+      view: (toasts) =>
+        h.div.class("root").children(
+          ToasterRelay(h, {}),
+          Body(h, model),
+          toasts.viewport(h.div.class("toasts")).children(
+            toasts.toasts.map((toast) =>
+              toasts.root({ element: h.div.class("toast"), toast }).children(
+                toasts.title({ element: h.span, toast }).children(toast.title),
+                model.undo?.toast === toast.id &&
+                  toasts
+                    .action({ element: h.button, toast })
+                    .on("click", AppMessage.ClickedUndo({ toast: toast.id }))
+                    .children("Undo"),
+                toasts
+                  .close({ element: h.button.class("tx"), toast })
+                  .attr("aria-label", "Dismiss")
+                  .children("×"),
+              ),
+            ),
+          ),
+        ),
+    }),
 });
 
-/** The root with the Layers of the reads it runs itself. */
-export const App = AppNoDeps.pipe(Component.provide([ProjectChanges.layer, ThingDetail.layer]));
+type AppH = Parameters<Parameters<typeof AppDef.make>[0]["view"]>[0];
+
+/** The shell and what is in it: the projects page, or a project's panes and overlays. */
+const Body = (h: AppH, model: AppModel) => {
+  const place = placeOf(model.route);
+  return ShellProvider(h, {
+    props: shellValueOf(model),
+    onEmit: { RequestedAction: ({ action }) => AppMessage.RequestedShellAction({ action }) },
+    view: () => {
+      if (place._tag === "Projects")
+        return h.div.children(
+          ProjectsPage(h, { props: { host: h.props.host, from: model.lastProject } }),
+          Overlays(h, { props: { project: null, overlay: model.overlay } }),
+        );
+      if (place._tag === "NotFound")
+        return h.main
+          .class("ppage")
+          .children(
+            h.div
+              .class("pin")
+              .children(
+                h.h1("Nothing here"),
+                h.p.class("lede").children(`No project page is at ${place.path}.`),
+                h.a.class("btn").attr("href", projectsHref()).children("All projects"),
+              ),
+          );
+      const { project, view } = place;
+      const ref = unresolvedRef(place);
+      const unknownRef = ref !== undefined && AsyncResult.isFailure(h.queries.resolved);
+      return h.div.class("app", model.narrow && place.thing !== undefined && "detail").children(
+        TabBar(h, { key: project, props: { project, view, host: h.props.host } }),
+        Sidebar(h, {
+          key: project,
+          props: { project, view, host: h.props.host, theme: model.theme },
+        }),
+        ListPane(h, { key: project, props: { project, view, overlay: model.overlay } }),
+        unknownRef
+          ? h.main
+              .class("doc")
+              .children(
+                h.div
+                  .class("none")
+                  .attr("role", "alert")
+                  .children(`No thing in ${project} has the id ${ref.ref}.`),
+              )
+          : ThingPage(h, {
+              key: project,
+              props: { project, thingId: place.thingId ?? null, overlay: model.overlay },
+            }),
+        Overlays(h, { props: { project, overlay: model.overlay } }),
+        model.overlay._tag === "Graph" &&
+          GraphView(h, {
+            key: project,
+            props: { project, id: model.overlay.id, overlay: model.overlay },
+            fallback: (result) =>
+              h.div
+                .class("mapfull")
+                .children(
+                  h.p
+                    .class("none")
+                    .children(
+                      result._tag === "Failure" ? "The graph couldn't be loaded." : "Loading…",
+                    ),
+                ),
+          }),
+      );
+    },
+  });
+};
+
+/**
+ * The root with the Layers it runs itself: its reads, the writes Undo
+ * sends, and the Toaster it posts toasts through.
+ */
+export const App = AppNoDeps.pipe(
+  Component.provide([
+    ProjectChanges.layer,
+    ThingDetail.layer,
+    SendWrite.layer,
+    Layer.provideMerge(PostToast.layer, Toaster.layer),
+  ]),
+);

@@ -18,10 +18,14 @@ phone, the whole screen under the tab bar.
   `ready` and that no live claim holds, as `/_/projects` counts them. The
   `ready` tool also holds back a thing behind an open blocker further up a
   `blocks` chain; the view doesn't (T1310).
-- **Not wired yet**: Make a task and Cancel (T, X and the batch bar) say in
-  the header what they would do; the actions task (T1308) wires them.
-  `nextAfter` in `views.ts` gives the row to select once notes leave the
-  list.
+- **Triage writes**: M and the batch bar's Move open the shell's move
+  picker. T and Make tasks make notes that have a parent tasks, and open the
+  picker (`makeTask`) for notes in the inbox, since a task needs a parent.
+  X and Cancel cancel. The pane sends the write itself (`SendWrite`, below)
+  and reports it with `RequestedToast`. Once notes leave the Inbox, the
+  selection moves to the next row (`nextAfter` in `views.ts`): for the
+  pane's own writes from where the write started, and for a write from the
+  picker or the page by following the shell's `written`.
 
 ## Reading data
 
@@ -33,6 +37,14 @@ phone, the whole screen under the tab bar.
   scroll or selection on a new result.
 - Where the person is: `reads: { shell: Shell }`, then `h.reads.shell`
   (`thingId` is the selected row, `narrow`, `now` for relative times).
+
+## Writes
+
+`SendWrite` (`#queries/SendWrite`) sends one write (`WriteRequest` from
+`#domain/Write`) and refetches the project's reads. Several areas issue it,
+so map its result with `Command.match`. Report the outcome to the shell with
+`ShellAction.RequestedToast({ toast })`, using `doneToast` (with `undoOf`'s
+Undo, if any) or `refusedToast`.
 
 ## Asking the shell
 

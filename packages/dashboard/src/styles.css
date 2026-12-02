@@ -723,11 +723,21 @@ kbd {
   padding: 12vh 16px 16px;
   z-index: 50;
 }
+/* the one toast: the kit's viewport is a popover in the top layer */
+.root {
+  height: 100%;
+}
+.toasts {
+  inset: auto 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  width: fit-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 auto;
+  border: 0;
+  padding: 0;
+  background: none;
+  overflow: visible;
+}
 .toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(-50%);
   background: var(--ink);
   color: var(--bg);
   border-radius: 9px;
@@ -737,7 +747,14 @@ kbd {
   align-items: center;
   font-size: 13px;
   box-shadow: var(--shadow);
-  z-index: 60;
+  transition: opacity 0.15s;
+}
+.toast[data-limited] {
+  display: none;
+}
+.toast[data-starting-style],
+.toast[data-ending-style] {
+  opacity: 0;
 }
 .toast button {
   color: var(--bg);
@@ -745,6 +762,15 @@ kbd {
   padding: 2px 8px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--bg) 16%, transparent);
+  flex: none;
+}
+.toast button.tx {
+  font-weight: 400;
+  background: none;
+  padding: 2px 4px;
+}
+.toast button:focus-visible {
+  outline-color: var(--bg);
 }
 @keyframes pulse {
   0% {

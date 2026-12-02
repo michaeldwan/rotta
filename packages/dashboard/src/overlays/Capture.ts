@@ -1,7 +1,16 @@
 import { isClosed, type ListThing } from "#domain/Thing";
+import {
+  doneToast,
+  refusedText,
+  refusedToast,
+  WriteDone,
+  WriteRefused,
+  WriteRequest,
+} from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
 import { ThingList } from "#queries/ThingList";
 import { Shell, ShellAction } from "#shell/Shell";
-import { Component, UiSchema } from "@effect/ui";
+import { Command, Component, UiSchema } from "@effect/ui";
 import { Dialog } from "@effect/ui-kit";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -12,8 +21,10 @@ import { AsyncResult } from "effect/reactivity";
 // and an optional subtype. Cmd-Enter or Save saves, Escape or Discard throws
 // the draft away.
 //
-// Saving is the actions task's (T1308): until then Save checks the draft and
-// says what it would create.
+// Save checks the draft and creates the thing (#queries/SendWrite). Capture
+// stays open while the write is under way; once it lands the shell's toast
+// says so, with no Undo, and the new thing opens. A refusal keeps the draft
+// and says why under the form.
 
 export const CaptureType = Schema.Literals(["note", "task", "plan"]);
 export type CaptureType = typeof CaptureType.Type;
@@ -34,8 +45,10 @@ export const CaptureModel = Schema.Struct({
   subtype: Schema.String,
   /** A save was asked for, so problems with the draft show. */
   tried: Schema.Boolean,
-  /** What saving did, or would do, as a line under the form. */
+  /** That saving is under way, or why the server refused it, as a line under the form. */
   notice: Schema.NullOr(Schema.String),
+  /** A save is under way. */
+  writing: Schema.Boolean,
 });
 export type CaptureModel = typeof CaptureModel.Type;
 
@@ -48,6 +61,8 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   RequestedSave: {},
   ClickedDiscard: {},
   RequestedCloseCapture: {},
+  SucceededSendWrite: { request: WriteRequest, done: WriteDone },
+  FailedSendWrite: { request: WriteRequest, refused: WriteRefused },
 });
 export type CaptureMessage = typeof CaptureMessage.Type;
 
@@ -112,6 +127,7 @@ export const CaptureNoDeps = CaptureDef.make({
     subtype: "",
     tried: false,
     notice: null,
+    writing: false,
   }),
   update: {
     PickedType: ($, { type }) => $.evolve({ type, notice: null }),
@@ -121,12 +137,39 @@ export const CaptureNoDeps = CaptureDef.make({
       $.evolve({ parent: value === "" ? null : Number(value), notice: null }),
     UpdatedSubtype: ($, { value }) => $.evolve({ subtype: value, notice: null }),
     RequestedSave: ($) => {
+      if ($.model.writing) return $.model;
       if (captureProblem($.model) !== null) return $.evolve({ tried: true, notice: null });
+      const { type, title, body, parent, subtype } = $.model;
+      const request = WriteRequest.cases.Create.make({ type, title, body, parent, subtype });
       return $.evolve({
         tried: true,
-        notice: `Saving comes with the write wiring. This would create ${captureSummary($.model)}.`,
-      });
+        writing: true,
+        notice: `Saving ${captureSummary($.model)}…`,
+      }).run(
+        SendWrite.make({ project: $.props.project, request }).pipe(
+          Command.match({
+            onSuccess: (done) => CaptureMessage.SucceededSendWrite({ request, done }),
+            onFailure: (refused) => CaptureMessage.FailedSendWrite({ request, refused }),
+          }),
+        ),
+      );
     },
+    SucceededSendWrite: ($, { request, done }) => {
+      const step = $.evolve({ writing: false, notice: null }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: doneToast(request, done, null) }),
+      );
+      const created = done.things[0];
+      // Opening the new thing also closes capture.
+      return created === undefined
+        ? step.send(Shell, ShellAction.RequestedCloseOverlay())
+        : step.send(Shell, ShellAction.RequestedOpenThing({ id: created.id }));
+    },
+    FailedSendWrite: ($, { request, refused }) =>
+      $.evolve({ writing: false, notice: refusedText(request, refused) }).send(
+        Shell,
+        ShellAction.RequestedToast({ toast: refusedToast(request, refused) }),
+      ),
     ClickedDiscard: ($) => $.send(Shell, ShellAction.RequestedCloseOverlay()),
     RequestedCloseCapture: ($) => $.send(Shell, ShellAction.RequestedCloseOverlay()),
   },
@@ -272,4 +315,4 @@ export const CaptureNoDeps = CaptureDef.make({
   },
 });
 
-export const Capture = CaptureNoDeps.pipe(Component.provide(ThingList.layer));
+export const Capture = CaptureNoDeps.pipe(Component.provide([ThingList.layer, SendWrite.layer]));

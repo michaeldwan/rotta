@@ -4,16 +4,12 @@ import { Locator } from "@effect/ui/testing";
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { ListThing, Thing } from "#domain/Api";
+import { doneToast, infoToast, WriteRequest } from "#domain/Write";
+import { SendWrite } from "#queries/SendWrite";
 import { Overlay, Shell, ShellAction, shellValue } from "#shell/Shell";
 import type { Goal } from "@things/core/dashboard/schema";
 import { at, detail, row } from "./fixtures.ts";
-import {
-  CopyText,
-  ThingArticle,
-  ThingArticleMessage,
-  ThingPageNoDeps,
-  WaitBeforeDismissal,
-} from "./ThingPage.ts";
+import { CopyText, ThingArticle, ThingArticleMessage, ThingPageNoDeps } from "./ThingPage.ts";
 
 const props = (thingId: number) => ({
   project: "things",
@@ -33,6 +29,13 @@ const goal = (id: number, fields: Partial<Goal> = {}): Goal => ({
 });
 
 const bar = HtmlLocator.role("region", { name: "What to do" });
+
+const released = {
+  things: [{ id: 2, title: "Thing 2", type: "task" as const, status: "open" as const }],
+  movedNotes: [],
+  cascaded: [],
+  skipped: 0,
+};
 
 /** A Scene of the page for `thing`, with the list holding `things`. */
 const page = (thing: Thing, things: ReadonlyArray<ListThing>) =>
@@ -119,14 +122,7 @@ describe("ThingPage", () => {
         .click(HtmlLocator.role("button", { name: "Copy /things:plan T1" }))
         .expectExact(CopyText)
         .resolve(CopyText, ThingArticleMessage.SucceededCopyText({ what: "/things:plan T1" }))
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Copied /things:plan T1")
-        .resolve(
-          WaitBeforeDismissal,
-          ThingArticleMessage.CompletedWaitBeforeDismissal({ notice: 1 }),
-        )
-        .expect(HtmlLocator.role("status"))
-        .toBeAbsent();
+        .sent(Shell, ShellAction.RequestedToast({ toast: infoToast("Copied /things:plan T1") }));
     }),
   );
 
@@ -157,11 +153,13 @@ describe("ThingPage", () => {
       s.expect(bar)
         .toHaveText(/Claimed by claude-code.*claude-opus-5-5 on maco, for 12m/)
         .click(HtmlLocator.role("button", { name: "Release claim" }))
-        .expect(HtmlLocator.role("status"))
-        .toHaveText(/Releasing the claim on T2/)
-        .resolve(
-          WaitBeforeDismissal,
-          ThingArticleMessage.CompletedWaitBeforeDismissal({ notice: 1 }),
+        .expectExact(SendWrite)
+        .resolve(SendWrite, released)
+        .sent(
+          Shell,
+          ShellAction.RequestedToast({
+            toast: doneToast(WriteRequest.cases.Release.make({ id: 2 }), released, null),
+          }),
         );
     }),
   );
@@ -178,7 +176,10 @@ describe("ThingPage", () => {
         .expect(HtmlLocator.role("button", { name: "Cancel" }))
         .toExist()
         .click(HtmlLocator.role("button", { name: "Move under a plan…" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [5] }));
+        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [5], makeTask: false }))
+        // A task needs a parent, so a note in the inbox chooses one in the picker.
+        .click(HtmlLocator.role("button", { name: "Make it a task" }))
+        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [5], makeTask: true }));
     }),
   );
 

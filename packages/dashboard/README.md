@@ -28,7 +28,11 @@ beside the Solid dashboard in `packages/web` until it replaces it.
   feed.
 - `src/components/`: view functions every area uses: status glyphs and
   icons, badges, labels, reasons, avatars.
-- `src/queries/`: the read API's queries, decoded with the core's Schemas.
+- `src/queries/`: the read API's queries, decoded with the core's Schemas,
+  and `SendWrite`, the one Command that sends a write to the write API.
+  `src/domain/Write.ts` says what a write is, what came back, how the toast
+  says it and which write undoes it. App shows the one toast (the kit's
+  ToastProvider) and runs its Undo.
 - `src/styles.css`: tokens for both themes, the base, the shell's layout and
   the shared classes. Geist and Geist Mono are served from
   `src/styles/fonts` under the SIL Open Font License (`geist-OFL.txt`),

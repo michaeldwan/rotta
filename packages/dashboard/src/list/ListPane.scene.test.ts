@@ -192,10 +192,9 @@ describe("ListPane", () => {
         .expect(HtmlLocator.role("toolbar"))
         .toHaveText(/2 selected/)
         .click(HtmlLocator.role("button", { name: "Move under a plan…" }))
-        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [10, 11] }))
-        .click(HtmlLocator.role("button", { name: "Cancel" }))
-        .expect(HtmlLocator.role("status"))
-        .toHaveText(/would cancel 2 notes/)
+        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [10, 11], makeTask: false }))
+        .click(HtmlLocator.role("button", { name: "Make tasks" }))
+        .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [10, 11], makeTask: true }))
         .click(HtmlLocator.role("button", { name: "Clear" }))
         .expect(HtmlLocator.role("toolbar"))
         .toBeAbsent();
@@ -203,7 +202,7 @@ describe("ListPane", () => {
   );
 
   it.effect(
-    "Inbox keys: space ticks the selected note, M moves the ticked notes, T says what it would do",
+    "Inbox keys: space ticks the selected note, M moves the ticked notes, T makes them tasks under a plan",
     () =>
       Effect.gen(function* () {
         const s = yield* scene("inbox", things, 9);
@@ -212,10 +211,9 @@ describe("ListPane", () => {
           .expect(HtmlLocator.role("checkbox", { name: "Select T9" }))
           .toBeChecked()
           .fireDocument("keydown", { key: "m" })
-          .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [9] }))
+          .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [9], makeTask: false }))
           .fireDocument("keydown", { key: "t" })
-          .expect(HtmlLocator.role("status"))
-          .toHaveText(/would make T9 a task/)
+          .sent(Shell, ShellAction.RequestedOpenMovePicker({ ids: [9], makeTask: true }))
           .fireDocument("keydown", { key: "ArrowDown" })
           .sent(Shell, ShellAction.RequestedSelectThing({ id: 10 }));
       }),
