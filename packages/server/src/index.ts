@@ -1,6 +1,6 @@
 // The HTTP router, the MCP server and prime rendering. Runtime-agnostic: it
-// depends on the core, Effect and Mustache only, so the Node host (packages/cli) and a
-// Workers host can both serve it.
+// depends on the core, Effect and Mustache only, so a host on another runtime
+// than the Worker can serve it too.
 export { noAuth, type AuthMiddleware, type AuthRequest, type AuthResult } from "./Auth.ts";
 export { Backups } from "./Backups.ts";
 export { addDashboard, DashboardAssets, httpStatusFor, layerDashboardAssets } from "./dashboard.ts";
@@ -31,7 +31,6 @@ export { headerProject, parseDashboardPath, projectHeader, projectPath } from ".
 export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "./Store.ts";
-export { layerSummaryWorker, summaryBatchSize, summaryConcurrency } from "./summaries.ts";
 export {
   layerNoProjectServer,
   layerProjectServer,

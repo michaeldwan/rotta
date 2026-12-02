@@ -1,4 +1,4 @@
-// Local entrypoint used by worker-dev, worker-demo and the test Workers.
+// Local entrypoint used by worker-dev, web-dev and the test Workers.
 import { access } from "./access.ts";
 import { createWorker } from "./index.ts";
 

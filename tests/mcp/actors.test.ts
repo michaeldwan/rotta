@@ -1,9 +1,8 @@
-import { userInfo } from "node:os";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Actor, createClient, post, projectHeaders } from "./client.js";
-import { agentActor, startServer, testOwner, usesCliOwner, type TestServer } from "./launcher.js";
+import { agentActor, startServer, testOwner, type TestServer } from "./launcher.js";
 
-// Who an MCP write is recorded as: the store owner as user, clientInfo's name
+// Who an MCP write is recorded as: the verified identity as user, clientInfo's name
 // as agent, and the host, session and model the harness sends in
 // X-Things-Host, X-Things-Session and X-Things-Model on each request.
 
@@ -227,26 +226,5 @@ describe("a Codex write's actor", () => {
       model: "gpt-5.5",
       session: "from-header",
     });
-  });
-});
-
-describe("the user part", () => {
-  // The CLI reads the owner from the store. The example apps set their own auth.
-  test.skipIf(!usesCliOwner)("is config.json's owner, else $USER", async () => {
-    const named = await startServer({ config: { owner: "md" } });
-    const unnamed = await startServer({ config: { owner: undefined } });
-    try {
-      for (const [store, user] of [
-        [named, "md"],
-        [unnamed, process.env["USER"] ?? userInfo().username],
-      ] as const) {
-        const client = createClient(store.url, store.project);
-        const { id } = await client.tool<Thing>("create", { title: "actors: owner" }, pi);
-        const { items } = await client.tool<{ items: Thing[] }>("show", { ids: [id] });
-        expect(items[0].created_by).toEqual({ user, agent: "pi" });
-      }
-    } finally {
-      await Promise.all([named.stop(), unnamed.stop()]);
-    }
   });
 });

@@ -27,9 +27,6 @@ jobs:
       - name: Run the MCP suite against the linked Cloudflare example
         run: mise run test:mcp:example:cloudflare
 
-      - name: Run the MCP suite against the linked Node example
-        run: mise run test:mcp:example:node
-
       - name: Lint and typecheck
         run: mise run lint
 
@@ -39,7 +36,3 @@ jobs:
 
       - name: Check formatting
         run: mise run fmt-check
-
-      # A bun difference shows here, before a release builds every platform.
-      - name: Run the MCP suite against the compiled linux-x64 executable
-        run: mise run test:compiled

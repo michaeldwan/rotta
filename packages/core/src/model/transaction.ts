@@ -23,7 +23,7 @@ import { refreshDigests } from "./summaries.ts";
 // before the transaction commits.
 //
 // Once the outermost write transaction commits, it tells the host's
-// `CommitListener`, when the host provides one: the server's summary worker
+// `CommitListener`, when the host provides one: the Worker's Project object
 // learns this way that a project's summaries may need generating.
 
 /** The rows the current write transaction owes a final-state check. */

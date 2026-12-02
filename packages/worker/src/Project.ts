@@ -40,13 +40,7 @@ import {
   type Snapshot,
   SnapshotRefused,
 } from "@things/core";
-import {
-  isCrossSite,
-  parseDashboardPath,
-  Store,
-  summaryBatchSize,
-  summaryConcurrency,
-} from "@things/server";
+import { isCrossSite, parseDashboardPath, Store } from "@things/server";
 import { projectActivity, type ProjectActivity } from "@things/core/dashboard";
 import { DurableObject } from "cloudflare:workers";
 import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
@@ -90,6 +84,13 @@ const summaryDelay = 2_000;
 
 /** When a pass leaves summaries it couldn't generate, how long before it tries again. */
 const summaryRetry = 5 * 60_000;
+
+/**
+ * A pass generates at most this many summaries, `summaryConcurrency` at a
+ * time; when it generated some and more are queued, the alarm runs again.
+ */
+export const summaryBatchSize = 6;
+const summaryConcurrency = 3;
 
 /** Ends a transaction on an empty project's storage, rolling it back: `exit` is what ran in it. */
 class RolledBack extends Data.TaggedError("RolledBack")<{
@@ -506,7 +507,10 @@ export class Project extends DurableObject<WorkerEnv> {
       version,
       dataVersion: () => Effect.sync(() => this.#dataVersion),
       changes: "socket",
-      store: { path: project, live: true },
+      // THINGS_DEV_EMAIL is set only for local development (config.ts
+      // refuses it in a deployment), so the dev dashboard's pill doesn't
+      // call generated data real.
+      store: { path: project, live: !this.env.THINGS_DEV_EMAIL?.trim() },
     });
   }
 }

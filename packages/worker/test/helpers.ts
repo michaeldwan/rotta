@@ -47,12 +47,12 @@ export const request = (
     accessContext(email === undefined ? undefined : async () => ({ email })),
   );
 
-/** An MCP tool call, as Claude Code sends one on the 2026-07-28 protocol. */
-export const tool = (
+/** An MCP request, as Claude Code sends one on the 2026-07-28 protocol. */
+export const mcp = (
   auth: Auth,
   project: string,
-  name: string,
-  args: unknown,
+  method: string,
+  params: Record<string, unknown> = {},
   headers: Record<string, string> = {},
 ) =>
   request(
@@ -62,10 +62,9 @@ export const tool = (
     {
       jsonrpc: "2.0",
       id: 1,
-      method: "tools/call",
+      method,
       params: {
-        name,
-        arguments: args,
+        ...params,
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "test" },
@@ -77,11 +76,18 @@ export const tool = (
       accept: "application/json, text/event-stream",
       "x-things-project": project,
       "mcp-protocol-version": "2026-07-28",
-      "mcp-method": "tools/call",
-      "mcp-name": name,
+      "mcp-method": method,
       ...headers,
     },
   );
+
+export const tool = (
+  auth: Auth,
+  project: string,
+  name: string,
+  args: unknown,
+  headers: Record<string, string> = {},
+) => mcp(auth, project, "tools/call", { name, arguments: args }, { "mcp-name": name, ...headers });
 
 export const toolResult = async <T>(response: Response) => {
   expect(response.status, await response.clone().text()).toBe(200);

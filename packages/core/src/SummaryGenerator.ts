@@ -20,9 +20,9 @@ export class SummaryGenerationError extends Data.TaggedError("SummaryGenerationE
 }> {}
 
 /**
- * Writes a summary of a thing's contents. The host provides it: the Node host
- * runs `config.json`'s `summaries.command` on `summaryPrompt(source)`. A host
- * without one generates no summaries.
+ * Writes a summary of a thing's contents. The host provides it: the Worker
+ * asks a Workers AI model with `summaryPrompt(source)`. A host without one
+ * generates no summaries.
  */
 export class SummaryGenerator extends Context.Service<
   SummaryGenerator,

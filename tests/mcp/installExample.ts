@@ -9,8 +9,8 @@ import { exampleHost } from "./example.js";
 
 /** Perform a real installation once per linked suite, outside this workspace. */
 export default async function installExample(project: TestProject) {
-  if (exampleHost === undefined) return;
-  const source = fileURLToPath(new URL(`../../examples/${exampleHost}/`, import.meta.url));
+  if (!exampleHost) return;
+  const source = fileURLToPath(new URL("../../examples/cloudflare/", import.meta.url));
   const dir = await mkdtemp(join(tmpdir(), "things-mcp-example-"));
   const cleanup = () => rm(dir, { recursive: true, force: true });
   try {
@@ -34,29 +34,20 @@ export default async function installExample(project: TestProject) {
     } catch (error) {
       // pnpm writes install errors to stdout.
       throw new Error(
-        `Installing the ${exampleHost} example failed:\n${(error as { stdout?: string }).stdout ?? ""}`,
+        `Installing the Cloudflare example failed:\n${(error as { stdout?: string }).stdout ?? ""}`,
         { cause: error },
       );
     }
-    if (exampleHost === "cloudflare") {
-      // Exercise the production build from the outside install before cf dev.
-      try {
-        await promisify(execFile)(
-          "pnpm",
-          ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"],
-          {
-            cwd: dir,
-          },
-        );
-      } catch (error) {
-        const { stdout, stderr } = error as { stdout?: string; stderr?: string };
-        throw new Error(
-          `Building the Cloudflare example failed:\n${stdout ?? ""}\n${stderr ?? ""}`,
-          {
-            cause: error,
-          },
-        );
-      }
+    // Exercise the production build from the outside install before cf dev.
+    try {
+      await promisify(execFile)("pnpm", ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"], {
+        cwd: dir,
+      });
+    } catch (error) {
+      const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+      throw new Error(`Building the Cloudflare example failed:\n${stdout ?? ""}\n${stderr ?? ""}`, {
+        cause: error,
+      });
     }
     project.provide("installedExample", dir);
     return cleanup;

@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 // Writes src/prime.generated.ts: the repo's prime/ text, which the Worker
-// can't read from disk, as a module wrangler bundles. The text is the CLI's
-// own read of prime/ (packages/cli/src/primeFiles.ts), so both hosts key it
-// the same way. Every task that builds, typechecks or tests the Worker runs
-// this first; the file is ignored by git.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+// can't read from disk, as a module wrangler bundles: every `.md` under
+// prime/, keyed by its path there. Every task that builds, typechecks or
+// tests the Worker runs this first; the file is ignored by git.
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { primeFiles } from "../../cli/src/primeFiles.ts";
 import { describeBuild } from "../../cli/src/buildVersion.ts";
 import cli from "../../cli/package.json" with { type: "json" };
 
+const prime = fileURLToPath(new URL("../../../prime/", import.meta.url));
+const primeFiles = Object.fromEntries(
+  readdirSync(prime, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .map((path) => [relative(prime, path), readFileSync(path, "utf8")]),
+);
 const out = fileURLToPath(new URL("../src/prime.generated.ts", import.meta.url));
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const { commit } = describeBuild(checkout, { release: false });

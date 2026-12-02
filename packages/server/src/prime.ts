@@ -1,8 +1,7 @@
 // Prime over MCP: the instructions a project's server carries, and the topics
 // the `prime` tool and the procedure prompts return. The text is the Mustache
 // source in the repo's `prime/` directory, which a host loads and provides as
-// `PrimeText` (the Node host reads the files from source and builds them into
-// its bundle; a Workers host bundles them).
+// `PrimeText` (the Worker bundles them).
 import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
 import { Context, Result } from "effect";
 import Mustache from "mustache";
@@ -84,8 +83,7 @@ export const renderNoProject = (text: PrimeText["Service"]): string =>
 /**
  * Renders a topic for a harness with the models and hooks the config resolves
  * for it: the base `<topic>.md`, the harness's fragment when one exists, and
- * the footer saying how to call an operation (except for `operating`, which
- * names none).
+ * the footer saying how to call an operation.
  */
 export const renderTopic = (
   text: PrimeText["Service"],
@@ -110,7 +108,7 @@ export const renderTopic = (
   }
   const fragment = harness === undefined ? undefined : text[`${topic}.${harness}.md`];
   const body = fill(text, file(text, `${topic}.md`) + (fragment ?? ""), view);
-  return Result.succeed(topic === "operating" ? body : body + file(text, "partials/footer.md"));
+  return Result.succeed(body + file(text, "partials/footer.md"));
 };
 
 // Planning names the tool a proposal is put through. Only Claude Code has one

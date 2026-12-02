@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { harnesses, type Harness } from "../src/index.ts";
 
-/** The repo's `prime/` directory, which the Node host serves from. */
+/** The repo's `prime/` directory. */
 export const primeDirectory = fileURLToPath(new URL("../../../prime/", import.meta.url));
 
 /** The prime text as a host provides it: every `.md` under `prime/`. */

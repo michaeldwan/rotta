@@ -38,4 +38,4 @@ Its first write returns `created_project`.
 ## Procedures
 
 `planning`, `implementing`, `executing`, `goal-verification`, `delivery-review`,
-`triage`, `operating`, and `reference`.
+`triage`, and `reference`.

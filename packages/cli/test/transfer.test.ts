@@ -11,7 +11,8 @@ import { Directory, migrations, type Snapshot, snapshotState } from "@things/cor
 import { Effect, Fiber } from "effect";
 import { assert, describe, it } from "vitest";
 import { openDirectory, paths } from "../src/StoreDirectory.ts";
-import { createBackups, listBackups, pruneBackups } from "../src/storeBackups.ts";
+import { list, prune } from "../src/backup.ts";
+import { createBackup } from "../src/storeBackups.ts";
 import {
   loadProject,
   type PullOptions,
@@ -22,7 +23,7 @@ import {
   settlingSave,
 } from "../src/transfer.ts";
 import { type HostedFake, startHostedFake } from "./hostedFake.ts";
-import { freePort, runCli as run, spawnCli, waitForServer } from "./processes.ts";
+import { runCli as run, spawnCli } from "./processes.ts";
 import {
   emptyStore,
   fileRows,
@@ -65,8 +66,9 @@ const registered = (dir: string) =>
     ),
   ).then((projects) => projects.map((project) => project.name));
 
-/** The store's backups of a project, newest first, as `things backup list` prints them. */
-const backups = (dir: string, project: string) => Effect.runPromise(listBackups(dir, project));
+/** The store's backups of a project, newest first. */
+const backups = (dir: string, project: string) =>
+  Effect.runPromise(list(paths(dir).backups(project)));
 
 /** The files `push --replace` has saved for a hosted project. */
 const savedFor = (dir: string, project: string) => {
@@ -187,13 +189,12 @@ describe("things push", () => {
     assert.deepStrictEqual(await projectRows(fake.store, "alpha"), await projectRows(dir, "alpha"));
     // Not a backup of the local project: neither listed nor pruned as one,
     // however old.
-    const listed = await Effect.runPromise(listBackups(dir, undefined));
     assert.notInclude(
-      listed.map((file) => file.path),
+      (await backups(dir, "alpha")).map((file) => file.path),
       saved,
     );
     const year = 365 * 24 * 60 * 60 * 1000;
-    await Effect.runPromise(pruneBackups(dir, undefined, Date.now() + year));
+    await Effect.runPromise(prune(paths(dir).backups("alpha"), Date.now() + year));
     assert.isTrue(existsSync(saved));
 
     // From a store with no project by the name: the file is the whole source.
@@ -328,10 +329,10 @@ describe("things push", () => {
 
   it("sends a backup from a directory named projects, and leaves the file as it was", async () => {
     const dir = await storeWith("alpha");
-    const [backup] = await Effect.runPromise(createBackups(dir, "alpha", Date.now()));
+    const backup = await Effect.runPromise(createBackup(dir, "alpha", Date.now()));
     const folder = join(await emptyStore(), "projects");
     const elsewhere = join(folder, "things-backup.db");
-    copyFileSync(backup!.path, elsewhere);
+    copyFileSync(backup.path, elsewhere);
     const before = readFileSync(elsewhere);
     const fake = await startHostedFake();
     const pushed = await push({ dir, project: "beta", server: fake.origin, snapshot: elsewhere });
@@ -533,34 +534,35 @@ describe("things pull", () => {
     assert.deepStrictEqual(await registered(dir), ["Foo"]);
   });
 
-  it("beside a running serve, creates a project the server then serves, and with --replace backs one up and replaces its rows", async () => {
+  it("creates a project and backs up a project before replacing its rows in place", async () => {
     const dir = await storeWith("alpha", "ours");
     const fake = await hostedWith("alpha");
-    const port = await freePort();
-    const server = spawnCli(["serve", "--dir", dir], { env: { THINGS_WEB_PORT: String(port) } });
-    await waitForServer(server, dir);
-    const served = async (project = "alpha") => {
-      const response = await fetch(`http://127.0.0.1:${port}/${project}/-/api/things/1`);
-      return ((await response.json()) as { title: string }).title;
-    };
-    assert.strictEqual(await served(), "ours");
 
     const made = await pull({ dir, project: "alpha", server: fake.origin, as: "fresh" });
     assert.deepInclude(made, { project: "fresh", created: true });
-    assert.strictEqual(await served("fresh"), "theirs");
+    assert.strictEqual(titleOf(await projectRows(dir, "fresh")), "theirs");
 
     const before = await projectRows(dir, "alpha");
-
-    const pulled = await pull({ dir, project: "alpha", server: fake.origin, replace: true });
-    assert.deepInclude(pulled, { project: "alpha", created: false });
-    assert.deepStrictEqual(await projectRows(dir, "alpha"), await projectRows(fake.store, "alpha"));
-    assert.strictEqual(await served(), "theirs");
-    // The backup holds the rows the pull replaced, and is listed as the project's.
-    assert.deepStrictEqual(await fileRows(pulled.saved!), before);
-    assert.deepInclude(
-      (await backups(dir, "alpha")).find((file) => file.path === pulled.saved),
-      { reason: "prepull" },
-    );
+    const reader = new DatabaseSync(paths(dir).database("alpha"), { readOnly: true });
+    try {
+      const readTitle = () => reader.prepare("SELECT title FROM things").get()?.["title"];
+      assert.strictEqual(readTitle(), "ours");
+      const pulled = await pull({ dir, project: "alpha", server: fake.origin, replace: true });
+      assert.deepInclude(pulled, { project: "alpha", created: false });
+      assert.deepStrictEqual(
+        await projectRows(dir, "alpha"),
+        await projectRows(fake.store, "alpha"),
+      );
+      assert.strictEqual(readTitle(), "theirs");
+      // The backup holds the rows the pull replaced, and is listed as the project's.
+      assert.deepStrictEqual(await fileRows(pulled.saved!), before);
+      assert.deepInclude(
+        (await backups(dir, "alpha")).find((file) => file.path === pulled.saved),
+        { reason: "prepull" },
+      );
+    } finally {
+      reader.close();
+    }
   });
 
   it("refuses to replace a project that changed after it was backed up", async () => {

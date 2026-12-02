@@ -99,7 +99,7 @@ describe("topic rendering", () => {
           const expected =
             Mustache.render(base + fragment, view, partials, {
               escape: (value: unknown) => String(value),
-            }) + (topic === "operating" ? "" : primeText["partials/footer.md"]!);
+            }) + primeText["partials/footer.md"]!;
           const actual = render(topic, harness, fixture.config);
           assert.strictEqual(actual, expected, name);
           assert.notInclude(actual, "{{", name);

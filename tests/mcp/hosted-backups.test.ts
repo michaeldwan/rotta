@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
-import { hosted, hostedUser } from "./hosted.js";
+import { hostedUser } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 const post = (body: unknown): RequestInit => ({
@@ -20,7 +20,7 @@ interface Snapshot {
   tables: Record<string, { columns: string[]; rows: unknown[][] }>;
 }
 
-describe.skipIf(!hosted)("hosted backups", { timeout: 30_000 }, () => {
+describe("hosted backups", { timeout: 30_000 }, () => {
   let server: TestServer;
   const project = "team/first";
   const other = "team/second";

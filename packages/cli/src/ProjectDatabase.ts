@@ -1,3 +1,4 @@
+import { SqliteClient } from "@effect/sql-sqlite-node";
 import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -31,34 +32,19 @@ const olderThan = (found: string, minimum: string) => {
 };
 
 /**
- * The SQLite client for the runtime this process runs on: bun:sqlite's under
- * bun, node:sqlite's under Node. node:sqlite's client opens with extension
- * loading allowed, which bun's macOS build (the system SQLite) refuses, so
- * under bun every open would fail. Both are imported here, when the first
- * database opens, so neither runtime loads the other's module. Each client's
- * own WAL switch is off: `layerClient` sets WAL and checks it took. A file
- * that can't be opened is a defect, as it was before the clients typed it as
- * a `SqlError`.
+ * A node:sqlite client on `filename`. Its own WAL switch is off: `layerClient`
+ * sets WAL and checks it took. A file that can't be opened is a defect, as it
+ * was before the client typed it as a `SqlError`.
  */
 export const layerSqlite = (filename: string, readonly = false, busyTimeout?: number) =>
-  Layer.unwrap(
-    Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
-      process.versions.bun !== undefined
-        ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
-            Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout })),
-          )
-        : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
-            Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout })),
-          ),
-    ),
-  );
+  Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }));
 
 /**
  * A read-only client on a database file as it is: nothing is migrated or set,
  * and a missing file isn't created. It writes nothing to a file in
  * rollback-journal mode, which a backup is, and a project database that pull
  * has just created. Beside a file in WAL mode, which a project
- * database is once a server or a command has opened it (`layerClient`),
+ * database is once a command has opened it (`layerClient`),
  * SQLite makes `-wal` and `-shm` files to read it and leaves them.
  */
 export const layerReadOnlyDatabase = (filename: string) => layerSqlite(filename, true);

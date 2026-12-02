@@ -9,9 +9,6 @@ catalogs:
     '@effect/platform-node':
       specifier: 4.1.6
       version: 4.1.6
-    '@effect/sql-sqlite-bun':
-      specifier: 4.1.6
-      version: 4.1.6
     '@effect/sql-sqlite-do':
       specifier: 4.1.6
       version: 4.1.6
@@ -59,9 +56,6 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(redis@6.2.1(@opentelemetry/api@1.9.0))
-      '@effect/sql-sqlite-bun':
-        specifier: 'catalog:'
-        version: 4.1.6(effect@4.1.6)
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)
@@ -71,9 +65,6 @@ importers:
       '@things/core':
         specifier: workspace:*
         version: link:../core
-      '@things/dashboard':
-        specifier: workspace:*
-        version: link:../dashboard
       '@things/server':
         specifier: workspace:*
         version: link:../server
@@ -168,6 +159,9 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
     devDependencies:
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.1.6(effect@4.1.6)
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(vitest@5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
@@ -589,11 +583,6 @@ packages:
     peerDependencies:
       effect: ^4.1.6
       redis: '>=5.1.0 <7.0.0'
-
-  '@effect/sql-sqlite-bun@4.1.6':
-    resolution: {integrity: sha512-A7iEooQq7uZeQOHSd9YllJCekLWrlW5vUx/2M3TugtOvHWY1+l9ELlEnDkUMBzAeRDagSSuLA5Q/sKlIWEyZDg==}
-    peerDependencies:
-      effect: ^4.1.6
 
   '@effect/sql-sqlite-do@4.1.6':
     resolution: {integrity: sha512-nJ6UgXsKXb4ytcCzoSjei9nistYfVvKt+VmtBD/am8HCpDaZCUmEWFIKCl8f0jgDbJJgGr2KfSNdwXHbhnHPtA==}
@@ -3780,10 +3769,6 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-
-  '@effect/sql-sqlite-bun@4.1.6(effect@4.1.6)':
-    dependencies:
-      effect: 4.1.6
 
   '@effect/sql-sqlite-do@4.1.6(effect@4.1.6)':
     dependencies:

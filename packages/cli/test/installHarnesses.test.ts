@@ -268,10 +268,10 @@ describe("dogfood harness installation", () => {
     }
   }
 
-  it("wires the tested flow after binstall", async () => {
+  it("is what dogfood runs, on main only", async () => {
     const mise = await readFile(join(checkout, "mise.toml"), "utf8");
-    const dogfood = mise.split("[tasks.dogfood]")[1]!;
-    assert.match(dogfood, /depends = \["binstall"\]/);
-    assert.match(dogfood, /run = "\.\/scripts\/install-harnesses"/);
+    const dogfood = mise.split("[tasks.dogfood]")[1]!.split("\n[")[0]!;
+    assert.match(dogfood, /branch" != "main"/);
+    assert.match(dogfood, /^\.\/scripts\/install-harnesses$/m);
   });
 });

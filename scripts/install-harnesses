@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install integrations for harnesses on PATH, after dogfood installs the CLI.
+# Install the things integrations for harnesses on PATH (mise run dogfood).
 # Each availability check precedes that harness's commands and file changes.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"

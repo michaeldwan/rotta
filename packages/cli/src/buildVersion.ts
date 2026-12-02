@@ -1,5 +1,5 @@
-// How a build of the CLI describes itself, for scripts/compile.ts and for
-// src/version.ts, the module a compile replaces with the version it computed.
+// How a checkout describes itself, for src/version.ts and the version the
+// Worker reports (packages/worker/scripts/primeModule.ts).
 import { execFileSync } from "node:child_process";
 
 /** A release tag, `vYYYY.M.N` with an optional `-suffix`; its version is the name without the `v`. */

@@ -1,11 +1,11 @@
 import { ConfigFile, Directory, projectNameError } from "@things/core";
-import { Identity, makeStoreDirectory, Store, StoreError } from "@things/server";
-import { Duration, Effect, Layer, RcMap, Schema } from "effect";
+import { StoreError } from "@things/server";
+import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
-import { mkdir, readdir, readFile } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import {
   layerDirectoryDatabase,
@@ -18,7 +18,7 @@ import { developmentStore, environment, type Environment } from "./environment.t
 /**
  * A store directory:
  *
- *     config.json              owner, models, hooks, harness, summaries
+ *     config.json              optionally, the owner the directory registers
  *     directory.db             the directory: users, projects and aliases
  *     projects/<project>.db    one database per project
  *     backups/<project>/       the project's backups
@@ -26,7 +26,6 @@ import { developmentStore, environment, type Environment } from "./environment.t
  *     backups/@hosted/<project>/
  *                              a hosted project's rows, saved by `things push
  *                              --replace` before it replaced them
- *     server.lock              the server's pid, plus its address when ready
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
  * each `/` as `+`, so `scratch/demo` is `projects/scratch+demo.db`. The
@@ -45,8 +44,6 @@ export const paths = (dir: string) => ({
   backupsRoot: join(dir, "backups"),
   backups: (project: string) => join(dir, "backups", projectFileName(project)),
   hostedBackups: (project: string) => join(dir, "backups", "@hosted", projectFileName(project)),
-  lock: join(dir, "server.lock"),
-  summaryCommand: join(dir, "summary-command"),
 });
 
 /**
@@ -67,48 +64,23 @@ export const projectFromFileName = (name: string): string | undefined => {
   return projectNameError(project) === undefined ? project : undefined;
 };
 
-/** The real store under `home` when `THINGS_DIR` names none. */
-export const defaultStoreDirectory = (home: string) => join(home, ".config", "things");
-
 /**
- * The store directory to serve: `--dir` when given, else the default for the
- * `environment` this CLI was built for. Production's is `THINGS_DIR`, or
- * `~/.config/things`. Development's is the checkout's development store,
- * ignoring a `THINGS_DIR` inherited from a shell set up for the real one. Test
- * has none, so a test that forgets `--dir` touches neither.
+ * The store directory: `--dir` when given, else the default for the
+ * `environment` this CLI runs in. Development's is the checkout's development
+ * store. Test has none, so a test that forgets `--dir` touches no store.
  */
 export const resolveDirectory = (
   flag: string | undefined,
   env: Environment = environment,
 ): Effect.Effect<string, StoreError> => {
   if (flag !== undefined) return Effect.succeed(resolve(flag));
-  switch (env) {
-    case "production": {
-      const dir = process.env["THINGS_DIR"]?.trim();
-      return Effect.succeed(resolve(dir || defaultStoreDirectory(homedir())));
-    }
-    case "development":
-      return Effect.succeed(developmentStore);
-    case "test":
-      return Effect.fail(
+  return env === "development"
+    ? Effect.succeed(developmentStore)
+    : Effect.fail(
         new StoreError({
           message: "this things runs under test, so it has no default store: pass --dir",
         }),
       );
-  }
-};
-
-/**
- * Whether a server on `dir` writes real data, as the dashboard reports it: any
- * production store, or the store production would default to. Any doubt reads
- * as real, since that is the side a warning about irreversible writes should
- * err on; a development or test `--dir` on another store reads as not.
- */
-export const isLiveStore = (dir: string, env: Environment = environment): boolean => {
-  if (env === "production") return true;
-  const thingsDir = process.env["THINGS_DIR"]?.trim();
-  const defaults = [defaultStoreDirectory(homedir()), ...(thingsDir ? [resolve(thingsDir)] : [])];
-  return defaults.includes(resolve(dir));
 };
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(ConfigFile));
@@ -187,8 +159,8 @@ const warnOnStderr: Warn = (message) =>
  * directory refuses, and, of several databases whose names differ only in
  * case, each but the one `Directory.projectDatabases` keeps.
  *
- * Another process may open the same directory at once (a `things` command
- * beside a running server): its database is in WAL mode with a busy timeout,
+ * Another process may open the same directory at once (two `things`
+ * commands): its database is in WAL mode with a busy timeout,
  * like a project's, and nothing read from it is cached, so each operation sees
  * the other process's committed writes.
  */
@@ -238,7 +210,7 @@ export const resolveProjectName = (dir: string, name: string) =>
  * exist: `write` runs on a migrated database in memory, which is then written
  * to a temporary file beside `database` and hard-linked to it. So the
  * database is at its path only once it is complete, and nothing here ever
- * removes a file at that path, which a server may have opened.
+ * removes a file at that path, which another process may have opened.
  *
  * The temporary file's name doesn't end in `.db`, so nothing that lists
  * `projects/` takes it for a project (`listProjects`). It is removed whether
@@ -280,16 +252,15 @@ const createProjectDatabase = <A, E, R>(database: string, write: Effect.Effect<A
 };
 
 /**
- * Runs `write` on a project's database from a command beside the server,
- * which may be running on the store. `name` is the project's name, in any
+ * Runs `write` on a project's database, which another command may have
+ * open. `name` is the project's name, in any
  * case; the result names the project as the directory has it.
  *
  * A project with a database is written in place, on a connection of its own,
  * and nothing is removed if `write` fails: the database is left as `write`
  * left it. A project with none is registered, built and put in place
  * complete (`createProjectDatabase`), so a failed `write` leaves no database,
- * and `created` says this call made it. The project is registered first, as
- * the server registers one, so a name the directory refuses (an alias,
+ * and `created` says this call made it. The project is registered first, so a name the directory refuses (an alias,
  * ignoring case) gets no database. If building the database then fails, the
  * registration this call added is removed again unless a database is at the
  * project's path by then.
@@ -325,66 +296,3 @@ export const writeProject = <A, E, R>(dir: string, name: string, write: Effect.E
       : yield* Effect.provide(write, layerProjectDatabase(database, paths(dir).backups(project)));
     return { project, database, created, result };
   });
-
-/**
- * `Store` over a directory, creating its `projects/` directory if missing and
- * opening its directory (`openDirectory`) for the layer's life. `projects`
- * lists the databases in `projects/`, leaving out those
- * `Directory.projectDatabases` does. Opening a project with no database
- * creates it without registering it: the server registers a project before its first write
- * creates its database (`layerProjectDatabase` in the server), which refuses
- * a name the directory refuses as a typed MCP refusal.
- */
-export const layerStoreDirectory = (dir: string, options: { readonly warn?: Warn } = {}) =>
-  Layer.effect(
-    Store,
-    Effect.gen(function* () {
-      yield* Effect.tryPromise({
-        try: () => mkdir(paths(dir).projects, { recursive: true }),
-        catch: (cause) =>
-          new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
-      });
-      const directory = yield* openDirectory(dir, options.warn);
-      const database = (project: string) =>
-        layerProjectDatabase(paths(dir).database(project), paths(dir).backups(project));
-      const connections = yield* RcMap.make({
-        lookup: (project: string) => Layer.build(database(project)),
-        idleTimeToLive: Duration.infinity,
-      });
-      const projects = Effect.flatMap(listProjects(dir), (databases) =>
-        directory(Directory.projectDatabases(databases)).pipe(
-          Effect.map((kept) => kept.databases),
-          Effect.mapError(
-            (cause) =>
-              new StoreError({ message: `read ${paths(dir).directory}: ${String(cause)}`, cause }),
-          ),
-        ),
-      );
-      return Store.of({
-        projects,
-        config: readConfig(dir),
-        connection: (project) => RcMap.get(connections, project),
-        database,
-        withEmptyDatabase: (effect) =>
-          Effect.scoped(
-            Effect.flatMap(Layer.build(layerEmptyDatabase).pipe(Effect.orDie), (empty) =>
-              Effect.provideContext(effect, empty),
-            ),
-          ),
-        directory: makeStoreDirectory(directory),
-      });
-    }),
-  );
-
-/**
- * `Identity` for a store directory: every request is its owner's, read from
- * `config.json` when the layer is built.
- */
-export const layerOwnerIdentity = (dir: string) =>
-  Layer.effect(
-    Identity,
-    Effect.map(readConfig(dir), (config) => {
-      const owner = Effect.succeed(resolveOwner(config));
-      return Identity.of({ user: () => owner });
-    }),
-  );

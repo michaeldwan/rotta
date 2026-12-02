@@ -1,14 +1,10 @@
-// `things push` and `things pull` between a local store and the Cloudflare
-// host. They need the Worker under cf dev, so they run with the hosted suite
-// only; the CLI and the local server are the compiled things when
-// THINGS_TEST_SERVER names one, else the source.
+// Transfers between the Worker under cf dev and scratch SQLite files.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
-import { hosted } from "./hosted.js";
-import { startLocalServer, startServer, things, type TestServer } from "./launcher.js";
+import { startServer, things, type TestServer } from "./launcher.js";
 import { tableRows } from "./rows.js";
 
 interface Thing {
@@ -16,10 +12,8 @@ interface Thing {
   title: string;
 }
 
-describe.skipIf(!hosted)("push and pull", { timeout: 60_000 }, () => {
-  /** `things serve` on the local store, which holds project alpha. */
-  let local: TestServer;
-  /** The Worker, which starts with the empty project beta. */
+describe("push and pull", { timeout: 60_000 }, () => {
+  let local: string;
   let remote: TestServer;
   let origin: string;
   const scratch: string[] = [];
@@ -35,20 +29,23 @@ describe.skipIf(!hosted)("push and pull", { timeout: 60_000 }, () => {
         fields: ["id", "title"],
       })
     ).items.map((thing) => thing.title);
-  const run = (args: string[]) => things(args, local.store);
+  const run = (args: string[]) => things(args, local);
+  const scratchStore = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "things-transfer-store-"));
+    scratch.push(dir);
+    return dir;
+  };
   const printed = (stdout: string) => JSON.parse(stdout) as Record<string, unknown>;
 
   beforeAll(async () => {
-    [local, remote] = await Promise.all([
-      startLocalServer({ project: "alpha" }),
-      startServer({ project: "beta" }),
-    ]);
+    remote = await startServer({ project: "fixture" });
+    local = await scratchStore();
     origin = new URL(remote.url).origin;
 
     // Things, an edge, comments, a goal with its history, a claim and a
     // deleted comment, written by more than one actor.
-    const claude = createClient(local.url, "alpha", { "X-Things-Session": "session-1" });
-    const pi = createClient(local.url, "alpha", {
+    const claude = createClient(remote.url, "fixture", { "X-Things-Session": "session-1" });
+    const pi = createClient(remote.url, "fixture", {
       "X-Things-Host": "laptop",
       "X-Things-Model": "anthropic/claude-opus-5",
     });
@@ -74,24 +71,25 @@ describe.skipIf(!hosted)("push and pull", { timeout: 60_000 }, () => {
     await claude.tool("delete_comment", { id: dropped.id });
     await pi.tool("claim", { ids: [task.id] }, piInfo);
     ids = [plan.id, task.id, note.id];
+    const pulled = await run(["pull", "fixture", origin, "--as", "alpha", "--dir", local]);
+    expect(pulled.code, pulled.stderr).toBe(0);
   });
   afterAll(async () => {
-    await Promise.all([local?.stop(), remote?.stop()]);
+    await remote?.stop();
     await Promise.all(scratch.map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
   test("a pushed project reads the same on the hosted server, and pulls into another store row for row", async () => {
-    const pushed = await run(["push", "alpha", origin, "--dir", local.store]);
+    const pushed = await run(["push", "alpha", origin, "--dir", local]);
     expect(pushed.code, pushed.stderr).toBe(0);
     expect(printed(pushed.stdout)).toMatchObject({ project: "alpha", server: origin });
-    expect(await show(remote, "alpha", ids)).toEqual(await show(local, "alpha", ids));
+    expect(await show(remote, "alpha", ids)).toEqual(await show(remote, "fixture", ids));
 
-    const other = await mkdtemp(join(tmpdir(), "things-pull-store-"));
-    scratch.push(other);
+    const other = await scratchStore();
     const pulled = await run(["pull", "alpha", origin, "--dir", other]);
     expect(pulled.code, pulled.stderr).toBe(0);
     expect(printed(pulled.stdout)).toMatchObject({ project: "alpha", created: true });
-    const rows = tableRows(database(local.store, "alpha"));
+    const rows = tableRows(database(local, "alpha"));
     expect(Object.keys(rows)).toEqual(expect.arrayContaining(["things", "comments", "stamps"]));
     expect(tableRows(database(other, "alpha"))).toEqual(rows);
   });
@@ -100,62 +98,77 @@ describe.skipIf(!hosted)("push and pull", { timeout: 60_000 }, () => {
     await createClient(remote.url, "beta").tool("create", { title: "beta's own" });
     const before = await titles(remote, "beta");
 
-    const pushed = await run(["push", "alpha", origin, "--as", "beta", "--dir", local.store]);
+    const pushed = await run(["push", "alpha", origin, "--as", "beta", "--dir", local]);
     expect(pushed.code).toBe(1);
     expect(pushed.stderr).toContain("already has things");
     expect(await titles(remote, "beta")).toEqual(before);
 
-    const rows = tableRows(database(local.store, "alpha"));
-    const pulled = await run(["pull", "beta", origin, "--as", "alpha", "--dir", local.store]);
+    const rows = tableRows(database(local, "alpha"));
+    const pulled = await run(["pull", "beta", origin, "--as", "alpha", "--dir", local]);
     expect(pulled.code).toBe(1);
     expect(pulled.stderr).toContain("already has things");
-    expect(tableRows(database(local.store, "alpha"))).toEqual(rows);
+    expect(tableRows(database(local, "alpha"))).toEqual(rows);
   });
 
   test("push --replace makes the hosted project the local one's copy, and the file it saved puts the old rows back", async () => {
-    const before = await titles(remote, "beta");
+    const project = "replace-target";
+    await createClient(remote.url, project).tool("create", { title: "replace target’s own" });
+    const before = await titles(remote, project);
     const pushed = await run([
       "push",
       "alpha",
       origin,
       "--as",
-      "beta",
+      project,
       "--replace",
       "--dir",
-      local.store,
+      local,
     ]);
     expect(pushed.code, pushed.stderr).toBe(0);
     const saved = printed(pushed.stdout)["saved"] as string;
-    expect(saved).toContain(join(local.store, "backups", "@hosted", "beta"));
-    expect(await show(remote, "beta", ids)).toEqual(await show(local, "alpha", ids));
+    expect(saved).toContain(join(local, "backups", "@hosted", project));
+    expect(await show(remote, project, ids)).toEqual(await show(remote, "fixture", ids));
 
     const restored = await run([
       "push",
-      "beta",
+      project,
       origin,
       "--snapshot",
       saved,
       "--replace",
       "--dir",
-      local.store,
+      local,
     ]);
     expect(restored.code, restored.stderr).toBe(0);
-    expect(await titles(remote, "beta")).toEqual(before);
+    expect(await titles(remote, project)).toEqual(before);
   });
 
-  test("pull --replace makes the local project the hosted one's copy while its server runs, backing it up first", async () => {
-    await createClient(remote.url, "alpha").tool("create", {
+  test("pull --replace makes the local project the hosted one's copy, backing it up first", async () => {
+    const project = "pull-source";
+    await createClient(remote.url, project).tool("create", {
       title: "written on the hosted server",
     });
-    await createClient(local.url, "alpha").tool("create", { title: "written locally" });
-    const before = tableRows(database(local.store, "alpha"));
+    const before = tableRows(database(local, "alpha"));
 
-    const pulled = await run(["pull", "alpha", origin, "--replace", "--dir", local.store]);
+    const pulled = await run([
+      "pull",
+      project,
+      origin,
+      "--as",
+      "alpha",
+      "--replace",
+      "--dir",
+      local,
+    ]);
     expect(pulled.code, pulled.stderr).toBe(0);
-    const hostedTitles = await titles(remote, "alpha");
-    expect(hostedTitles).toContain("written on the hosted server");
-    // The server that had the project open answers with the new rows.
-    expect(await titles(local, "alpha")).toEqual(hostedTitles);
+    const source = await scratchStore();
+    const copied = await run(["pull", project, origin, "--dir", source]);
+    expect(copied.code, copied.stderr).toBe(0);
+    const expected = tableRows(database(source, project));
+    expect(expected["things"]).toEqual([
+      expect.objectContaining({ title: "written on the hosted server" }),
+    ]);
+    expect(tableRows(database(local, "alpha"))).toEqual(expected);
     expect(tableRows(printed(pulled.stdout)["saved"] as string)).toEqual(before);
   });
 });

@@ -15,6 +15,7 @@
     "mustache": "4.2.0"
   },
   "devDependencies": {
+    "@effect/sql-sqlite-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/mustache": "4.2.6",
     "@types/node": "^26.6.3",

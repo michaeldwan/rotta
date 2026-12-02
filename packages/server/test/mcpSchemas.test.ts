@@ -1,13 +1,10 @@
-import { tools, type ToolName } from "@things/core";
-import { layerApp, ToolRefusal } from "@things/server";
-import { Layer, Schema } from "effect";
+import { SqliteClient } from "@effect/sql-sqlite-node";
+import { IdCounter, layerMigrate, tools, type ToolName } from "@things/core";
+import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
-import { layerPrimeText } from "../src/primeText.ts";
-import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.ts";
+import { Identity, layerApp, PrimeText, Store, ToolRefusal } from "../src/index.ts";
+import { primeText } from "./primeText.ts";
 
 // The schemas the MCP server publishes and encodes with, through the whole app
 // in process: the output schemas in tools/list are closed and typed, results
@@ -16,17 +13,48 @@ import { layerOwnerIdentity, layerStoreDirectory } from "../src/StoreDirectory.t
 
 type Json = Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
 
-let dir: string;
+const project = "things";
+
+/** One existing project, backed by a fresh in-memory database for each test. */
+const layerTestStore = Layer.effect(
+  Store,
+  Effect.gen(function* () {
+    const database = yield* Layer.build(
+      Layer.mergeAll(layerMigrate, IdCounter.layer).pipe(
+        Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })),
+      ),
+    );
+    const unexpected = () => Effect.die(new Error("test expects an existing project"));
+    const connection = (name: string) =>
+      name === project ? Effect.succeed(database) : unexpected();
+    return Store.of({
+      projects: Effect.succeed([project]),
+      connection,
+      database: (name) => Layer.effectContext(connection(name)),
+      withEmptyDatabase: unexpected,
+      directory: {
+        resolveProject: (name) => Effect.succeed(name === project ? project : undefined),
+        listProjects: Effect.succeed([{ name: project, aliases: [] }]),
+        registerProject: unexpected,
+        unregisterProject: unexpected,
+        registerDatabases: () => Effect.void,
+      },
+      config: Effect.succeed({}),
+    });
+  }),
+);
+
 let handler: (request: Request) => Promise<Response>;
 let dispose: () => Promise<void>;
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "things-mcp-schemas-"));
-  await mkdir(join(dir, "projects"));
-  await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "md" }));
-  const app = layerApp({ version: "test", store: { path: dir, live: false } }).pipe(
+beforeEach(() => {
+  const app = layerApp({ version: "test" }).pipe(
     Layer.provideMerge(
-      Layer.mergeAll(layerStoreDirectory(dir), layerOwnerIdentity(dir), layerPrimeText),
+      Layer.mergeAll(
+        layerTestStore,
+        Layer.succeed(Identity, { user: () => Effect.succeed("schema-tester") }),
+        Layer.succeed(PrimeText, primeText),
+      ),
     ),
   );
   const web = HttpRouter.toWebHandler(app, { disableLogger: true });
@@ -34,10 +62,7 @@ beforeEach(async () => {
   dispose = web.dispose;
 });
 
-afterEach(async () => {
-  await dispose();
-  await rm(dir, { recursive: true, force: true });
-});
+afterEach(() => dispose());
 
 let rpc = 0;
 const request = async (method: string, params: Json, name?: string) => {
@@ -45,7 +70,7 @@ const request = async (method: string, params: Json, name?: string) => {
     new Request("http://127.0.0.1/mcp", {
       method: "POST",
       headers: {
-        "x-things-project": "things",
+        "x-things-project": project,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "mcp-protocol-version": "2026-07-28",

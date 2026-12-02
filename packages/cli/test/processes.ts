@@ -2,13 +2,10 @@
 // ends them when the test does: `setup.ts` calls `beginTest` before each test
 // and `endTest` after it, including after a test that timed out.
 import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -115,40 +112,4 @@ export const runCli = async (
   const run = spawnCli(args, options);
   const code = await run.exited;
   return { code, stdout: run.stdout(), stderr: run.stderr() };
-};
-
-/** Waits until the `serve` that `server` runs has written `dir`'s lock, naming itself. */
-export const waitForServer = async (server: Spawned, dir: string) => {
-  const lock = join(dir, "server.lock");
-  for (let i = 0; i < 400; i++) {
-    if (server.child.exitCode !== null || server.child.signalCode !== null) break;
-    if (existsSync(lock)) {
-      const info = JSON.parse(await readFile(lock, "utf8")) as { pid: number; port: number };
-      if (info.pid === server.child.pid && info.port > 0) return;
-    }
-    await delay(25);
-  }
-  throw new Error(`the server didn't start:\n${server.stderr()}`);
-};
-
-/** A listener on 127.0.0.1, holding `port` (any free one by default). */
-export const listen = async (port = 0) => {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("no port");
-  return {
-    port: address.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-};
-
-/** A port nothing listens on just now. */
-export const freePort = async () => {
-  const held = await listen();
-  await held.close();
-  return held.port;
 };
