@@ -129,11 +129,12 @@ which is written with `dev@example.com` when missing. Only an explicit
 account `cf` is signed in to; without it, things have no summaries. Cron
 doesn't fire under `cf dev`.
 
-Both generate dev data into fresh state before serving, as `mise run data:seed`
-does: the projects `things`, `acme/web` and `inbox`, written through MCP by
+Both generate dev data through a temporary Worker before opening the serving
+port on first run. `mise run data:seed` uses the same generator for the
+projects `things`, `acme/web` and `inbox`, written through MCP by
 `packages/worker/scripts/devData.ts`. They cover deep nesting, long titles and
 bodies, goals in every state, comments from several agents, every edge type,
-tags, and a claim, which each start of the loop renews. `data:seed` leaves
+tags, and a claim whose lease each start of the loop extends. `data:seed` leaves
 generated data alone and never writes into state it didn't generate, such as
 state from before this loop. `mise run data:reset` clears generated state,
 including projects and things added since, and generates again. It refuses

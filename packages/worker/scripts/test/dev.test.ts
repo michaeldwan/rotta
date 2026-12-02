@@ -98,6 +98,12 @@ it("writes .dev.vars, generates once, and leaves generated data alone", async ()
   const second = await run("seed");
   expect(second.code, second.stderr).toBe(0);
   expect(second.stderr).toContain("already generated");
+
+  const generatedMarker = await readFile(marker(), "utf8");
+  await writeFile(join(scratch, ".dev.vars"), "OTHER=1\n");
+  const reset = await run("reset");
+  expect(reset.code).toBe(1);
+  expect(await readFile(marker(), "utf8")).toBe(generatedMarker);
 });
 
 it("refuses a .dev.vars without THINGS_DEV_EMAIL", async () => {
@@ -135,11 +141,32 @@ it("serves one run at a time, replaces a killed run's Worker, and stops on Ctrl-
 
   // Killed outright, the first run leaves its Worker serving; the next run
   // stops it before starting its own.
+  const record = join(scratch, ".wrangler/things-dev-server.json");
+  const { worker: orphan } = JSON.parse(await readFile(record, "utf8")) as { worker: number };
   first.child.kill("SIGKILL");
   await first.exited;
   expect(await answers(firstPort)).toBe(true);
   const nextPort = await freePort();
-  const next = await serve("worker", "--port", String(nextPort));
+  // Hold the orphan in place while the next launcher is trying to stop it.
+  // A reset arriving during that wait must leave the takeover to that launcher.
+  process.kill(-orphan, "SIGSTOP");
+  const replacing = serve("worker", "--port", String(nextPort));
+  void replacing.catch(() => {});
+  try {
+    await expect
+      .poll(
+        () =>
+          started.length === 2 &&
+          existsSync(join(scratch, ".wrangler", `things-dev-starting-${started[1]}`)),
+      )
+      .toBe(true);
+    const racing = await run("reset");
+    expect(racing.code).toBe(1);
+    expect(racing.stderr).toContain("is starting");
+  } finally {
+    process.kill(-orphan, "SIGCONT");
+  }
+  const next = await replacing;
   expect(next.stderr()).toContain("stopping the Worker a killed run left");
   expect(await answers(firstPort)).toBe(false);
   expect(await answers(nextPort)).toBe(true);
@@ -147,5 +174,5 @@ it("serves one run at a time, replaces a killed run's Worker, and stops on Ctrl-
   next.child.kill("SIGINT");
   expect(await next.exited).toBe(0);
   expect(await answers(nextPort)).toBe(false);
-  expect(existsSync(join(scratch, ".wrangler/things-dev-server.json"))).toBe(false);
+  expect(existsSync(record)).toBe(false);
 });

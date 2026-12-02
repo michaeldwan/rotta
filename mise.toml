@@ -202,7 +202,7 @@ scripts/install-cli "$HOME/bin"
 """
 
 [tasks."data:seed"]
-description = "Generate dev data through MCP into the local Worker's state (packages/worker/.wrangler/state) unless it has some: through a running worker-dev, or a temporary one. Arguments after --: [--size small|large] [--seed <n>]; the same ones give the same data."
+description = "Generate dev data through a temporary Worker into fresh state (packages/worker/.wrangler/state). Arguments after --: [--size small|large] [--seed <n>]; the same ones give the same data."
 depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts seed"
 

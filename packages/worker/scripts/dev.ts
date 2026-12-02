@@ -25,14 +25,15 @@
 // reusing a Worker that runs that earlier run's code.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  openSync,
   writeFileSync,
-  closeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -51,9 +52,11 @@ const state = join(wranglerDir, "state");
 // Inside the state, so clearing the state clears it too.
 const marker = join(state, "things-dev-data.json");
 const recordFile = join(wranglerDir, "things-dev-server.json");
+const serverLog = join(wranglerDir, "things-dev-server.log");
 const devVars = join(worker, ".dev.vars");
 const defaultPort = 8787;
 const vitePort = 5173;
+const workerArgs = (port: number) => ["dev", "--mode", "dev", "--port", String(port)];
 const defaultEmail = "dev@example.com";
 
 const say = (line: string) => process.stderr.write(`things dev: ${line}\n`);
@@ -90,8 +93,7 @@ const argumentError = () => {
 
 // ---- processes ----
 
-const alive = (pid: number | undefined): pid is number => {
-  if (pid === undefined || pid <= 0) return false;
+const canSignal = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -102,7 +104,7 @@ const alive = (pid: number | undefined): pid is number => {
 
 /** Whether `pid` is alive and its command line contains each of `parts`. */
 const runs = (pid: number | undefined, ...parts: string[]): pid is number => {
-  if (!alive(pid)) return false;
+  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0 || !canSignal(pid)) return false;
   try {
     const line = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
     return parts.every((part) => line.includes(part));
@@ -121,8 +123,8 @@ const stopGroup = async (pid: number) => {
     }
   };
   signal("SIGTERM");
-  for (let i = 0; i < 100 && alive(pid); i++) await delay(100);
-  if (alive(pid)) signal("SIGKILL");
+  for (let i = 0; i < 100 && canSignal(-pid); i++) await delay(100);
+  if (canSignal(-pid)) signal("SIGKILL");
 };
 
 /** Whether nothing listens on `candidate` at either loopback address. */
@@ -174,7 +176,11 @@ const readRecord = (): RunRecord | undefined => {
 const isLauncher = (pid: number | undefined) => runs(pid, "scripts/dev.ts");
 
 let held: RunRecord | undefined;
-const writeHeld = () => writeFileSync(recordFile, `${JSON.stringify(held)}\n`);
+const writeHeld = () => {
+  const pending = `${recordFile}.${process.pid}`;
+  writeFileSync(pending, `${JSON.stringify(held)}\n`);
+  renameSync(pending, recordFile);
+};
 
 /**
  * Takes the record for this run, refusing while another run is alive, after
@@ -182,14 +188,19 @@ const writeHeld = () => writeFileSync(recordFile, `${JSON.stringify(held)}\n`);
  */
 const acquire = async () => {
   mkdirSync(wranglerDir, { recursive: true });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      closeSync(openSync(recordFile, "wx"));
-      held = { launcher: process.pid };
-      writeHeld();
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  // Publish before looking for peers. A second contender sees this entry
+  // until the run record is ready, even while orphan cleanup is waiting.
+  const prefix = "things-dev-starting-";
+  const intent = join(wranglerDir, `${prefix}${process.pid}`);
+  writeFileSync(intent, "");
+  try {
+    for (const entry of readdirSync(wranglerDir)) {
+      if (!entry.startsWith(prefix)) continue;
+      const pid = Number(entry.slice(prefix.length));
+      if (pid === process.pid) continue;
+      if (isLauncher(pid))
+        throw new Refusal(`another run (pid ${pid}) is starting. Retry shortly.`);
+      rmSync(join(wranglerDir, entry), { force: true });
     }
     const other = readRecord();
     if (other !== undefined && other.launcher !== process.pid && isLauncher(other.launcher)) {
@@ -197,7 +208,10 @@ const acquire = async () => {
         `another run (pid ${other.launcher}) is serving ${state}${other.port === undefined ? "" : ` on port ${other.port}`}. Use it, or stop it and rerun.`,
       );
     }
-    if (runs(other?.worker, "cf dev --mode dev")) {
+    if (
+      other?.port !== undefined &&
+      runs(other.worker, root, "cf", workerArgs(other.port).join(" "))
+    ) {
       say(`stopping the Worker a killed run left on port ${other.port} (pid ${other.worker})`);
       await stopGroup(other.worker);
     }
@@ -205,9 +219,11 @@ const acquire = async () => {
       say(`stopping the vite a killed run left (pid ${other.vite})`);
       await stopGroup(other.vite);
     }
-    rmSync(recordFile, { force: true });
+    held = { launcher: process.pid };
+    writeHeld();
+  } finally {
+    rmSync(intent, { force: true });
   }
-  throw new Refusal(`couldn't take ${recordFile}; another run is starting`);
 };
 
 const release = () => {
@@ -246,17 +262,18 @@ interface Child {
 const startGroup = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; output: "inherit" | number },
+  options: { cwd: string; env: NodeJS.ProcessEnv; output?: number },
 ): Child => {
+  const output = options.output ?? "inherit";
   const child: ChildProcess = spawn(file, args, {
     cwd: options.cwd,
     env: options.env,
     detached: true,
-    stdio: ["ignore", options.output, options.output],
+    stdio: ["ignore", output, output],
   });
   const exited = new Promise<string>((done) => {
     child.once("error", (error) => done(`failed to start: ${error.message}`));
-    child.once("exit", (code, signal) => done(signal ? `stopped by ${signal}` : `exited ${code}`));
+    child.once("close", (code, signal) => done(signal ? `stopped by ${signal}` : `exited ${code}`));
   });
   if (child.pid === undefined) throw new Error(`${file} didn't start`);
   const pid = child.pid;
@@ -301,36 +318,51 @@ const preflight = async (serverPort: number) => {
   }
 };
 
-/** Starts cf dev on `serverPort`, after preflight. `logFile` takes its output; without one it shares this terminal. */
-const startServer = async (serverPort: number, logFile?: string): Promise<Server> => {
-  const server = startGroup(cf, ["dev", "--mode", "dev", "--port", String(serverPort)], {
-    cwd: worker,
-    env: {
-      ...process.env,
-      // Keep this Worker out of the machine-wide dev registry other cf dev
-      // sessions share.
-      CLOUDFLARE_REGISTRY_PATH: join(wranglerDir, "registry"),
-      WRANGLER_SEND_METRICS: "false",
-    },
-    output: logFile === undefined ? "inherit" : openSync(logFile, "w"),
-  });
+/** Starts cf dev on the preflighted port and records its output. */
+const startServer = async (serverPort: number, logFile: string): Promise<Server> => {
+  // Check this child's bind announcement before probing HTTP. Another
+  // checkout can win the port between preflight and cf dev's bind.
+  const readyLine = new RegExp(`Ready on http://(?:localhost|127\\.0\\.0\\.1):${serverPort}\\b`);
+  let listening = false;
+  const log = openSync(logFile, "w");
+  let server: Child;
+  try {
+    server = startGroup(cf, workerArgs(serverPort), {
+      cwd: worker,
+      env: {
+        ...process.env,
+        // Keep this Worker out of the machine-wide dev registry other cf dev
+        // sessions share.
+        CLOUDFLARE_REGISTRY_PATH: join(wranglerDir, "registry"),
+        WRANGLER_SEND_METRICS: "false",
+      },
+      output: log,
+    });
+  } finally {
+    closeSync(log);
+  }
   held = { ...held!, worker: server.pid, port: serverPort };
   writeHeld();
   const base = `http://127.0.0.1:${serverPort}`;
   let ended: string | undefined;
   void server.exited.then((how) => (ended = how));
   for (let i = 0; i < 1200 && ended === undefined; i++) {
+    listening ||= readyLine.test(readFileSync(logFile, "utf8"));
     try {
-      if ((await fetch(`${base}/_/health`)).ok) return { ...server, base };
+      if (
+        listening &&
+        (await fetch(`${base}/_/health`, { signal: AbortSignal.timeout(1_000) })).ok
+      ) {
+        return { ...server, base };
+      }
     } catch {
       /* Not listening yet. */
     }
     await delay(100);
   }
   await server.stop();
-  const where = logFile === undefined ? "see its output above" : `see ${logFile}`;
   throw new Refusal(
-    `cf dev didn't come up on port ${serverPort} (${ended ?? "timed out"}); ${where}`,
+    `cf dev didn't come up on port ${serverPort} (${ended ?? "timed out"}); see ${logFile}`,
   );
 };
 
@@ -366,56 +398,44 @@ const stateKind = (): "fresh" | "generated" | "partial" | "foreign" => {
   return existsSync(state) && readdirSync(state).length > 0 ? "foreign" : "fresh";
 };
 
-/**
- * Gets the state ready to serve before cf dev starts on it, and returns what
- * to do once it's up: generate into fresh state, or renew generated data's
- * claims. The "generating" marker goes down first, so a run that stops
- * partway leaves state the next run recognizes as its own.
- */
-const prepare = (): ((base: string) => Promise<void>) => {
-  const kind = stateKind();
-  if (kind === "partial") {
-    throw new Refusal("an earlier generation stopped partway; mise run data:reset starts over");
-  }
-  if (kind === "foreign") {
-    say(`${state} holds state data:seed didn't write; serving it as it is`);
-    return async () => {};
-  }
-  if (kind === "generated") {
-    return async (base) => {
-      const claims = readMarker()?.claims ?? [];
-      if (claims.length > 0) await renewClaims(base, claims);
-    };
-  }
+/** Generates into fresh state through a temporary Worker on a preflighted port. */
+const seedFresh = async (seedPort: number) => {
   mkdirSync(state, { recursive: true });
   writeMarker({ status: "generating", size, seed });
-  return async (base) => {
-    say(`generating ${size} dev data (seed ${seed}) into ${projects.join(", ")}`);
-    const generated = await generate(base, { size, seed, log: say });
-    writeMarker({ status: "generated", size, seed, claims: generated.claims });
-  };
-};
-
-/** Generates dev data into a temporary Worker on a free port, unless there is some. */
-const seedHeld = async () => {
-  const kind = stateKind();
-  if (kind === "generated")
-    return say("dev data already generated; mise run data:reset replaces it");
-  if (kind === "foreign") return say(`${state} holds state data:seed didn't write; leaving it`);
-  const seedPort = await freePort();
-  await preflight(seedPort);
-  const after = prepare();
   const server = await startServer(seedPort, join(wranglerDir, "things-dev-seed.log"));
   try {
-    await after(server.base);
+    say(`generating ${size} dev data (seed ${seed}) into ${projects.join(", ")}`);
+    const generated = await Promise.race([
+      generate(server.base, { size, seed, log: say }),
+      server.exited.then((how) => {
+        throw new Refusal(`cf dev ${how} during data generation`);
+      }),
+    ]);
+    writeMarker({ status: "generated", size, seed, claims: generated.claims });
   } finally {
     await server.stop();
   }
 };
 
+const refusePartial = () => {
+  throw new Refusal("an earlier generation stopped partway; mise run data:reset starts over");
+};
+
 const seedCommand = async () => {
   await acquire();
-  await seedHeld();
+  const kind = stateKind();
+  if (kind === "generated") {
+    say("dev data already generated; mise run data:reset replaces it");
+    return;
+  }
+  if (kind === "foreign") {
+    say(`${state} holds state data:seed didn't write; leaving it`);
+    return;
+  }
+  if (kind === "partial") refusePartial();
+  const seedPort = await freePort();
+  await preflight(seedPort);
+  await seedFresh(seedPort);
 };
 
 const resetCommand = async () => {
@@ -425,9 +445,11 @@ const resetCommand = async () => {
       `${state} holds state data:seed didn't write. Move it aside (mv ${state} ${state}.old) and rerun.`,
     );
   }
+  const seedPort = await freePort();
+  await preflight(seedPort);
   rmSync(state, { recursive: true, force: true });
   say(`cleared ${state}`);
-  await seedHeld();
+  await seedFresh(seedPort);
 };
 
 // ---- serving ----
@@ -439,17 +461,33 @@ const banner = (base: string) => {
 };
 
 /** Starts the Worker on `port` and readies its data. */
-const startReady = async (logFile?: string) => {
+const startReady = async () => {
   await preflight(port);
-  const after = prepare();
-  const server = await startServer(port, logFile);
-  const work = after(server.base).then(() => undefined);
-  const ended = await Promise.race([work, server.exited]);
-  if (ended !== undefined) {
-    work.catch(() => {});
-    throw new Refusal(`cf dev ${ended} while its dev data was readied`);
+  const kind = stateKind();
+  if (kind === "partial") refusePartial();
+  if (kind === "foreign") say(`${state} holds state data:seed didn't write; serving it as it is`);
+  if (kind === "fresh") {
+    // Keep the usual MCP endpoint down until the fixture IDs are assigned.
+    let seedPort: number;
+    do {
+      seedPort = await freePort();
+    } while (seedPort === port);
+    await preflight(seedPort);
+    await seedFresh(seedPort);
+    await preflight(port);
+  }
+  const server = await startServer(port, serverLog);
+  if (kind === "generated") {
+    const claims = readMarker()?.claims ?? [];
+    await Promise.race([
+      renewClaims(server.base, claims),
+      server.exited.then((how) => {
+        throw new Refusal(`cf dev ${how} while renewing dev claims`);
+      }),
+    ]);
   }
   banner(server.base);
+  say(`Worker log: ${serverLog}`);
   return server;
 };
 
@@ -476,9 +514,7 @@ const serveWeb = async () => {
   if (!(await portFree(vitePort))) {
     throw new Refusal(`port ${vitePort} is held by another process. Stop it and rerun.`);
   }
-  const log = join(wranglerDir, "things-dev-server.log");
-  const server = await startReady(log);
-  say(`Worker log: ${log}`);
+  const server = await startReady();
   say(`vite on http://127.0.0.1:${vitePort}: edit packages/dashboard/src and the page updates`);
   // Its own process group, like the Worker's, so stopping it stops vite and
   // not only pnpm. Its stdin is closed: a background group reading the
@@ -486,7 +522,7 @@ const serveWeb = async () => {
   const vite = startGroup(
     "pnpm",
     ["exec", "vite", "--open", "--strictPort", "--host", "127.0.0.1", "--port", String(vitePort)],
-    { cwd: dashboard, env: { ...process.env, THINGS_WEB_PORT: String(port) }, output: "inherit" },
+    { cwd: dashboard, env: { ...process.env, THINGS_WEB_PORT: String(port) } },
   );
   held = { ...held!, vite: vite.pid };
   writeHeld();

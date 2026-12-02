@@ -246,9 +246,15 @@ const run = async (
   return ids;
 };
 
+const goalsFor = async (call: ReturnType<typeof client>, id: number) => {
+  const { items } = (await call("show", { ids: [id], fields: ["goals"] })) as {
+    items: Array<{ goals: Array<{ id: number; outcome: string; verification: string }> }>;
+  };
+  return items[0]!.goals;
+};
+
 /** The project things, the one this repo's harness config names: the hand-built cases, then filler. */
-const thingsProject = async (base: string, r: Random, size: Size, log: (line: string) => void) => {
-  const project = "things";
+const thingsProject = async (base: string, project: string, r: Random, size: Size) => {
   const as = {
     claude: client(base, project, agents.claude),
     pi: client(base, project, agents.pi),
@@ -360,11 +366,18 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
   });
   // A live claim. It expires 30 minutes after its last renewal, so each dev
   // loop start renews it (renewClaims).
-  await as.codex("claim", { ids: [id(banner)] });
+  const active = (await as.codex("claim", { ids: [id(banner)] })) as {
+    items: Array<{ token: string }>;
+  };
   await as.claude("add_comment", { id: id(deep.at(-1)!), body: longBody });
 
   // One plan with a goal in each state: declared, approved, rejected,
   // achieved, unmet, and approved then edited back to declared.
+  const approved = "Approved goal";
+  const rejected = "Rejected goal";
+  const achieved = "Achieved goal";
+  const unmet = "Unmet goal";
+  const edited = "Goal edited after approval";
   const states = batch();
   const review = states.create({
     type: "plan",
@@ -373,39 +386,40 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     tags: ["design"],
     goals: [
       { outcome: "Declared goal, never reviewed", verification: "Read it" },
-      { outcome: "Approved goal", verification: "Approve it" },
-      { outcome: "Rejected goal", verification: "Reject it" },
-      { outcome: "Achieved goal", verification: "Mark it achieved" },
-      { outcome: "Unmet goal", verification: "Mark it unmet" },
-      { outcome: "Goal edited after approval", verification: "Edit it" },
+      { outcome: approved, verification: "Approve it" },
+      { outcome: rejected, verification: "Reject it" },
+      { outcome: achieved, verification: "Mark it achieved" },
+      { outcome: unmet, verification: "Mark it unmet" },
+      { outcome: edited, verification: "Edit it" },
     ],
   });
   states.create({ type: "task", title: "Draft the review states", parent: review });
   const reviewIds = await run(as.claude, states);
   const reviewId = reviewIds[review]!;
-  const { items: shown } = (await as.claude("show", { ids: [reviewId], fields: ["goals"] })) as {
-    items: Array<{ goals: Array<{ id: number }> }>;
-  };
-  const goal = shown[0]!.goals.map((g) => g.id);
-  await as.human("approve_goals", { id: reviewId, goals: [goal[1], goal[3], goal[4], goal[5]] });
+  const reviewGoals = await goalsFor(as.claude, reviewId);
+  const goal = (outcome: string) => reviewGoals.find((g) => g.outcome === outcome)!.id;
+  await as.human("approve_goals", {
+    id: reviewId,
+    goals: [approved, achieved, unmet, edited].map(goal),
+  });
   await as.human("reject_goal", {
     id: reviewId,
-    goal: goal[2],
+    goal: goal(rejected),
     reason: "Too vague: say what the reviewer sees.",
   });
   await as.claude("mark_goal_achieved", {
     id: reviewId,
-    goal: goal[3],
+    goal: goal(achieved),
     evidence: "Ran it and saw it pass.",
   });
   await as.claude("mark_goal_unmet", {
     id: reviewId,
-    goal: goal[4],
+    goal: goal(unmet),
     evidence: "Ran it and saw it fail on Safari.",
   });
   await as.claude("edit_goal", {
     id: reviewId,
-    goal: goal[5],
+    goal: goal(edited),
     outcome: "Goal edited after approval, now declared again",
   });
 
@@ -427,11 +441,6 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     parent: reviewable,
   });
   rest.op("close", { id: reviewableTask, status: "done", message: "Rows virtualize past 200." });
-  rest.op("mark_goal_achieved", {
-    id: reviewable,
-    goal: 1,
-    evidence: "42 ms on the 500-thing fixture.",
-  });
   rest.create({ type: "note", title: "Follow up: measure on a slow phone", parent: reviewable });
 
   const shipped = rest.create({
@@ -445,12 +454,6 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
   rest.op("approve_goals", { id: shipped });
   const shippedTask = rest.create({ type: "task", title: "Add the tag picker", parent: shipped });
   rest.op("close", { id: shippedTask, status: "done", message: "Picker shipped." });
-  rest.op("mark_goal_achieved", {
-    id: shipped,
-    goal: 1,
-    evidence: "Picked ui and saw 4 of 12 rows.",
-  });
-  rest.op("close", { id: shipped, status: "done", message: "Shipped in the last release." });
 
   const dropped = rest.create({
     type: "plan",
@@ -513,6 +516,21 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
   rest.op("link", { source: newer, target: id(plan), type: "relates_to" });
   rest.create({ type: "note", title: "Untagged thought with no body" });
   const restIds = await run(as.codex, rest);
+  const finish = batch();
+  for (const [ref, evidence] of [
+    [reviewable, "42 ms on the 500-thing fixture."],
+    [shipped, "Picked ui and saw 4 of 12 rows."],
+  ] as const) {
+    const planId = restIds[ref]!;
+    const [onlyGoal] = await goalsFor(as.codex, planId);
+    finish.op("mark_goal_achieved", { id: planId, goal: onlyGoal!.id, evidence });
+  }
+  finish.op("close", {
+    id: restIds[shipped]!,
+    status: "done",
+    message: "Shipped in the last release.",
+  });
+  await run(as.codex, finish);
   await as.pi("add_comment", { id: restIds[reviewable]!, body: "Ready for review." });
   await as.human("add_comment", { id: restIds[inbox]!, body: paragraph(r, 2) });
 
@@ -529,15 +547,14 @@ const thingsProject = async (base: string, r: Random, size: Size, log: (line: st
     }
     await run(as.pi, notes);
   }
-  log(`things: generated (${size})`);
-  return [{ project, id: id(banner) }];
+  return [{ project, token: active.items[0]!.token }];
 };
 
 /** A random plan: goals in a random state, a task tree up to four deep, some closed. */
 const fillerPlan = async (call: ReturnType<typeof client>, r: Random) => {
   const b = batch();
   const goalCount = r.int(1, 4);
-  const plan = b.create({
+  const planFields = {
     type: "plan",
     title: title(r),
     body: paragraph(r, r.int(1, 8)),
@@ -546,7 +563,8 @@ const fillerPlan = async (call: ReturnType<typeof client>, r: Random) => {
       outcome: title(r),
       verification: sentence(r),
     })),
-  });
+  };
+  const plan = b.create(planFields);
   const approved = r.chance(0.8);
   if (approved) b.op("approve_goals", { id: plan });
   const leaves: string[] = [];
@@ -575,14 +593,21 @@ const fillerPlan = async (call: ReturnType<typeof client>, r: Random) => {
   }
   if (leaves.length > 1 && r.chance(0.4))
     b.op("link", { source: leaves[1]!, target: leaves[0]!, type: "blocks" });
-  if (approved && r.chance(0.3))
-    b.op("mark_goal_achieved", { id: plan, goal: 1, evidence: sentence(r) });
-  await run(call, b);
+  const evidence = approved && r.chance(0.3) ? sentence(r) : undefined;
+  const planId = (await run(call, b))[plan]!;
+  if (evidence !== undefined) {
+    const expected = planFields.goals[0]!;
+    const goals = await goalsFor(call, planId);
+    const goal = goals.find(
+      (g) => g.outcome === expected.outcome && g.verification === expected.verification,
+    )!;
+    await call("mark_goal_achieved", { id: planId, goal: goal.id, evidence });
+  }
 };
 
 /** A smaller project with a `/` in its name. */
-const acmeWeb = async (base: string, r: Random, log: (line: string) => void) => {
-  const call = client(base, "acme/web", agents.pi);
+const acmeWeb = async (base: string, project: string, r: Random) => {
+  const call = client(base, project, agents.pi);
   const b = batch();
   const plan = b.create({
     type: "plan",
@@ -605,35 +630,42 @@ const acmeWeb = async (base: string, r: Random, log: (line: string) => void) => 
     tags: ["research"],
   });
   await run(call, b);
-  log("acme/web: generated");
 };
 
 /** A project of notes only, nothing planned. */
-const inbox = async (base: string, r: Random, log: (line: string) => void) => {
-  const call = client(base, "inbox", agents.human);
+const inbox = async (base: string, project: string, r: Random) => {
+  const call = client(base, project, agents.human);
   const b = batch();
   for (let i = 0; i < 6; i++)
     b.create({ type: "note", title: title(r), body: paragraph(r), tags: tags(r) });
   await run(call, b);
-  log("inbox: generated");
 };
 
 /** The projects generate writes, in the order it writes them. */
-export const projects = ["things", "acme/web", "inbox"] as const;
+const writers = {
+  things: thingsProject,
+  "acme/web": acmeWeb,
+  inbox,
+};
+export const projects = Object.keys(writers) as Array<keyof typeof writers>;
 
-/** What generate wrote that a later run needs: the things it claimed, by project and id. */
+/** Claim leases a later run can renew, by project and token. */
 export interface Generated {
-  readonly claims: ReadonlyArray<{ readonly project: string; readonly id: number }>;
+  readonly claims: ReadonlyArray<{
+    readonly project: string;
+    readonly token: string;
+  }>;
 }
 
 /**
- * Claims `claims` again, as the agent that first did, so the dev data keeps
- * a claimed thing after the first claim expires. One someone else holds now
- * is left to them.
+ * Extends leases held by the fixture tokens, including expired leases. An
+ * imported project or a released claim has no matching token to extend.
  */
 export const renewClaims = async (base: string, claims: Generated["claims"]): Promise<void> => {
-  for (const { project, id } of claims) {
-    await client(base, project, agents.codex)("claim", { ids: [id] }).catch(() => {});
+  for (const { project, token } of claims) {
+    if (typeof token === "string") {
+      await client(base, project, agents.codex)("ready", { token, fields: ["id"] });
+    }
   }
 };
 
@@ -644,8 +676,11 @@ export const generate = async (base: string, options: GenerateOptions): Promise<
   }
   const log = options.log ?? (() => {});
   const r = random(options.seed);
-  const claims = await thingsProject(base, r, options.size, log);
-  await acmeWeb(base, r, log);
-  await inbox(base, r, log);
+  const claims = [];
+  for (const project of projects) {
+    const leases = await writers[project](base, project, r, options.size);
+    if (leases !== undefined) claims.push(...leases);
+    log(`${project}: generated`);
+  }
   return { claims };
 };
