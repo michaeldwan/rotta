@@ -199,6 +199,10 @@ describe("dashboard writes", () => {
       assert.deepStrictEqual(yield* parents(shared.id), [other.id]);
       assert.deepStrictEqual(yield* parents(old.id), [work.id]);
       assert.strictEqual(yield* status(top.id), "open");
+      // Each moved note records the close's write, as a move does.
+      for (const id of [top.id, deep.id, shared.id]) {
+        assert.deepStrictEqual((yield* show(id)).updated_by, web.actor);
+      }
     }));
 
   test("a plan's close won't carry open work under a note out of it", () =>

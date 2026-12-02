@@ -12,6 +12,7 @@ import { deleteEdge, liveChildOfParents } from "../model/edges.ts";
 import { now, thingResultJson, type ThingRecord, type ThingResult } from "../model/records.ts";
 import type { ReparentedNote } from "../model/reparentNotes.ts";
 import { getThing, loadThingRow, resolveThingId } from "../model/things.ts";
+import { touchThing } from "../model/writes.ts";
 import { writeTransaction } from "../model/transaction.ts";
 import { isTerminal } from "../model/validate.ts";
 import {
@@ -137,8 +138,9 @@ const openWorkUnder = (id: ThingId) =>
  * Takes every open note under a plan, at any depth, out of it: unlinks each
  * one's child_of parents inside the plan (the plan included), so a note with
  * no parent elsewhere goes to the inbox. Refuses when that would carry open
- * work under a note out of the plan with it. Runs inside the close's
- * transaction, so a refused close leaves the notes where they were.
+ * work under a note out of the plan with it. Each moved note records the
+ * write as a move does (`touchThing`). Runs inside the close's transaction, so
+ * a refused close leaves the notes where they were.
  */
 const releaseNotes = (plan: ThingId, at: number, actor: ActorId) =>
   Effect.gen(function* () {
@@ -152,6 +154,8 @@ const releaseNotes = (plan: ThingId, at: number, actor: ActorId) =>
     for (const note of notes) {
       const removed = (parents.get(note.id) ?? []).filter((parent) => inside.has(parent));
       for (const parent of removed) yield* deleteEdge(note.id, parent, "child_of", at, actor);
+      // Recorded on the note as a move is, so it reads as just changed in the inbox.
+      if (removed.length > 0) yield* touchThing(note.id, at, actor);
       moved.push({
         id: note.id,
         title: note.title,
