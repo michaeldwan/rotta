@@ -1,8 +1,38 @@
 # @things/dashboard
 
 The things dashboard on [Effect UI](https://github.com/Effect-TS/ui), built
-beside the Solid dashboard in `packages/web` until it replaces it. For now it
-is one screen: the store's projects, read from `/_/projects`.
+beside the Solid dashboard in `packages/web` until it replaces it.
+
+## Layout
+
+- `src/App.ts`: the root, the shell. It holds the route, what is open over
+  the page (`Overlay`), the theme, the narrow layout and the clock, and
+  shares them through `ShellProvider`. It lays out the sidebar, the list
+  pane, the thing page, the overlays and the graph, and refreshes the
+  project's reads when the server reports a new data version.
+- `src/routes.ts`: the URLs. `/` is All projects; everything else is a
+  project's page, `/<project>/-/<id>?view=<view>`, where the project name may
+  hold slashes and `<id>` may be an imported thing's old id, which App
+  resolves and replaces.
+- `src/shell/`: the shell's parts and its contract with the areas.
+  `Shell.ts` (the shared key, `ShellValue`, `Overlay`, `ShellAction`),
+  `keys.ts` and `keymap.ts` (the one key handler and every declared key),
+  `Sidebar.ts`, `TabBar.ts`, `ProjectSwitcher.ts`, `ProjectsPage.ts`,
+  `footer.ts`.
+- `src/list/`, `src/page/`, `src/overlays/`, `src/graph/`: one area each,
+  with a README saying what it owns, its entry point, and how it reads data,
+  asks the shell and declares keys. Each keeps its own CSS file.
+- `src/domain/`: Schemas and pure functions every area uses: the API's
+  shapes (`Api.ts`), a thing's state, cue, reasons and progress
+  (`Thing.ts`), times, actors, views, locations, the theme and the change
+  feed.
+- `src/components/`: view functions every area uses: status glyphs and
+  icons, badges, labels, reasons, avatars.
+- `src/queries/`: the read API's queries, decoded with the core's Schemas.
+- `src/styles.css`: tokens for both themes, the base, the shell's layout and
+  the shared classes. Geist and Geist Mono are served from
+  `src/styles/fonts` under the SIL Open Font License (`geist-OFL.txt`),
+  from the `geist` npm package 1.9.2.
 
 ## Commands
 
@@ -18,6 +48,8 @@ is one screen: the store's projects, read from `/_/projects`.
   Model and query results, and adds its inspector overlay.
 - `mise run test:packages` runs the Stories, Scenes and Plays (`*.test.ts`
   beside the components) with the other packages' suites.
+- In dev, the sidebar's footer shows a pill saying whether the server's
+  store is real data or the dev store, from `api/meta`.
 
 `node_modules/@effect/ui/AGENTS.md` is Effect UI's guide (`LLMS.md` upstream),
 matching the installed snapshot. Read it before writing components.
@@ -44,6 +76,9 @@ install from pkg.pr.new snapshots, every package at one commit of
 
 ## Built size
 
-At the pinned sha, with Vite 8: one JavaScript file of 371 kB, 127 kB
-gzipped, and 0.6 kB of CSS. The Solid dashboard's build is 246 kB of
-JavaScript, 83 kB gzipped, with 36 kB of CSS.
+At the pinned sha, with Vite 8 and the app shell: the entry chunk is 503 kB
+of JavaScript, 172 kB gzipped, with 29 kB of CSS; the graph's chunk is
+loaded only when the graph opens; the two variable fonts are 69 kB and
+71 kB. The skeleton before the shell was 371 kB, 127 kB gzipped. The Solid
+dashboard's build is 246 kB of JavaScript, 83 kB gzipped, with 36 kB of
+CSS.

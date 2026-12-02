@@ -1,9 +1,13 @@
 import { ApiError, ProjectsResponse } from "#domain/Api";
 import { Query } from "@effect/ui";
 import { Effect } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { reader } from "./Http.ts";
 
-/** GET /_/projects: the store's projects, with their aliases. */
+/**
+ * GET /_/projects: the store's projects, with their aliases, per-project
+ * counts (needs you, claimed, ready, inbox) and when each last changed. The
+ * shell refetches it when the open project's data changes.
+ */
 export class ListProjects extends Query.Service<ListProjects>()("projects/ListProjects", {
   success: ProjectsResponse,
   error: ApiError,
@@ -12,13 +16,6 @@ export class ListProjects extends Query.Service<ListProjects>()("projects/ListPr
   // It needs only an `HttpClient`, which the entry module provides: the
   // browser's fetch, or a fake in a test.
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-      return () =>
-        client.get("/_/projects").pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(ProjectsResponse)),
-          Effect.mapError((cause) => new ApiError({ message: cause.message })),
-        );
-    }),
+    Effect.map(reader, (get) => () => get("/_/projects", ProjectsResponse)),
   );
 }
