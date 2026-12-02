@@ -1,0 +1,174 @@
+/* The overlays' rules, imported by Overlays.ts: the palette, capture, the
+   move picker and help. Seeded from the mockup for the overlays task
+   (T1306); the scrim and the shared pieces are in styles.css. */
+.pal {
+  width: min(640px, 100%);
+  background: var(--raise);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.pal input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  padding: 14px 16px;
+  font-size: 16px;
+  outline: none;
+}
+.pres {
+  max-height: min(420px, 56vh);
+  overflow: auto;
+  padding: 6px;
+}
+.pres .gh {
+  padding: 8px 10px 4px;
+}
+.po {
+  display: grid;
+  grid-template-columns: 18px auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 7px;
+  width: 100%;
+  text-align: left;
+}
+.po.on {
+  background: var(--sel);
+}
+.po .pid {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink3);
+}
+.po .pt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.po .pa {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.po mark {
+  background: color-mix(in srgb, var(--agent) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+.pfoot {
+  border-top: 1px solid var(--line);
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--ink3);
+  display: flex;
+  gap: 14px;
+}
+.cap {
+  width: min(620px, 100%);
+  background: var(--raise);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+  width: max-content;
+}
+.seg button {
+  padding: 3px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.seg button.on {
+  background: var(--ink);
+  color: var(--bg);
+}
+.cap input[type="text"],
+.cap textarea,
+.cap select {
+  width: 100%;
+  border: 1px solid var(--line2);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 16px;
+  outline: none;
+}
+.cap input[type="text"]:focus,
+.cap textarea:focus,
+.cap select:focus {
+  border-color: var(--ink3);
+}
+.cap #cTitle {
+  font-size: 18px;
+  font-weight: 500;
+  border: 0;
+  padding: 4px 0;
+  background: none;
+}
+.cap textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+.cap .crow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.cap label {
+  font-size: 12px;
+  color: var(--ink3);
+  display: grid;
+  gap: 4px;
+}
+.cap .cf {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.help {
+  width: min(520px, 100%);
+  background: var(--raise);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  font-size: 13px;
+}
+.help h3 {
+  grid-column: 1/-1;
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--ink3);
+  font-weight: 500;
+}
+.help kbd {
+  justify-self: start;
+}
+.po mark {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.po .pa {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .cap .crow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

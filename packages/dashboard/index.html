@@ -9,6 +9,13 @@
       type="image/png"
       href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAoElEQVR42u3XzQ2AIAyG4a7gzQ1cwGWdy4E0MdED8tPCR9ugJFx53kQhQJQY07wcyEmcgUZFMVp4NEIbf0V8O8AKfyKGDlj37ZomATdeiiANXDVAgsMDpDg0IIarBdTixQDOQi14NoCzYCsuCggXRuDsTxACKJz1E6YwBM7eBb1w0TbsgYvPATRedRAh8fEvJO7vhf+13M/TzMXj1Op5fgKsJno0m5cwzQAAAABJRU5ErkJggg=="
     />
+    <script>
+      // A chosen theme before the first paint (src/domain/Theme.ts keeps the same key).
+      try {
+        const theme = localStorage.getItem("things-theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
