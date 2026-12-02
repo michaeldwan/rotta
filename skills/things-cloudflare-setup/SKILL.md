@@ -7,7 +7,7 @@ description: Set up or redeploy a things server from a separate deployment repo 
 
 Use [the linked Cloudflare example](../../examples/cloudflare/) for the deployment files. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. Things records their lowercased Access email as the author.
 
-Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Get separate approval before every `things push`, naming the source store and project, destination and any replacement. Have the human complete interactive sign-ins.
+Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Get separate approval before every push, naming the source store and project, destination and any replacement. Have the human complete interactive sign-ins.
 
 ## Prepare a separate repo
 
@@ -103,10 +103,10 @@ Use `prime` to confirm the client resolved the expected project. Connecting and 
 
 ## Push a local project
 
-Use an installed `things` CLI whose migrations match the deployed build. After approval, run this from a machine where the human can finish browser sign-in. Use the base HTTPS URL.
+Run the CLI from the linked things checkout with `bin/things-dev`, so its migrations match the deployed build. After approval, run this from a machine where the human can finish browser sign-in. Use the base HTTPS URL.
 
 ```sh
-things push "$project" "$origin" --dir "$store"
+bin/things-dev push "$project" "$origin" --dir "$store"
 ```
 
 This copies all project rows and their history from a fresh backup. Use `--as <name>` to choose a different destination. An occupied destination is refused by default. If the human explicitly approves `--replace`, the CLI saves the previous hosted rows locally and prints the backup path. Verify the destination project in the dashboard. Use a scratch store and a scratch project for a rehearsal.

@@ -14,10 +14,11 @@ export class StoreError extends Data.TaggedError("StoreError")<{
  * users, projects and aliases, and the install's config. The host provides it
  * (the Worker from a Durable Object per project and its Directory object).
  * The directory lists the projects. A project's first write registers it
- * there before its database is created (`layerProjectDatabase`), and a
- * database the directory lacks, such as one another process created while
- * the server runs, is registered by the next request that names a project or
- * lists them (`registerDatabases`).
+ * there before its database is created (`layerProjectDatabase`). Requests
+ * that name a project or list them first register any database the
+ * directory lacks (`registerDatabases`). The Worker has none: its databases
+ * come only from a first write or an import, which register the project
+ * first, so its `registerDatabases` does nothing.
  */
 export class Store extends Context.Service<
   Store,

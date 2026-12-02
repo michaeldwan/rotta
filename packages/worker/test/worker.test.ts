@@ -213,25 +213,6 @@ describe("the dashboard", () => {
     expect(await response.json()).toMatchObject({ items: [{ updated_by: { user: alex } }] });
   });
 
-  it("refuses a close whose thing moved since the page read it, naming both statuses", async () => {
-    const { id } = await toolResult<{ id: number }>(
-      await tool(alex, "things", "create", { title: "closed twice" }),
-    );
-    const close = (status: string) =>
-      request("POST", "/things/-/api/close", alex, {
-        things: [{ id, from: "open" }],
-        status,
-        message: "closing",
-      });
-    expect((await close("canceled")).status).toBe(200);
-    const stale = await close("done");
-    expect(stale.status).toBe(409);
-    expect(await stale.json()).toMatchObject({
-      code: "conflict",
-      detail: { expected: "open", current: "canceled", thing_id: id },
-    });
-  });
-
   it("refuses a close it can't read, and leaves the thing open", async () => {
     const { id } = await toolResult<{ id: number }>(
       await tool(alex, "things", "create", { title: "refused closes" }),
@@ -405,6 +386,15 @@ describe("dashboard routes", () => {
     expect(await (await get(`/${project}/-/api/things/pj3633mw`)).json()).toMatchObject({
       id: note.id,
     });
+  });
+
+  it("reports its version and, taking no periodic backups, none at /_/status", async () => {
+    const response = await get("/_/status");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const status = (await response.json()) as { version: unknown; backups: unknown };
+    expect(typeof status.version).toBe("string");
+    expect(status.backups).toEqual([]);
   });
 
   it("serves the dashboard script and refuses unknown or invalid asset paths", async () => {

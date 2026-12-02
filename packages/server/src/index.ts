@@ -31,7 +31,6 @@ export { headerProject, parseDashboardPath, projectHeader, projectPath } from ".
 export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "./Store.ts";
-export { summaryBatchSize, summaryConcurrency } from "./summaries.ts";
 export {
   layerNoProjectServer,
   layerProjectServer,

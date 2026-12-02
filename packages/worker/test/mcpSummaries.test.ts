@@ -22,9 +22,15 @@ interface ShowResult {
 
 const call = <T>(name: string, args: unknown) =>
   tool(user, project, name, args).then(toolResult<T>);
+/**
+ * A plan with a body, which queues it for a summary. The Worker's tests bind
+ * the AI stub, which answers no title with "[fail]" in it, so the pass the
+ * write schedules saves nothing: the only summaries are those `saveSummary`
+ * writes.
+ */
 const plan = async (title: string, body: string) => {
   const result = await call<Shown>("create", {
-    title,
+    title: `${title} [fail]`,
     type: "plan",
     body,
     goals: [{ outcome: "work complete", verification: "check work" }],

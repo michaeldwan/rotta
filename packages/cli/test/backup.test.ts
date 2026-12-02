@@ -22,12 +22,7 @@ import {
   type Reason,
   writeStamped,
 } from "../src/backup.ts";
-import {
-  createBackups,
-  listBackups,
-  projectsWithBackups,
-  pruneBackups,
-} from "../src/storeBackups.ts";
+import { createBackup } from "../src/storeBackups.ts";
 
 const hour = 60 * 60 * 1000;
 const now = Date.UTC(2026, 6, 10, 12, 0, 0);
@@ -36,10 +31,6 @@ const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "things-backup-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
-
-/** The project a backup or periodic result is of, or `directory.db` for the directory's. */
-const of = (item: { readonly project: string } | { readonly directory: true }) =>
-  "project" in item ? item.project : "directory.db";
 
 /** A backup file with only a name's worth of meaning: list and prune never open it. */
 const place = (dir: string, time: number, reason: Reason) => {
@@ -235,67 +226,38 @@ describe("prune and a prepull backup", () => {
   );
 });
 
-describe("store backups", () => {
-  it.effect("ignore top-level files when listing and pruning project backups", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      const root = join(dir, "backups");
-      // A top-level file with a backup name old enough to prune must stay untouched.
-      const topLevelBackup = place(root, now - 80 * hour, "periodic");
-      writeFileSync(join(root, "archive.db"), "unrelated");
-      const things = place(join(root, "things"), now - 80 * hour, "manual");
-      const other = place(join(root, "other"), now - hour, "manual");
-
-      assert.deepStrictEqual(yield* projectsWithBackups(dir), ["other", "things"]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, undefined)).map((file) => [of(file), file.path]),
-        [
-          ["other", other],
-          ["things", things],
-        ],
-      );
-      const deleted = yield* pruneBackups(dir, undefined, now);
-      assert.deepStrictEqual(
-        deleted.map((file) => [of(file), file.path]),
-        [["things", things]],
-      );
-      assert.isTrue(existsSync(topLevelBackup));
-      assert.isTrue(existsSync(join(root, "archive.db")));
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("keep a slash-named project's backups in its '+' directory, listed by name", () =>
+describe("a project's backup in the store", () => {
+  it.effect("goes into the project's '+' directory, with retention only there", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
       const root = join(dir, "backups");
       mkdirSync(join(dir, "projects"));
       database(join(dir, "projects", "scratch+demo.db")).close();
-      const things = place(join(root, "things"), now - hour, "manual");
-      // Directories no usable project name maps to.
-      place(join(root, "a++b"), now - hour, "manual");
-      place(join(root, "_"), now - hour, "manual");
+      const old = place(join(root, "scratch+demo"), now - 80 * hour, "manual");
+      const other = place(join(root, "things"), now - 80 * hour, "manual");
+      const topLevel = place(root, now - 80 * hour, "periodic");
 
-      const created = yield* createBackups(dir, "scratch/demo", now);
-      assert.strictEqual(created.length, 1);
-      assert.strictEqual(created[0] && of(created[0]), "scratch/demo");
-      const backup = created[0];
-      assert.strictEqual(backup?.path.startsWith(join(root, "scratch+demo") + "/"), true);
+      const backup = yield* createBackup(dir, "scratch/demo", now);
+      assert.isTrue(backup.path.startsWith(join(root, "scratch+demo") + "/"));
+      assert.strictEqual(backup.reason, "manual");
+      assert.deepStrictEqual(
+        (yield* list(join(root, "scratch+demo"))).map((file) => file.path),
+        [backup.path],
+      );
+      assert.isFalse(existsSync(old));
+      assert.isTrue(existsSync(other));
+      assert.isTrue(existsSync(topLevel));
+    }).pipe(Effect.scoped),
+  );
 
-      assert.deepStrictEqual(yield* projectsWithBackups(dir), ["scratch/demo", "things"]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, "scratch/demo")).map((file) => [of(file), file.path]),
-        [["scratch/demo", backup?.path]],
-      );
-      assert.deepStrictEqual((yield* listBackups(dir, undefined)).map(of), [
-        "scratch/demo",
-        "things",
-      ]);
-      assert.deepStrictEqual(
-        (yield* listBackups(dir, "things")).map((file) => file.path),
-        [things],
-      );
-      const refused = yield* Effect.flip(listBackups(dir, "a+b"));
-      assert.include(refused.message, "isn't usable as a project name");
+  it.effect("is refused for an unusable name or a project with no database", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempDir;
+      const unusable = yield* Effect.flip(createBackup(dir, "a+b", now));
+      assert.include(unusable.message, "isn't usable as a project name");
+      const missing = yield* Effect.flip(createBackup(dir, "nothing", now));
+      assert.include(missing.message, "no project nothing");
+      assert.isFalse(existsSync(join(dir, "backups")));
     }).pipe(Effect.scoped),
   );
 });

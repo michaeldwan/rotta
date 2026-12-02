@@ -53,7 +53,7 @@ import {
 } from "./ProjectDatabase.ts";
 import type { SignInOptions } from "./signIn.ts";
 import { openDirectory, paths, resolveProjectName, writeProject } from "./StoreDirectory.ts";
-import { createBackups } from "./storeBackups.ts";
+import { createBackup } from "./storeBackups.ts";
 
 /** A push or pull that didn't happen, with why. */
 export class TransferError extends Data.TaggedError("TransferError")<{
@@ -390,8 +390,7 @@ const localProject = (dir: string, name: string) =>
 /** A backup of `project` taken now into its backups directory, read. */
 const freshBackup = (dir: string, project: string) =>
   Effect.gen(function* () {
-    const [backup] = yield* createBackups(dir, project, Date.now());
-    const file = backup!.path;
+    const file = (yield* createBackup(dir, project, Date.now())).path;
     return { file, snapshot: yield* readProjectFile(file) } satisfies Sent;
   });
 
