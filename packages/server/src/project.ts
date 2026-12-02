@@ -94,6 +94,20 @@ export const parseDashboardPath = (
   }
 };
 
+/**
+ * Whether a request to `/mcp` is a browser loading the dashboard of a project
+ * named `mcp`, not an MCP client: a GET that accepts HTML and not an event
+ * stream. The dashboard links a project without the trailing `/`, so a
+ * reload of that project's page asks for `/mcp`; an MCP client's GET asks
+ * for `text/event-stream`, and its other requests are POSTs and DELETEs.
+ */
+export const isDashboardPageLoad = (method: string, accept: string | null | undefined): boolean =>
+  method === "GET" &&
+  accept !== null &&
+  accept !== undefined &&
+  accept.includes("text/html") &&
+  !accept.includes("text/event-stream");
+
 /** A project's dashboard path, with the trailing `/` it is served at. */
 export const projectPath = (project: string): string =>
   `/${project.split("/").map(encodeURIComponent).join("/")}/`;

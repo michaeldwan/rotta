@@ -469,6 +469,12 @@ describe("the dashboard pages", () => {
       assert.strictEqual(response.status, 200, path);
       assert.include(await response.text(), "<title>things</title>", path);
     }
+    // The dashboard links the project as /mcp, so a browser's reload asks for it.
+    const reload = await get("/mcp?view=inbox", {
+      headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+    });
+    assert.strictEqual(reload.status, 200);
+    assert.include(await reload.text(), "<title>things</title>");
     assert.include(JSON.stringify(await getJson("/mcp/-/api/things")), "in mcp");
     // MCP still answers at /mcp, for the project the header names.
     assert.strictEqual((await mcp("list", {}, "mcp")).items.length, 1);

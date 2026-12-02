@@ -210,6 +210,15 @@ describe("the dashboard", () => {
     expect(await response.json()).toMatchObject({ items: [{ updated_by: { user: alex } }] });
   });
 
+  it("serves a browser's load of /mcp as the page of a project named mcp", async () => {
+    await toolResult(await tool(alex, "mcp", "create", { title: "in mcp" }));
+    const page = await request("GET", "/mcp", alex, undefined, {
+      accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+    });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+  });
+
   it("serves the shell and the project's list", async () => {
     const shell = await request("GET", "/things/", alex);
     expect(shell.status).toBe(200);

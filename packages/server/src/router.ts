@@ -18,7 +18,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";
 import { addDashboard } from "./dashboard.ts";
 import { errorResponse, refuseHost, refuseWrite } from "./guard.ts";
-import { headerProject } from "./project.ts";
+import { headerProject, isDashboardPageLoad } from "./project.ts";
 import { Store } from "./Store.ts";
 import { layerNoProjectServer, layerProjectServer } from "./tools.ts";
 
@@ -123,10 +123,14 @@ export const layerApp = (options: AppOptions) =>
         });
         // The router matches `/mcp/` and `/MCP` here too, ignoring a trailing
         // slash and case; only `/mcp` itself is MCP, and the rest go to the
-        // dashboard: `/mcp/` is the page of a project named `mcp`.
+        // dashboard: `/mcp/` is the page of a project named `mcp`, as is a
+        // browser's page load of `/mcp` (`isDashboardPageLoad`).
         yield* router.add("*", "/mcp", (request) =>
           Effect.gen(function* () {
-            if (new URL(request.url, "http://x").pathname !== "/mcp") {
+            if (
+              new URL(request.url, "http://x").pathname !== "/mcp" ||
+              isDashboardPageLoad(request.method, request.headers["accept"])
+            ) {
               return yield* dashboard(request);
             }
             const project = yield* headerProject(store, request);
