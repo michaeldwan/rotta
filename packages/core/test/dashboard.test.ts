@@ -1,28 +1,44 @@
 import { assert, describe } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   Forest,
   forest,
+  ProjectActivity,
+  projectActivity,
   search,
   searchLimit,
   SearchResponse,
   StatusWriteResponse,
   thingDetail,
   Thing,
+  ThingList,
+  thingList,
   writeStatus,
   type TreeNode,
 } from "../src/dashboard/index.ts";
+import {
+  expectedFrontier,
+  expectedProjectCounts,
+  expectedReasons,
+  readListedFrontier,
+  seedFrontierFixture,
+} from "../src/testing.ts";
 import { contentDigest } from "../src/contentDigest.ts";
 import {
   approvedPlan,
   author,
+  close,
   create,
   createClosed,
   importedIds,
+  insertClaim,
   parent,
+  plan,
   run,
   show,
+  stamp,
   summarize,
   T0,
   task,
@@ -83,6 +99,175 @@ describe("forest", () => {
         ["a", ["shared"]],
         ["b", ["shared"]],
       ]);
+    }));
+});
+
+describe("thingList", () => {
+  test("lists every live thing as a row: no body, properties or goal text", () =>
+    Effect.gen(function* () {
+      const work = yield* approvedPlan("work", {
+        body: "the plan body",
+        properties: { source: "a property" },
+      });
+      yield* tick;
+      const first = yield* task("first", work.id);
+      yield* tick;
+      const second = yield* task("second", work.id, { tags: ["ui"], subtype: "spike" });
+      yield* run("link", { source: second.id, target: first.id, type: "blocks" });
+      yield* run("link", { source: first.id, target: second.id, type: "relates_to" });
+      const finished = yield* plan("finished", "approved");
+      const done = yield* task("done", finished.id);
+      yield* close(done.id);
+      yield* stamp(finished.id, "achieved");
+      const unmet = yield* plan("unmet", "approved", "unmet");
+      const note = yield* create("inbox note", { body: "a note body" });
+      const gone = yield* create("deleted");
+      yield* run("delete", { id: gone.id });
+      const held = (yield* run("claim", { ids: [second.id] })).items[0] as Json;
+      yield* summarize(work.id);
+      yield* summarize(done.id);
+      yield* run("add_comment", { id: first.id, body: "a comment" });
+
+      const list = yield* thingList;
+      const encoded = (yield* Schema.encodeEffect(ThingList)(list)) as Json;
+      const rows = encoded.things as ReadonlyArray<Json>;
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      // Every live thing, oldest first; a deleted one isn't listed.
+      assert.deepStrictEqual(
+        rows.map((row) => row.id),
+        [work.id, first.id, second.id, finished.id, done.id, unmet.id, note.id],
+      );
+      const text = JSON.stringify(encoded);
+      for (const key of ['"body"', '"properties"', '"outcome"', '"verification"', '"comments"']) {
+        assert.notInclude(text, key);
+      }
+      // Frontier, reasons, claim and parents are show's.
+      for (const row of rows) {
+        const shown = yield* show(row.id, [
+          "frontier",
+          "frontier_reasons",
+          "claim",
+          "parent_ids",
+          "updated_at",
+          "updated_by",
+          "stale",
+        ]);
+        assert.strictEqual(row.frontier, shown.frontier);
+        assert.deepStrictEqual(row.frontier_reasons, shown.frontier_reasons);
+        assert.deepStrictEqual(row.claim, shown.claim);
+        assert.deepStrictEqual(row.parent_ids, shown.parent_ids);
+        assert.strictEqual(row.updated_at, shown.updated_at);
+        assert.deepStrictEqual(row.updated_by, shown.updated_by);
+        assert.strictEqual(row.stale, shown.stale);
+      }
+      assert.deepStrictEqual(byId.get(second.id)!.claim, {
+        claimed_by: author.actor,
+        claimed_at: held.claimed_at,
+        expires_at: held.expires_at,
+      });
+      assert.deepStrictEqual(byId.get(second.id)!, {
+        id: second.id,
+        title: "second",
+        type: "task",
+        status: "open",
+        subtype: "spike",
+        tags: ["ui"],
+        frontier: "ready",
+        claim: byId.get(second.id)!.claim,
+        parent_ids: [work.id],
+        updated_at: byId.get(second.id)!.updated_at,
+        updated_by: author.actor,
+        edges: { outgoing: { blocks: [first.id] }, incoming: { relates_to: [first.id] } },
+      });
+      assert.deepStrictEqual(byId.get(first.id)!.edges, {
+        outgoing: { relates_to: [second.id] },
+        incoming: { blocks: [second.id] },
+      });
+      assert.deepStrictEqual(byId.get(first.id)!.frontier_reasons, [
+        { type: "open_blocker", thing_id: second.id },
+      ]);
+      // Goals are counted by state; an unmet check is counted beside its state.
+      assert.deepStrictEqual(byId.get(work.id)!.goals, {
+        declared: 0,
+        approved: 1,
+        achieved: 0,
+        unmet: 0,
+      });
+      assert.deepStrictEqual(byId.get(finished.id)!.goals, {
+        declared: 0,
+        approved: 0,
+        achieved: 1,
+        unmet: 0,
+      });
+      assert.strictEqual(byId.get(finished.id)!.frontier, "reviewable");
+      assert.deepStrictEqual(byId.get(unmet.id)!.goals, {
+        declared: 0,
+        approved: 1,
+        achieved: 0,
+        unmet: 1,
+      });
+      assert.notProperty(byId.get(note.id)!, "goals");
+      // A summary is sent for open things only.
+      assert.strictEqual(byId.get(work.id)!.summary, `summary of #${work.id}`);
+      assert.notProperty(byId.get(done.id)!, "summary");
+      assert.strictEqual(byId.get(done.id)!.frontier, "done");
+      assert.notProperty(byId.get(note.id)!, "summary");
+    }));
+
+  test("reads the frontier fixture's every frontier and reason as the views derive them", () =>
+    Effect.gen(function* () {
+      const ids = yield* seedFrontierFixture;
+      const { frontier, reasons } = yield* readListedFrontier(ids);
+      // The fixture's deleted thing isn't listed.
+      assert.deepStrictEqual(frontier, expectedFrontier);
+      assert.deepStrictEqual(reasons, expectedReasons);
+    }));
+});
+
+describe("projectActivity", () => {
+  test("counts what needs a person, the claimed, the ready and the inbox", () =>
+    Effect.gen(function* () {
+      const empty = yield* projectActivity;
+      assert.deepStrictEqual(empty, {
+        counts: { needs_you: 0, claimed: 0, ready: 0, inbox: 0 },
+      });
+      yield* seedFrontierFixture;
+      const seeded = (yield* Schema.encodeEffect(ProjectActivity)(yield* projectActivity)) as Json;
+      assert.deepStrictEqual(seeded.counts, expectedProjectCounts);
+      assert.strictEqual(seeded.updated_at, new Date(1_790_000_000_000).toISOString());
+    }));
+
+  test("a claimed thing counts as claimed, not ready, until the claim expires", () =>
+    Effect.gen(function* () {
+      const work = yield* approvedPlan("work");
+      const step = yield* task("step", work.id);
+      yield* task("other", work.id);
+      yield* create("loose note");
+      const under = yield* create("note under work");
+      yield* parent(under.id, work.id);
+      const done = yield* createClosed("done note");
+      assert.strictEqual(done.status, "done");
+      assert.deepStrictEqual((yield* projectActivity).counts, {
+        needs_you: 0,
+        claimed: 0,
+        ready: 2,
+        inbox: 1,
+      });
+      yield* insertClaim(step.id);
+      assert.deepStrictEqual((yield* projectActivity).counts, {
+        needs_you: 0,
+        claimed: 1,
+        ready: 1,
+        inbox: 1,
+      });
+      yield* TestClock.adjust("31 minutes");
+      assert.deepStrictEqual((yield* projectActivity).counts, {
+        needs_you: 0,
+        claimed: 0,
+        ready: 2,
+        inbox: 1,
+      });
+      assert.strictEqual((yield* projectActivity).updated_at, new Date(T0).toISOString());
     }));
 });
 

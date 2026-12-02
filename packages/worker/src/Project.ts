@@ -47,6 +47,7 @@ import {
   summaryBatchSize,
   summaryConcurrency,
 } from "@things/server";
+import { projectActivity, type ProjectActivity } from "@things/core/dashboard";
 import { DurableObject } from "cloudflare:workers";
 import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -175,6 +176,16 @@ export class Project extends DurableObject<WorkerEnv> {
         .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'effect_sql_migrations'")
         .toArray().length > 0
     );
+  }
+
+  /**
+   * The project's counts and last change, which the Directory object lists
+   * at /_/projects, or `undefined` when the project has no database, which
+   * this doesn't create.
+   */
+  async activity(): Promise<ProjectActivity | undefined> {
+    if (!this.#hasDatabase()) return undefined;
+    return Effect.runPromise(Effect.provideContext(projectActivity, await this.#open()));
   }
 
   async backup(time: number): Promise<void> {

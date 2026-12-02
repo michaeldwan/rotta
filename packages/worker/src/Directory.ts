@@ -118,7 +118,12 @@ export class Directory extends DurableObject<WorkerEnv> {
           }),
         ),
       ),
-      { version },
+      {
+        version,
+        // Each project's database is its own object's: /_/projects asks it.
+        projectActivity: (project) =>
+          Effect.tryPromise(() => workerExports.Project.getByName(project).activity()),
+      },
     );
   }
 

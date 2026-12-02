@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   changesOf,
   listed,
+  listedWhole,
   onDirectory,
   openChanges,
   request,
@@ -66,6 +67,25 @@ describe("projects", () => {
     expect(second).not.toHaveProperty("created_project");
     expect(await listed(alex)).toContainEqual({ project: "fresh", aliases: [] });
     expect((await request("GET", "/fresh/", alex)).status).toBe(200);
+  });
+
+  it("lists each project's counts and last change, read from its own object", async () => {
+    await toolResult(
+      await tool(alex, "counted", "create", { title: "a goalless plan", type: "plan" }),
+    );
+    await toolResult(await tool(alex, "counted", "create", { title: "an inbox note" }));
+    const entry = (await listedWhole(alex)).find((project) => project.project === "counted");
+    expect(entry?.counts).toEqual({ needs_you: 1, claimed: 0, ready: 0, inbox: 1 });
+    expect(entry?.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    const list = await request("GET", "/counted/-/api/things", alex);
+    expect(list.status, await list.clone().text()).toBe(200);
+    const { things } = (await list.json()) as {
+      things: Array<{ title: string; frontier: string }>;
+    };
+    expect(things.map((thing) => [thing.title, thing.frontier])).toEqual([
+      ["a goalless plan", "blocked"],
+      ["an inbox note", "open"],
+    ]);
   });
 
   it("serves a slash-named project at its path", async () => {

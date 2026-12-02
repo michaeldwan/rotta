@@ -671,13 +671,14 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 | Method and route | Response |
 |---|---|
 | `GET /` | SPA project list |
-| `GET /_/projects` | the directory's projects that have a database, each with its aliases |
+| `GET /_/projects` | the directory's projects that have a database, each with its aliases, its counts (needs you, claimed, ready, inbox) and last change |
 | `GET /_/assets/*` | built frontend assets |
 | `GET /_/version` | server software version |
 | `GET /_/status` | software version and the backup health of each project, then of `directory.db` |
 | `GET /<project>/` | SPA project forest |
 | `GET /<project>/-/<id>` | SPA detail, or 301 from a resolvable imported alias |
-| `GET /<project>/-/api/forest` | whole project forest |
+| `GET /<project>/-/api/forest` | whole project forest, every thing's whole row (the Solid SPA's) |
+| `GET /<project>/-/api/things` | every live thing as a list row: own frontier, reasons, claim, parents, goal counts, other edges as ids, an open thing's summary; no body, properties or goal text |
 | `GET /<project>/-/api/things/<id>` | composed thing detail |
 | `POST /<project>/-/api/things/<id>/status` | guarded status update |
 | `GET /<project>/-/api/search?q=` | bounded title/ID search or recent activity |
@@ -687,7 +688,10 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 Dashboard search spans statuses, returns at most fifty items and `has_more`,
 and accepts integer IDs or imported aliases. A blank query returns recent
 activity. Forest and tree share sibling ordering and show multiple-parent
-work under each parent. Detail includes comments and the thing's ancestors, not
+work under each parent. The list (`api/things`) is flat, oldest first; a
+client builds trees from `parent_ids`. `/_/projects` reads each project's
+counts on its connection, which opens and migrates it; the hosted Directory
+object asks each `Project` object for them. Detail includes comments and the thing's ancestors, not
 just the stored row.
 
 Freshness uses `PRAGMA data_version` on a dedicated connection that never

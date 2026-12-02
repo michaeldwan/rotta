@@ -7,7 +7,12 @@
 // project's dashboard and `/<project>/-/api` its API.
 // Runtime-agnostic: a host serves it with Node's HTTP server or as a Workers
 // fetch handler.
-import { type BackupStatus, type Meta, ServerStatus } from "@things/core/dashboard";
+import {
+  type BackupStatus,
+  type Meta,
+  type ProjectActivity,
+  ServerStatus,
+} from "@things/core/dashboard";
 import { Cause, Duration, Effect, Layer, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";
@@ -51,6 +56,15 @@ export interface AppOptions {
    * WebSocket.
    */
   readonly changes?: Meta["changes"] | undefined;
+  /**
+   * A project's counts and last change, which `/_/projects` lists, or
+   * `undefined` when it has no database. Omitted, they're read on the
+   * project's shared connection (`Store.connection`); a host that serves the
+   * list without the projects' databases reads them where they are.
+   */
+  readonly projectActivity?:
+    | ((project: string) => Effect.Effect<ProjectActivity | undefined, unknown>)
+    | undefined;
 }
 
 /**
@@ -105,6 +119,7 @@ export const layerApp = (options: AppOptions) =>
           store: options.store,
           dataVersion: options.dataVersion,
           changes: options.changes,
+          projectActivity: options.projectActivity,
         });
         // The router matches `/mcp/` and `/MCP` here too, ignoring a trailing
         // slash and case; only `/mcp` itself is MCP, and the rest go to the

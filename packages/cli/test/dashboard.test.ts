@@ -60,6 +60,12 @@ const getJson = async (path: string, status = 200) => {
   return body;
 };
 
+/** /_/projects with each project's name and aliases only, for the tests about which are listed. */
+const listedProjects = async () => {
+  const { projects } = (await getJson("/_/projects")) as { projects: Array<Json> };
+  return { projects: projects.map(({ project, aliases }) => ({ project, aliases })) };
+};
+
 const postStatus = (
   id: number | string,
   body: unknown,
@@ -203,7 +209,9 @@ describe("/_/status", () => {
       const unchecked = (await getJson("/_/status")).backups as Array<Json>;
       assert.deepStrictEqual(unchecked[1], { directory: true, stale: false });
 
-      await mkdir(join(dir, "backups"));
+      // Listing the projects opened things.db, whose first migration backed
+      // it up into backups/things.
+      await mkdir(join(dir, "backups"), { recursive: true });
       await checkUnwritable(monitor, join(dir, "backups"), Date.now());
       const failing = (await getJson("/_/status")).backups as Array<Json>;
       assert.isTrue(failing[1]!.directory);
@@ -213,7 +221,7 @@ describe("/_/status", () => {
 });
 
 describe("the dashboard API", () => {
-  it("serves the forest, a thing's detail and search for the project in the path", async () => {
+  it("serves the forest, the list, a thing's detail and search for the project in the path", async () => {
     const plan = await mcp("create", { title: "a plan", type: "plan" });
     const note = await mcp("create", { title: "a note under it" });
     await mcp("link", { source: note.id, target: plan.id, type: "child_of" });
@@ -225,6 +233,16 @@ describe("the dashboard API", () => {
       [[plan.id, [note.id]]],
     );
     assert.strictEqual(forest[0]!.thing.frontier, "blocked");
+
+    const list = (await getJson("/things/-/api/things")).things as Array<Json>;
+    assert.deepStrictEqual(
+      list.map((thing) => [thing.id, thing.parent_ids, thing.frontier]),
+      [
+        [plan.id, undefined, "blocked"],
+        [note.id, [plan.id], "open"],
+      ],
+    );
+    assert.deepStrictEqual(list[0]!.frontier_reasons, [{ type: "no_goals", thing_id: plan.id }]);
 
     const detail = await getJson(`/things/-/api/things/${note.id}`);
     assert.strictEqual(detail.title, "a note under it");
@@ -391,7 +409,7 @@ describe("the dashboard pages", () => {
   it("lists the projects at /_/projects, by name", async () => {
     await writeFile(join(dir, "projects", "other.db"), "");
     await writeFile(join(dir, "projects", "scratch+demo.db"), "");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "other", aliases: [] },
         { project: "scratch/demo", aliases: [] },
@@ -400,16 +418,32 @@ describe("the dashboard pages", () => {
     });
   });
 
+  it("lists each project's counts and last change, and none for a database it can't read", async () => {
+    await writeFile(join(dir, "projects", "broken.db"), "not a database");
+    const plan = await mcp("create", { title: "a plan with no goals", type: "plan" });
+    await mcp("create", { title: "an inbox note" });
+    const listed = (await getJson("/_/projects")).projects as Array<Json>;
+    assert.deepStrictEqual(listed[0], { project: "broken", aliases: [] });
+    const shown = (await mcp("show", { ids: [plan.id], fields: ["updated_at"] })).items[0];
+    assert.isAtLeast(Date.parse(listed[1]!.updated_at), Date.parse(shown.updated_at));
+    assert.deepStrictEqual(listed[1], {
+      project: "things",
+      aliases: [],
+      counts: { needs_you: 1, claimed: 0, ready: 0, inbox: 1 },
+      updated_at: listed[1]!.updated_at,
+    });
+  });
+
   it("lists a project its first MCP request created; the dashboard creates none", async () => {
     for (const path of ["/typo", "/typo/", "/typo/-/1", "/typo/-/api/forest", "/typo/-/api/meta"]) {
       assert.strictEqual((await get(path)).status, 404, path);
     }
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "things", aliases: [] }],
     });
 
     await mcp("create", { title: "first" }, "fresh");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "fresh", aliases: [] },
         { project: "things", aliases: [] },
@@ -494,7 +528,7 @@ describe("a project's aliases", () => {
     await writeFile(join(dir, "projects", "other.db"), "");
     await addAlias("things", "t");
     await addAlias("things", "scratch/stuff");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "other", aliases: [] },
         { project: "things", aliases: ["scratch/stuff", "t"] },
@@ -542,7 +576,7 @@ describe("a project's aliases", () => {
     await rename(join(dir, "projects", "things.db"), join(dir, "projects", "tmp.db"));
     await rename(join(dir, "projects", "tmp.db"), join(dir, "projects", "Things.db"));
 
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "Things", aliases: ["t"] }],
     });
     for (const [path, location] of [
@@ -573,7 +607,7 @@ describe("a project's aliases", () => {
     // named like the alias in another case, which names the alias's project.
     await writeFile(join(dir, "projects", "late.db"), "");
     await writeFile(join(dir, "projects", "T.db"), "");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "late", aliases: [] },
         { project: "things", aliases: ["t"] },
@@ -587,7 +621,7 @@ describe("a project's aliases", () => {
 
     // Deleted by hand, it stays registered but leaves the list.
     await rm(join(dir, "projects", "late.db"));
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "things", aliases: ["t"] }],
     });
   });

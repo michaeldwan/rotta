@@ -113,13 +113,23 @@ export const storedTables = (project: string) =>
       .map((row) => row.name),
   );
 
-/** The projects the dashboard lists, with their aliases. */
-export const listed = async (auth: Auth) => {
+interface ListedProject {
+  project: string;
+  aliases: string[];
+  counts?: { needs_you: number; claimed: number; ready: number; inbox: number };
+  updated_at?: string;
+}
+
+/** The projects the dashboard lists, whole: with their aliases, counts and last change. */
+export const listedWhole = async (auth: Auth) => {
   const response = await request("GET", "/_/projects", auth);
   expect(response.status, await response.clone().text()).toBe(200);
-  return ((await response.json()) as { projects: Array<{ project: string; aliases: string[] }> })
-    .projects;
+  return ((await response.json()) as { projects: Array<ListedProject> }).projects;
 };
+
+/** The projects the dashboard lists, with their aliases. */
+export const listed = async (auth: Auth) =>
+  (await listedWhole(auth)).map(({ project, aliases }) => ({ project, aliases }));
 
 /** A dashboard's api/changes WebSocket, open, with the data versions it has received. */
 export interface Changes {

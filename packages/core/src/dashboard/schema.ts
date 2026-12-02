@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Frontier, Status } from "../tools/inputs.ts";
+import { Frontier, Status, ThingType } from "../tools/inputs.ts";
 import {
   Actor,
   Ancestor,
@@ -12,16 +12,29 @@ import {
   FrontierReason,
   Goal,
   summaryFields,
+  ThingClaim,
   thingFields,
 } from "../tools/outputs.ts";
 
 // The dashboard API's wire shapes, served at /<project>/-/api and read by
 // the SPA in packages/web, which imports these types. Unlike the tool outputs, nothing
-// here is projected: the API returns whole things. The shapes both describe
-// (a thing's fields, its edges, goals, comments and ancestors) are the tool
+// here is projected: a detail read returns the whole thing, and the list
+// (`ThingList`) a fixed set of fields per thing. The shapes both describe (a
+// thing's fields, its edges, goals, comments and ancestors) are the tool
 // outputs' (../tools/outputs.ts).
 
-export { Actor, Ancestor, ChildRef, Comment, EdgeRef, Edges, EffectEntry, FrontierReason, Goal };
+export {
+  Actor,
+  Ancestor,
+  ChildRef,
+  Comment,
+  EdgeRef,
+  Edges,
+  EffectEntry,
+  FrontierReason,
+  Goal,
+  ThingClaim,
+};
 
 /** An ISO 8601 UTC timestamp with milliseconds. */
 const Timestamp = Schema.String;
@@ -54,6 +67,75 @@ export const TreeNode: Schema.Codec<TreeNode> = Schema.Struct({
 /** GET api/forest: every root (a thing with no child_of parent) and its subtree. */
 export const Forest = Schema.Array(TreeNode);
 export type Forest = typeof Forest.Type;
+
+/**
+ * How many of a plan's goals are in each state (`GoalState`). `unmet` counts
+ * the goals whose latest check was recorded unmet; each of those is also
+ * counted under its state, approved or declared.
+ */
+export const GoalCounts = Schema.Struct({
+  declared: Schema.Int,
+  approved: Schema.Int,
+  achieved: Schema.Int,
+  unmet: Schema.Int,
+});
+export type GoalCounts = typeof GoalCounts.Type;
+
+const Ids = Schema.Array(Schema.Int);
+
+/** A thing's edges of each type other than child_of, in one direction: the other ends' ids. */
+export const LinkIds = Schema.Struct({
+  blocks: optional(Ids),
+  relates_to: optional(Ids),
+  supersedes: optional(Ids),
+  duplicate_of: optional(Ids),
+});
+export type LinkIds = typeof LinkIds.Type;
+
+/**
+ * A thing as the list carries it: what a list row, an outline row or a graph
+ * node draws, without its body, properties, goal text or comments, which the
+ * detail read (api/things/{id}) sends.
+ */
+export const ListThing = Schema.Struct({
+  id: Schema.Int,
+  title: Schema.String,
+  type: ThingType,
+  status: Status,
+  subtype: optional(Schema.String),
+  tags: optional(Schema.Array(Schema.String)),
+  /** The thing's own frontier: what is under it never changes it. */
+  frontier: Frontier,
+  /** Why it is blocked, or what a reviewable plan still has open; as show sends them. */
+  frontier_reasons: optional(Schema.Array(FrontierReason)),
+  /** The live claim on it, as show sends it; left out when none is held. */
+  claim: optional(ThingClaim),
+  /** Open and untouched for 14 days. */
+  stale: optional(Schema.Boolean),
+  /** Its child_of parents, oldest first. */
+  parent_ids: optional(Ids),
+  updated_at: Timestamp,
+  updated_by: optional(Actor),
+  /** Its current summary; sent for open things only, and left out when there is none. */
+  summary: optional(Schema.String),
+  /** Its goals' counts by state; left out when it has no goals. */
+  goals: optional(GoalCounts),
+  /**
+   * Its edges other than child_of, by direction, each the other ends' ids.
+   * Every end is a live thing the list carries; `parent_ids` has the
+   * outgoing child_of edges, and a thing's children are the things whose
+   * `parent_ids` name it.
+   */
+  edges: optional(Schema.Struct({ outgoing: optional(LinkIds), incoming: optional(LinkIds) })),
+});
+export type ListThing = typeof ListThing.Type;
+
+/**
+ * GET api/things: every live thing in the project, open and closed, oldest
+ * first, as the list carries it.
+ */
+export const ThingList = Schema.Struct({ things: Schema.Array(ListThing) });
+export type ThingList = typeof ThingList.Type;
 
 /** GET api/search: at most 50 things, and whether another matched. */
 export const SearchResponse = Schema.Struct({
@@ -120,10 +202,42 @@ export const StatusWriteResponse = Schema.Struct({
 });
 export type StatusWriteResponse = typeof StatusWriteResponse.Type;
 
-/** GET /_/projects: every project in the store's directory, by name, with its aliases by name. */
+/**
+ * What needs attention in a project: the open plans that need a person
+ * (`needs_you`: reviewable plans, and plans whose reasons include
+ * goal_unapproved or no_goals), the open things a live claim holds
+ * (`claimed`), the things whose frontier is ready that no live claim holds
+ * (`ready`), and the open notes with no parent (`inbox`).
+ */
+export const ProjectCounts = Schema.Struct({
+  needs_you: Schema.Int,
+  claimed: Schema.Int,
+  ready: Schema.Int,
+  inbox: Schema.Int,
+});
+export type ProjectCounts = typeof ProjectCounts.Type;
+
+/** A project's counts and when a thing in it last changed, as one read finds them. */
+export const ProjectActivity = Schema.Struct({
+  counts: ProjectCounts,
+  /** The newest `updated_at` of its live things; left out when it has none. */
+  updated_at: optional(Timestamp),
+});
+export type ProjectActivity = typeof ProjectActivity.Type;
+
+/**
+ * GET /_/projects: every project in the store's directory, by name, with its
+ * aliases by name, its counts and when it last changed. A project whose
+ * database can't be read is listed without `counts` and `updated_at`.
+ */
 export const ProjectsResponse = Schema.Struct({
   projects: Schema.Array(
-    Schema.Struct({ project: Schema.String, aliases: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      project: Schema.String,
+      aliases: Schema.Array(Schema.String),
+      counts: optional(ProjectCounts),
+      updated_at: optional(Timestamp),
+    }),
   ),
 });
 export type ProjectsResponse = typeof ProjectsResponse.Type;

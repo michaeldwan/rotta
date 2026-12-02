@@ -5,6 +5,7 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { contentDigest } from "./contentDigest.ts";
+import { thingList } from "./dashboard/list.ts";
 import * as Directory from "./directory/index.ts";
 import { IdCounter } from "./IdCounter.ts";
 import { actorJson } from "./model/actors.ts";
@@ -220,6 +221,39 @@ export const readFrontier = (ids: ReadonlyMap<string, ThingId>) =>
       })
       .toSorted();
 
+    return { frontier, reasons };
+  });
+
+/**
+ * The fixture's counts as `projectActivity` reads them: the plans that need a
+ * person (achieved, reviewable; declared, rejected, edited and unmet-only,
+ * with unapproved goals; goalless and unplanned, with none), the unclaimed
+ * ready things, and the one note with no parent.
+ */
+export const expectedProjectCounts = { needs_you: 7, claimed: 0, ready: 4, inbox: 1 };
+
+/**
+ * Reads the dashboard's list (`thingList`) back in the shape of
+ * `expectedFrontier` and `expectedReasons`: every row's frontier, and its
+ * reasons.
+ */
+export const readListedFrontier = (ids: ReadonlyMap<string, ThingId>) =>
+  Effect.gen(function* () {
+    const names = new Map([...ids].map(([name, id]) => [id as number, name]));
+    const name = (id: number) => names.get(id) ?? `#${id}`;
+    const { things } = yield* thingList;
+    const frontier = Object.fromEntries(things.map((thing) => [name(thing.id), thing.frontier]));
+    const reasons = things
+      .flatMap((thing) =>
+        (thing.frontier_reasons ?? []).map((reason) => {
+          const source =
+            reason.type === "goal_unapproved"
+              ? `${name(thing.id)}/${reason.thing_id}`
+              : name(reason.thing_id);
+          return `${name(thing.id)} ${reason.type} ${source}`;
+        }),
+      )
+      .toSorted();
     return { frontier, reasons };
   });
 

@@ -4,15 +4,28 @@
 //
 //   GET  /                                 the SPA: the project list
 //   GET  /_/projects                       ProjectsResponse: the directory's
-//                                          projects, with their aliases
+//                                          projects, with their aliases, and
+//                                          each one's counts (needs you,
+//                                          claimed, ready, inbox) and last
+//                                          change
 //   GET  /_/assets/*                       the SPA's built assets
 //   GET  /<project>/                       the SPA: the project's forest
 //   GET  /<project>/-/<id>                 the SPA, focused on a thing; an
 //                                          imported thing's old id, or a unique
 //                                          prefix of it, redirects to its
 //                                          integer id
-//   GET  /<project>/-/api/forest           Forest
-//   GET  /<project>/-/api/things/<id>      Thing, with its detail
+//   GET  /<project>/-/api/forest           Forest: every thing's whole row,
+//                                          as a tree, for the Solid SPA
+//   GET  /<project>/-/api/things           ThingList: every live thing, open
+//                                          and closed, as a list row, outline
+//                                          or graph draws it: its own frontier,
+//                                          reasons and claim, parents, goal
+//                                          counts, other edges as ids, and an
+//                                          open thing's summary; no body,
+//                                          properties, goal text or comments
+//   GET  /<project>/-/api/things/<id>      Thing, with its detail: body,
+//                                          comments, ancestors, summary, and
+//                                          goals with their stamps
 //   POST /<project>/-/api/things/<id>/status
 //                                          StatusWriteRequest → StatusWriteResponse,
 //                                          409 conflict on a stale `from`
@@ -174,6 +187,9 @@ export const addDashboard = (options: {
   readonly store?: { readonly path: string; readonly live: boolean } | undefined;
   readonly dataVersion?: ((project: string) => Effect.Effect<number>) | undefined;
   readonly changes?: Dashboard.Meta["changes"] | undefined;
+  readonly projectActivity?:
+    | ((project: string) => Effect.Effect<Dashboard.ProjectActivity | undefined, unknown>)
+    | undefined;
 }) =>
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
@@ -278,6 +294,11 @@ export const addDashboard = (options: {
         switch (first) {
           case "forest":
             return withDatabase(project, Effect.flatMap(Dashboard.forest, json(Dashboard.Forest)));
+          case "things":
+            return withDatabase(
+              project,
+              Effect.flatMap(Dashboard.thingList, json(Dashboard.ThingList)),
+            );
           case "search":
             return withDatabase(
               project,
@@ -354,6 +375,27 @@ export const addDashboard = (options: {
     yield* router.add("GET", "/_/assets/*", (request) =>
       page(new URL(request.url, "http://x").pathname.slice(1)),
     );
+    /**
+     * A project's counts and last change, read on its shared connection
+     * unless the host reads them itself; `undefined` when they can't be read,
+     * such as from a database a newer build migrated.
+     */
+    const activity = (project: string) =>
+      (
+        options.projectActivity?.(project) ??
+        Effect.scoped(
+          Effect.flatMap(store.connection(project), (database) =>
+            Effect.provideContext(Dashboard.projectActivity, database),
+          ),
+        )
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`project ${project}: counts not read`, cause).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+
     yield* router.add(
       "GET",
       "/_/projects",
@@ -362,11 +404,17 @@ export const addDashboard = (options: {
         const projects = yield* store.directory.listProjects;
         // A registration can outlive its database (a crash before the first
         // write's file, a file deleted by hand); listing it would link to a 404.
-        return yield* json(Dashboard.ProjectsResponse)({
-          projects: projects
-            .filter(({ name }) => databases.has(name))
-            .map(({ name, aliases }) => ({ project: name, aliases })),
-        });
+        const listed = yield* Effect.forEach(
+          projects.filter(({ name }) => databases.has(name)),
+          ({ name, aliases }) =>
+            Effect.map(activity(name), (read) => ({
+              project: name,
+              aliases,
+              ...(read === undefined ? {} : read),
+            })),
+          { concurrency: 8 },
+        );
+        return yield* json(Dashboard.ProjectsResponse)({ projects: listed });
       }).pipe(Effect.catchCause(internal)),
     );
     yield* router.add("*", "/*", projectRoutes);
