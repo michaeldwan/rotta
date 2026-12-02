@@ -7,16 +7,21 @@ phone it covers the list while a thing is open (the shell adds `.detail` to
 - **Entry point**: `ThingPage.ts`, exporting `ThingPage` (with its Layers) and
   `ThingPageNoDeps` for tests. App mounts it, keyed by project, with props
   `{ project, thingId, overlay }`; `thingId` is null when nothing is open,
-  and while an old id in the URL is being resolved.
+  and while an old id in the URL is being resolved. It draws `ThingArticle`
+  keyed by the thing's id, so folds, the filter and a draft start over on
+  each thing.
 - **Owns**: everything in the page (crumbs, title and state, the action bar,
-  goals, the work outline, the body, comments, the side facts) and
-  `page.css`.
+  goals, the work outline, links, the body, comments) and `page.css`.
+- **Files**: `actionBar.ts` decides which bar a thing gets; `outline.ts`
+  orders and filters the Work outline and groups Links; `markdown.ts` draws
+  Markdown with Effect UI's parser (no HTML reaches the page) and turns
+  `T12` and `#12` into links.
 
 ## Reading data
 
 - The open thing: the `ThingDetail` query (`#queries/ThingDetail`), args
-  `{ project, ref: String(thingId) }`, already in the placeholder. It
-  carries the body, goals, comments and ancestors.
+  `{ project, ref: String(thingId) }`. It carries the body, goals with their
+  stamps, comments and ancestors, and the thing's own state and reasons.
 - Everything under it and the outline: the `ThingList` query with
   `indexThings` (`#domain/Thing`), whose `children`, `descendants` and
   `ancestors` answer the tree questions without another read.
@@ -34,8 +39,9 @@ reference in a reason), `RequestedOpenGraph({ id })`,
 A reference can also be a link: `projectHref(project, view, id)` from
 `../routes.ts`.
 
-Writes (status, goals, comments) come with the write API (T1302); they
-aren't shell actions.
+Writes (status, goals, comments) aren't shell actions. The page's write
+buttons (Close plan, Approve, Release claim, Reopen, Make it a task, Cancel,
+Comment) only show a notice until the actions task (T1308) wires them.
 
 ## Keys
 

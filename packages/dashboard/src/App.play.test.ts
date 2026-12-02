@@ -99,7 +99,7 @@ it.layer(at_("/things"), { buildPerTest: true })("App as a Play", (it) => {
       yield* play
         .expect(HtmlLocator.role("link", { name: /Ship the shell/ }))
         .toHaveAttribute("href", "/things/-/1");
-      yield* play.expect(Locator.text("Choose something in the list to read it here.")).toExist();
+      yield* play.expect(Locator.text("Pick something from the list")).toExist();
       // The sidebar's Search asks the shell, which opens the overlays' dialog.
       yield* play.click(inSidebar(HtmlLocator.role("button", { name: /^Search or jump/ })));
       yield* play.expect(HtmlLocator.role("dialog", { name: "Search or jump" })).toExist();
