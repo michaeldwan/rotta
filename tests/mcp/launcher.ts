@@ -3,12 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type Actor, createClient } from "./client.js";
-import { copyExample, exampleHost } from "./example.js";
-import { hosted, hostedUser, inheritedEnv, startHosted } from "./hosted.js";
+import { hostedUser, inheritedEnv, startHosted } from "./hosted.js";
 
 /**
  * The compiled things THINGS_TEST_SERVER names, by an absolute path since the
@@ -16,14 +14,7 @@ import { hosted, hostedUser, inheritedEnv, startHosted } from "./hosted.js";
  */
 export const compiled: string | undefined = process.env["THINGS_TEST_SERVER"] || undefined;
 
-// The command that runs the things CLI, to which startServer appends
-// `serve --dir <store>`: the compiled things, or else the TS server's CLI run
-// from source by this node. Each test file starts its own server on a fresh
-// temporary store and a free port.
-const [command, ...args]: readonly [string, ...string[]] =
-  compiled === undefined
-    ? [process.execPath, fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url))]
-    : [compiled];
+const cli = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
 
 /**
  * Runs the things CLI with `cliArgs` in `cwd` until it exits, without the
@@ -33,8 +24,8 @@ const [command, ...args]: readonly [string, ...string[]] =
 export function things(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
     execFile(
-      command,
-      [...args, ...cliArgs],
+      compiled ?? process.execPath,
+      compiled === undefined ? [cli, ...cliArgs] : cliArgs,
       { cwd, env: { ...inheritedEnv(), ...env } },
       (error, stdout, stderr) =>
         resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
@@ -87,13 +78,8 @@ export interface TestServer {
   stop(): Promise<void>;
 }
 
-/**
- * The owner of every test store, unless a test's `config` names another: the
- * user part of every MCP write's actor. On the hosted server, the test user
- * every request is authenticated as.
- */
-export const testOwner = hosted ? hostedUser : "tester";
-export const usesCliOwner = !hosted && exampleHost === undefined;
+/** The user authenticated on the test Worker. */
+export const testOwner = hostedUser;
 
 /** The actor of an MCP write by `agent` that sends no X-Things-* actor headers. */
 export function agentActor(agent: string): Actor {
@@ -103,21 +89,14 @@ export function agentActor(agent: string): Actor {
 export interface ServerOptions {
   project?: string;
   otherProjects?: string[];
-  /** `config.json`, such as models and hooks; its `owner` is `testOwner` unless it sets one. */
+  /** Server config, such as models and hooks. */
   config?: Record<string, unknown>;
   backupOperator?: boolean;
 }
 
-export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
-  return hosted ? startHostedServer(options) : startNodeServer(options, exampleHost === "node");
-}
-
-/** Explicit CLI server for tests that exercise the CLI alongside another host. */
-export function startLocalServer(options: ServerOptions = {}): Promise<TestServer> {
-  return startNodeServer(options, false);
-}
-
-async function startNodeServer(options: ServerOptions, linked: boolean): Promise<TestServer> {
+/** Starts only the compiled executable, for its dedicated suite. */
+export async function startLocalServer(options: ServerOptions = {}): Promise<TestServer> {
+  if (compiled === undefined) throw new Error("THINGS_TEST_SERVER is required");
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   const port = await freePort();
@@ -133,24 +112,11 @@ async function startNodeServer(options: ServerOptions, linked: boolean): Promise
     await mkdir(join(store, "projects"));
     for (const name of projects)
       await writeFile(join(store, "projects", `${name.replaceAll("/", "+")}.db`), "");
-    const cwd = linked ? join(store, "app") : store;
-    if (linked) {
-      await mkdir(cwd);
-      await copyExample(cwd);
-    }
-    const child = spawn(
-      linked ? process.execPath : command,
-      linked ? ["server.ts"] : [...args, "serve", "--dir", store],
-      {
-        cwd,
-        env: {
-          ...inheritedEnv(),
-          THINGS_WEB_PORT: String(port),
-          ...(linked ? { THINGS_DIR: store, THINGS_USER: testOwner } : {}),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn(compiled, ["serve", "--dir", store], {
+      cwd: store,
+      env: { ...inheritedEnv(), THINGS_WEB_PORT: String(port) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let logs = "";
     const log = (chunk: Buffer) => {
       logs = (logs + chunk.toString()).slice(-16_384);
@@ -218,41 +184,7 @@ async function startNodeServer(options: ServerOptions, linked: boolean): Promise
   }
 }
 
-/**
- * Runs `write` on the store's `directory.db` as another process beside the
- * server would (a `things alias`, say); the server reads the directory on
- * every request, and registered the store's projects when it opened it.
- */
-function writeDirectory(server: TestServer, write: (directory: DatabaseSync) => void): void {
-  const directory = new DatabaseSync(join(server.store, "directory.db"));
-  try {
-    directory.exec("PRAGMA busy_timeout = 5000");
-    write(directory);
-  } finally {
-    directory.close();
-  }
-}
-
-/** Gives `project` another name it answers to. */
-export function addAlias(server: TestServer, project: string, alias: string): void {
-  writeDirectory(server, (directory) => {
-    const added = directory
-      .prepare(
-        "INSERT INTO aliases (name, project_id, created_at) SELECT ?, id, ? FROM projects WHERE name = ?",
-      )
-      .run(alias, Date.now(), project);
-    if (added.changes !== 1) throw new Error(`no project ${project} in the directory`);
-  });
-}
-
-/** Removes an alias. */
-export function removeAlias(server: TestServer, alias: string): void {
-  writeDirectory(server, (directory) => {
-    directory.prepare("DELETE FROM aliases WHERE name = ?").run(alias);
-  });
-}
-
-async function startHostedServer(options: ServerOptions): Promise<TestServer> {
+export async function startServer(options: ServerOptions = {}): Promise<TestServer> {
   const project = options.project ?? "things";
   const projects = [project, ...(options.otherProjects ?? [])];
   for (let attempt = 1; ; attempt++) {

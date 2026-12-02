@@ -8,12 +8,15 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import worker from "../src/worker.ts";
 import {
+  accessContext,
   changesOf,
   listed,
   listedWhole,
   onDirectory,
   openChanges,
+  origin,
   request,
   storedTables,
   tool,
@@ -210,6 +213,58 @@ describe("the dashboard", () => {
     expect(await response.json()).toMatchObject({ items: [{ updated_by: { user: alex } }] });
   });
 
+  it("refuses a close whose thing moved since the page read it, naming both statuses", async () => {
+    const { id } = await toolResult<{ id: number }>(
+      await tool(alex, "things", "create", { title: "closed twice" }),
+    );
+    const close = (status: string) =>
+      request("POST", "/things/-/api/close", alex, {
+        things: [{ id, from: "open" }],
+        status,
+        message: "closing",
+      });
+    expect((await close("canceled")).status).toBe(200);
+    const stale = await close("done");
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      code: "conflict",
+      detail: { expected: "open", current: "canceled", thing_id: id },
+    });
+  });
+
+  it("refuses a close it can't read, and leaves the thing open", async () => {
+    const { id } = await toolResult<{ id: number }>(
+      await tool(alex, "things", "create", { title: "refused closes" }),
+    );
+    const closing = { things: [{ id, from: "open" }], status: "done", message: "done" };
+    const post = (body: string, headers: Record<string, string> = {}) =>
+      worker.fetch(
+        new Request(`${origin}/things/-/api/close`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body,
+        }),
+        env,
+        accessContext(async () => ({ email: alex })),
+      );
+    for (const [body, status, code] of [
+      [JSON.stringify({ ...closing, message: undefined }), 400, "validation"],
+      [JSON.stringify({ ...closing, scope: "x" }), 400, "validation"],
+      ["{", 400, "invalid_json"],
+      [JSON.stringify({ ...closing, message: "x".repeat(100_000) }), 413, "too_large"],
+    ] as const) {
+      const response = await post(body);
+      expect(response.status, body.slice(0, 80)).toBe(status);
+      expect(await response.json(), body.slice(0, 80)).toMatchObject({ code });
+    }
+    const crossSite = await post(JSON.stringify(closing), { "sec-fetch-site": "cross-site" });
+    expect(crossSite.status).toBe(403);
+    const shown = await toolResult<{ items: Array<{ status: string }> }>(
+      await tool(alex, "things", "show", { ids: [id], fields: ["status"] }),
+    );
+    expect(shown.items[0]!.status).toBe("open");
+  });
+
   it("serves a browser's load of /mcp as the page of a project named mcp", async () => {
     await toolResult(await tool(alex, "mcp", "create", { title: "in mcp" }));
     const page = await request("GET", "/mcp", alex, undefined, {
@@ -293,5 +348,75 @@ describe("the dashboard's changes", () => {
     expect(await crossSite.json()).toMatchObject({ code: "cross_origin" });
     const fetchedCrossSite = await openChanges("things", alex, { "sec-fetch-site": "cross-site" });
     expect(fetchedCrossSite.status).toBe(403);
+  });
+});
+
+describe("dashboard routes", () => {
+  const project = "dashboard-routes";
+  const call = <T>(name: string, args: unknown) =>
+    tool(alex, project, name, args).then(toolResult<T>);
+  const get = (path: string) => request("GET", path, alex);
+
+  it("finds things by search and reports missing ids and routes", async () => {
+    const { id } = await call<{ id: number }>("create", { title: "the only compass" });
+    const path = `/${project}/-/api`;
+    const found = await get(`${path}/search?q=compass`);
+    expect(found.status).toBe(200);
+    expect(await found.json()).toMatchObject({ items: [{ id }], has_more: false });
+
+    for (const missing of [
+      `${path}/things/${id + 1}`,
+      `${path}/nope`,
+      `${path}/forest`,
+      `${path}/things/${id}/x`,
+      `${path}/things/${id}/status`,
+      `/${project}/-/api`,
+      `/${project}/-/<id>/x`,
+      `/${project}/%2D/api/things`,
+      "/not-a-project/-/api/things",
+      "/-/api/things",
+      "/_/nope",
+    ]) {
+      const response = await get(missing);
+      expect(response.status, missing).toBe(404);
+      expect(await response.json(), missing).toMatchObject({ code: "not_found" });
+    }
+    expect((await get(`/${project}/%ZZ/`)).status).toBe(404);
+    expect((await request("POST", `${path}/version`, alex, {})).status).toBe(404);
+  });
+
+  it("redirects a legacy id or its unique prefix and preserves the query", async () => {
+    const note = await call<{ id: number }>("create", {
+      title: "legacy note",
+      properties: { thing_oid: "pj3633mwv8gj2kq1" },
+    });
+    await call("create", { title: "other note", properties: { thing_oid: "pj36zzzzzzzzzzzz" } });
+    for (const legacy of ["pj3633mwv8gj2kq1", "pj3633mw", "PJ3633MW"]) {
+      const response = await get(`/${project}/-/${legacy}?tag=x`);
+      expect(response.status, legacy).toBe(301);
+      expect(response.headers.get("location"), legacy).toBe(`/${project}/-/${note.id}?tag=x`);
+    }
+    for (const legacy of ["d5yv1mna58ew178n", "pj36"]) {
+      expect((await get(`/${project}/-/${legacy}`)).status, legacy).toBe(200);
+    }
+    const ambiguous = await get(`/${project}/-/api/things/pj36`);
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({ code: "ambiguous_prefix" });
+    expect(await (await get(`/${project}/-/api/things/pj3633mw`)).json()).toMatchObject({
+      id: note.id,
+    });
+  });
+
+  it("serves the dashboard script and refuses unknown or invalid asset paths", async () => {
+    const page = await get("/");
+    const script = (await page.text()).match(/src="([^"]+\.js)"/)?.[1];
+    expect(script).toBeDefined();
+    const asset = await get(script!);
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("javascript");
+    await asset.body?.cancel();
+    for (const path of ["/_/assets/missing.js", "/_/assets/..%2F..%2Fconfig.json"]) {
+      expect((await get(path)).status).toBe(404);
+    }
   });
 });

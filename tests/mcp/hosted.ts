@@ -1,10 +1,6 @@
-// The suite against the Cloudflare host: with THINGS_TEST_HOST=workers,
-// startServer runs the in-repo Worker or the linked example under `cf dev`
-// in a fresh directory for local state and variables, and on a free port.
-// Loopback requests use the dev identity. The projects that exist from the start,
-// an empty database each locally, are created by importing an empty snapshot
-// into each. Tests that read or write the store's files have no hosted
-// counterpart and are skipped (`skipIf(hosted)`).
+// The in-repo Worker or the linked Cloudflare example under cf dev, with
+// fresh local state and the Worker's loopback identity. An empty snapshot
+// creates each initial project.
 import { execFile, spawn } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,8 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { copyExample, exampleHost } from "./example.js";
 
-export { hosted } from "./hostMode.js";
-const linked = exampleHost === "cloudflare";
+const linked = exampleHost;
 
 const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
 const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));

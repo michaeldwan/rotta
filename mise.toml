@@ -106,7 +106,8 @@ description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard
 run = "pnpm --filter @things/dashboard run test"
 
 [tasks."test:mcp"]
-description = "Typecheck and run the black-box MCP suite on fresh temporary stores, against the TS server from source or the compiled things THINGS_TEST_SERVER names"
+description = "Typecheck and run the black-box MCP suite against the Worker under cf dev on fresh local state"
+depends = ["web-build"]
 run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
@@ -122,21 +123,11 @@ description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on
 depends = ["web-build"]
 run = "pnpm --filter @things/worker run test"
 
-[tasks."test:mcp:hosted"]
-description = "Run the black-box MCP suite against the Cloudflare Worker under cf dev, each test file on fresh local state"
-depends = ["web-build"]
-run = "THINGS_TEST_HOST=workers pnpm --dir tests/mcp test"
-
 [tasks."test:mcp:example:cloudflare"]
 description = "Install the linked Cloudflare example outside the workspace and run the MCP suite under cf dev"
 # The example's config builds its dependencies, including the dashboard and
 # embedded prime. Keep this ahead of any task that generates them in CI.
 run = "THINGS_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
-
-[tasks."test:mcp:example:node"]
-description = "Install the linked Node example outside the workspace and run the MCP suite"
-depends = ["web-build"]
-run = "THINGS_TEST_HOST=example-node pnpm --dir tests/mcp test"
 
 [tasks."worker-dev"]
 description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the THINGS_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."
@@ -144,8 +135,8 @@ depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts worker"
 
 [tasks.test]
-description = "Run all tests: the TS packages, the workerd tests, the Worker, the dashboard, and the MCP suite against both hosts"
-depends = ["test:packages", "test:workerd", "test:worker", "web-test", "test:mcp", "test:mcp:hosted"]
+description = "Run all tests: the TS packages, the workerd tests, the Worker, the dashboard, and the MCP suite against the Worker"
+depends = ["test:packages", "test:workerd", "test:worker", "web-test", "test:mcp"]
 
 [tasks.typecheck]
 description = "Typecheck every TS package in the workspace"
@@ -172,7 +163,6 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 mise run test:mcp:example:cloudflare
-mise run test:mcp:example:node
 mise run lint
 mise run --jobs 1 test
 mise run fmt-check

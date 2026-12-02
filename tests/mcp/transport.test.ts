@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
 import {
   createClient,
   HTTPError,
@@ -10,7 +8,6 @@ import {
   type MCPClient,
 } from "./client.js";
 import { exampleHost } from "./example.js";
-import { hosted } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 
 let server: TestServer;
@@ -24,17 +21,11 @@ afterAll(async () => {
   await server?.stop();
 });
 
-// The database files in the store, which a project has once it exists. A
-// hosted store has no files: its projects with a database are those the
-// dashboard lists, named here as their files would be.
-async function databases(): Promise<string[]> {
-  if (hosted) {
-    const response = await fetch(new URL("/_/projects", server.url));
-    const { projects } = (await response.json()) as { projects: { project: string }[] };
-    return projects.map(({ project }) => `${project.replaceAll("/", "+")}.db`).sort();
-  }
-  const names = await readdir(join(server.store, "projects"));
-  return names.filter((name) => name.endsWith(".db")).sort();
+/** The projects that have a database, as listed by the Worker. */
+async function projectsWithDatabases(): Promise<string[]> {
+  const response = await fetch(new URL("/_/projects", server.url));
+  const { projects } = (await response.json()) as { projects: { project: string }[] };
+  return projects.map(({ project }) => project).sort();
 }
 
 async function instructions(project: string | undefined): Promise<string> {
@@ -55,7 +46,7 @@ function projectLine(text: string): string | undefined {
 }
 
 describe("MCP routing and write guards", () => {
-  if (exampleHost !== undefined) {
+  if (exampleHost) {
     test("the linked host serves the built dashboard", async () => {
       const page = await fetch(new URL(`/${server.project}/`, server.url));
       expect(page.status).toBe(200);
@@ -69,20 +60,20 @@ describe("MCP routing and write guards", () => {
   }
 
   test("a request naming no project gets only prime, which says to set THINGS_PROJECT", async () => {
-    const before = await databases();
+    const before = await projectsWithDatabases();
     const none = createClient(server.url, undefined);
     expect(await instructions(undefined)).toContain("THINGS_PROJECT");
     const { tools } = await none.request<{ tools: { name: string }[] }>("tools/list");
     expect(tools.map((tool) => tool.name)).toEqual(["prime"]);
     const primed = await none.tool<string>("prime", { topic: "planning" });
     expect(primed).toContain("THINGS_PROJECT");
-    expect(await databases()).toEqual(before);
+    expect(await projectsWithDatabases()).toEqual(before);
   });
 
   test("a new project reads as empty and is created by its first write, which says so", async () => {
     const project = "scratch/fresh";
     const fresh = createClient(server.url, project);
-    const before = await databases();
+    const before = await projectsWithDatabases();
 
     expect(projectLine(await instructions(project))).toMatch(/^scratch\/fresh \(new\b/);
     expect(await fresh.tool("list")).toEqual({ items: [] });
@@ -95,13 +86,13 @@ describe("MCP routing and write guards", () => {
     expect(missing.refusal).toMatchObject({ code: "not_found" });
     const refused = await fresh.callTool("update", { id: 1, title: "nothing to update" });
     expect(refused.isError).toBe(true);
-    expect(await databases()).toEqual(before);
+    expect(await projectsWithDatabases()).toEqual(before);
 
     const created = await fresh.tool<{ id: number; created_project?: string }>("create", {
       title: "in the fresh project",
     });
     expect(created.created_project).toBe(project);
-    expect(await databases()).toEqual([...before, "scratch+fresh.db"].sort());
+    expect(await projectsWithDatabases()).toEqual([...before, "scratch/fresh"].sort());
     const second = await fresh.tool<{ created_project?: string }>("create", { title: "second" });
     expect(second).not.toHaveProperty("created_project");
 
@@ -129,7 +120,7 @@ describe("MCP routing and write guards", () => {
     ["a name with a space", "two words"],
     ["a name with an empty segment", "a//b"],
   ])("%s is a 400 naming the rule and creates no project", async (_label, project) => {
-    const before = await databases();
+    const before = await projectsWithDatabases();
     const response = await post(
       server.url,
       { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
@@ -139,18 +130,18 @@ describe("MCP routing and write guards", () => {
     const body = (await response.json()) as { code: string; error: string };
     expect(body.code).toBe("validation");
     expect(body.error).toContain(project);
-    expect(await databases()).toEqual(before);
+    expect(await projectsWithDatabases()).toEqual(before);
   });
 
   test("a GET names a project without creating it", async () => {
-    const before = await databases();
+    const before = await projectsWithDatabases();
     const response = await fetch(server.url, {
       headers: { Accept: "text/event-stream", ...projectHeaders("browsed") },
       signal: AbortSignal.timeout(10_000),
     });
     await response.text();
     expect(response.status).toBe(405);
-    expect(await databases()).toEqual(before);
+    expect(await projectsWithDatabases()).toEqual(before);
   });
 
   const refusedWrites: {

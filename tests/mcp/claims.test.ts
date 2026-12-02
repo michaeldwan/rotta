@@ -1,5 +1,3 @@
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   createClient,
@@ -9,7 +7,6 @@ import {
   type ClientInfo,
   type MCPClient,
 } from "./client.js";
-import { hosted } from "./hosted.js";
 import { agentActor, startServer, type TestServer } from "./launcher.js";
 
 type ID = string | number;
@@ -302,27 +299,6 @@ describe("claims held by server-issued tokens", () => {
 
 const leaseMs = 30 * 60 * 1000;
 
-/** Moves the stored expiry of the claims on ids into the past, as if 30 minutes went by. */
-function expire(ids: ID[]) {
-  const db = new DatabaseSync(join(server.store, "projects", `${server.project}.db`), {
-    timeout: 5_000,
-  });
-  try {
-    const update = db.prepare("UPDATE claims SET expires_at = ? WHERE thing_id = ?");
-    for (const id of ids) update.run(Date.now() - 1_000, Number(id));
-  } finally {
-    db.close();
-  }
-}
-
-/** Asserts a claim expires a full lease after `since`, the time just before the call that set it. */
-function expectLeaseFrom(claim: Thing["claim"], since: number) {
-  expect(claim).toBeDefined();
-  const expires = Date.parse(claim!.expires_at);
-  expect(expires).toBeGreaterThanOrEqual(since + leaseMs);
-  expect(expires).toBeLessThan(Date.now() + leaseMs + 1);
-}
-
 async function readyRows(args: Record<string, unknown>): Promise<Thing[]> {
   return (await client.tool<{ items: Thing[] }>("ready", { fields: ["id", "claim"], ...args }))
     .items;
@@ -373,81 +349,6 @@ describe("claim leases", () => {
     expect(after.claim).toEqual(before);
     await release([held.id], mine.token);
     await release([other.id], theirs.token, agentB);
-  });
-
-  // Expiring a claim edits the store's file, which a hosted store has none of.
-  test.skipIf(hosted)(
-    "an expired claim frees its thing; its token renews it until another caller takes it",
-    async () => {
-      const a = await readyPlan("expiring a");
-      const b = await readyPlan("expiring b");
-      const unrelated = await readyPlan("unrelated");
-      const claims = await claim([a.id, b.id]);
-      const token = claims[0].token;
-
-      expire([a.id, b.id]);
-      expect((await ready(a.id)).map((thing) => thing.id)).toEqual([a.id]);
-      expect((await ready(b.id)).map((thing) => thing.id)).toEqual([b.id]);
-      for (const id of [a.id, b.id]) {
-        const shown = await show(id);
-        expect(shown.claimed).toBeUndefined();
-        expect(shown.claim).toBeUndefined();
-      }
-
-      // ready with the token renews both and marks them as the token's.
-      let since = Date.now();
-      const mine = await readyRows({ targets: [a.id, b.id], include_claimed: true, token });
-      expect(mine.map((row) => row.id)).toEqual([a.id, b.id]);
-      for (const row of mine) {
-        expect(row.claim).toMatchObject({
-          claimed_at: claims.find((held) => held.thing_id === row.id)!.claimed_at,
-          yours: true,
-        });
-        expectLeaseFrom(row.claim, since);
-      }
-      expect(await ready(a.id)).toEqual([]);
-      expect(await ready(b.id)).toEqual([]);
-
-      // A write carrying the token, on any thing, renews them too.
-      expire([a.id, b.id]);
-      since = Date.now();
-      await client.tool("add_comment", { id: unrelated.id, body: "still working", token });
-      for (const id of [a.id, b.id]) {
-        const shown = await show(id);
-        expect(shown.claimed).toBe(true);
-        expectLeaseFrom(shown.claim, since);
-      }
-
-      // Once another caller takes one over, the old token gets claim_held on it.
-      expire([a.id, b.id]);
-      const [taken] = await claim([a.id], undefined, agentB);
-      const again = await client.tool<{ items: Claim[]; errors: Array<{ id: ID; code: string }> }>(
-        "claim",
-        { ids: [a.id, b.id], token },
-      );
-      expect(again.items.map((item) => item.thing_id)).toEqual([b.id]);
-      expect(again.errors).toEqual([expect.objectContaining({ id: a.id, code: "claim_held" })]);
-      await release([a.id], taken.token, agentB);
-      await release([b.id], token);
-    },
-  );
-
-  test.skipIf(hosted)("apply takes one token for the call, and its ops take none", async () => {
-    const held = await readyPlan("held across apply");
-    const note = await client.write<Thing>("create", { title: "apply target" });
-    const [mine] = await claim([held.id]);
-    expire([held.id]);
-    const since = Date.now();
-    await client.tool("apply", {
-      ops: [{ op: "add_comment", id: note.id, body: "batched" }],
-      token: mine.token,
-    });
-    expectLeaseFrom((await show(held.id)).claim, since);
-    const refused = await client.callTool("apply", {
-      ops: [{ op: "add_comment", id: note.id, body: "x", token: mine.token }],
-    });
-    expect(refused.refusal).toMatchObject({ code: "validation" });
-    await release([held.id], mine.token);
   });
 
   test("a token the server couldn't have issued is refused by writes, apply and ready", async () => {

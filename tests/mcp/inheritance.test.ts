@@ -1,19 +1,7 @@
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient, type MCPClient } from "./client.js";
-import { hosted } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
-import {
-  link,
-  note,
-  plan,
-  show,
-  task,
-  type ID,
-  type ShowResult,
-  type Thing,
-} from "./frontier-fixtures.js";
+import { link, note, plan, show, task, type ID, type ShowResult } from "./frontier-fixtures.js";
 
 let server: TestServer;
 let client: MCPClient;
@@ -111,74 +99,5 @@ describe("show ancestors", () => {
     const shown = await show(client, tangential.id);
     expect(shown).not.toHaveProperty("ancestor_ids");
     expect(shown).not.toHaveProperty("parent_ids");
-  });
-});
-
-/**
- * Stores a summary of a thing's contents as they are now, as a generator would
- * save one: no tool writes summaries, so it goes into the store directly.
- */
-function saveSummary(id: ID, text: string) {
-  const db = new DatabaseSync(join(server.store, "projects", `${server.project}.db`), {
-    timeout: 5_000,
-  });
-  try {
-    db.prepare(
-      `INSERT INTO summaries (thing_id, text, source_digest, generated_by, generated_at)
-       SELECT id, ?, content_digest, 'test', ? FROM things WHERE id = ?`,
-    ).run(text, Date.now(), Number(id));
-  } finally {
-    db.close();
-  }
-}
-
-// Summaries are saved into the store's file, which a hosted store has none of.
-describe.skipIf(hosted)("summaries", () => {
-  test("ancestors, edge entries, and list, tree and ready rows carry a summary while it is current, else null", async () => {
-    const top = await plan(client, "summarized top plan", "approved", "Top plan context");
-    const child = await task(client, "summarized child task", top.id);
-    saveSummary(top.id, "The top plan in brief");
-
-    const shown = await showMany([child.id]);
-    expect(shown.ancestors![0].summary).toBe("The top plan in brief");
-    expect(shown.items[0].edges!.outgoing!.child_of).toEqual([
-      expect.objectContaining({ id: top.id, summary: "The top plan in brief" }),
-    ]);
-    const listed = await client.tool<{ items: Thing[] }>("list", {
-      filter: { search: "summarized" },
-    });
-    expect(listed.items.map((item) => [item.id, item.summary])).toEqual([
-      [top.id, "The top plan in brief"],
-      [child.id, null],
-    ]);
-    const tree = await client.tool<{ items: Thing[] }>("tree", { ids: [top.id] });
-    expect(tree.items[0].summary).toBe("The top plan in brief");
-    expect(tree.items[0].children![0].summary).toBeNull();
-    saveSummary(child.id, "The child task in brief");
-    const ready = await client.tool<{ items: Thing[] }>("ready", { targets: [top.id] });
-    expect(ready.items.map((item) => [item.id, item.summary])).toEqual([
-      [child.id, "The child task in brief"],
-    ]);
-
-    await client.tool("update", { id: top.id, body: "Top plan context, revised" });
-    expect((await showMany([child.id])).ancestors![0].summary).toBeNull();
-  });
-
-  test("the thing itself comes in full, with its own summary only when named", async () => {
-    const top = await plan(client, "self-summarized plan", "approved", "Own context");
-    await task(client, "self-summarized child", top.id);
-    saveSummary(top.id, "Own context in brief");
-    expect(await show(client, top.id)).not.toHaveProperty("summary");
-    const fields = ["body", "goals", "summary"];
-    const shown = (await showMany([top.id], { fields })).items[0];
-    expect(shown).toMatchObject({
-      body: "Own context",
-      goals: [expect.objectContaining({ outcome: top.goals![0].outcome })],
-      summary: "Own context in brief",
-    });
-
-    await client.tool("update", { id: top.id, body: "Own context, revised" });
-    const narrowed = await showMany([top.id], { fields: ["id", "summary"] });
-    expect(narrowed).toEqual({ items: [{ id: top.id, summary: null }] });
   });
 });

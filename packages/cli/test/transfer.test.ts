@@ -22,7 +22,7 @@ import {
   settlingSave,
 } from "../src/transfer.ts";
 import { type HostedFake, startHostedFake } from "./hostedFake.ts";
-import { freePort, runCli as run, spawnCli, waitForServer } from "./processes.ts";
+import { runCli as run, spawnCli } from "./processes.ts";
 import {
   emptyStore,
   fileRows,
@@ -533,34 +533,35 @@ describe("things pull", () => {
     assert.deepStrictEqual(await registered(dir), ["Foo"]);
   });
 
-  it("beside a running serve, creates a project the server then serves, and with --replace backs one up and replaces its rows", async () => {
+  it("creates a project and backs up a project before replacing its rows in place", async () => {
     const dir = await storeWith("alpha", "ours");
     const fake = await hostedWith("alpha");
-    const port = await freePort();
-    const server = spawnCli(["serve", "--dir", dir], { env: { THINGS_WEB_PORT: String(port) } });
-    await waitForServer(server, dir);
-    const served = async (project = "alpha") => {
-      const response = await fetch(`http://127.0.0.1:${port}/${project}/-/api/things/1`);
-      return ((await response.json()) as { title: string }).title;
-    };
-    assert.strictEqual(await served(), "ours");
 
     const made = await pull({ dir, project: "alpha", server: fake.origin, as: "fresh" });
     assert.deepInclude(made, { project: "fresh", created: true });
-    assert.strictEqual(await served("fresh"), "theirs");
+    assert.strictEqual(titleOf(await projectRows(dir, "fresh")), "theirs");
 
     const before = await projectRows(dir, "alpha");
-
-    const pulled = await pull({ dir, project: "alpha", server: fake.origin, replace: true });
-    assert.deepInclude(pulled, { project: "alpha", created: false });
-    assert.deepStrictEqual(await projectRows(dir, "alpha"), await projectRows(fake.store, "alpha"));
-    assert.strictEqual(await served(), "theirs");
-    // The backup holds the rows the pull replaced, and is listed as the project's.
-    assert.deepStrictEqual(await fileRows(pulled.saved!), before);
-    assert.deepInclude(
-      (await backups(dir, "alpha")).find((file) => file.path === pulled.saved),
-      { reason: "prepull" },
-    );
+    const reader = new DatabaseSync(paths(dir).database("alpha"), { readOnly: true });
+    try {
+      const readTitle = () => reader.prepare("SELECT title FROM things").get()?.["title"];
+      assert.strictEqual(readTitle(), "ours");
+      const pulled = await pull({ dir, project: "alpha", server: fake.origin, replace: true });
+      assert.deepInclude(pulled, { project: "alpha", created: false });
+      assert.deepStrictEqual(
+        await projectRows(dir, "alpha"),
+        await projectRows(fake.store, "alpha"),
+      );
+      assert.strictEqual(readTitle(), "theirs");
+      // The backup holds the rows the pull replaced, and is listed as the project's.
+      assert.deepStrictEqual(await fileRows(pulled.saved!), before);
+      assert.deepInclude(
+        (await backups(dir, "alpha")).find((file) => file.path === pulled.saved),
+        { reason: "prepull" },
+      );
+    } finally {
+      reader.close();
+    }
   });
 
   it("refuses to replace a project that changed after it was backed up", async () => {

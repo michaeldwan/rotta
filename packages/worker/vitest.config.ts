@@ -1,6 +1,6 @@
 // The Worker's own tests, in workerd with its real bindings: authentication,
-// who may reach which project, and creating projects. The MCP tools themselves
-// are tests/mcp's, run against `cf dev` with THINGS_TEST_HOST=workers. Like
+// who may reach which project, and cases that edit Durable Object storage.
+// The black-box MCP tests in tests/mcp run against `cf dev`. Like
 // tests/workerd, this runs vitest 4, which @cloudflare/vitest-pool-workers
 // supports.
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
