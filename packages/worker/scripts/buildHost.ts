@@ -20,10 +20,21 @@ const run = (program: string, args: string[]): Promise<void> =>
 /** Rebuild the modules bundled by the Worker from the linked checkout. */
 export const buildHost = async (): Promise<void> => {
   // Linked apps may build the same checkout in parallel. Vite clears its
-  // output directory, so give each build its own staging directory.
-  const site = await mkdtemp(join(tmpdir(), "things-worker-web-"));
+  // output directory, so give each build its own staging directory. Vite 8
+  // also refuses a second build of the same project while one runs, unless
+  // told to bypass that lock; each build writes the assets module through a
+  // rename, so a concurrent one never reads half of it.
+  const site = await mkdtemp(join(tmpdir(), "things-worker-dashboard-"));
   try {
-    await run("pnpm", ["--filter", "@things/web", "run", "build", "--outDir", site]);
+    await run("pnpm", [
+      "--filter",
+      "@things/dashboard",
+      "run",
+      "build",
+      "--outDir",
+      site,
+      "--bypass-lock",
+    ]);
     await run(process.execPath, [primeModule]);
   } finally {
     await rm(site, { recursive: true, force: true });

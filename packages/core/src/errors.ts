@@ -288,23 +288,23 @@ export type ThingsError = typeof ThingsError.Type;
 /** The machine-readable code of a refusal: `validation`, `not_found`, `cycle`, … */
 export type ErrorCode = ThingsError["code"];
 
-const NotFoundDetail = Schema.Struct(notFoundFields);
+export const NotFoundDetail = Schema.Struct(notFoundFields);
 type NotFoundDetail = typeof NotFoundDetail.Type;
-const EdgeDetail = Schema.Struct(edgeFields);
+export const EdgeDetail = Schema.Struct(edgeFields);
 type EdgeDetail = typeof EdgeDetail.Type;
-const EdgeNotFoundDetail = Schema.Struct({ kind: Schema.Literal("edge"), ...edgeFields });
+export const EdgeNotFoundDetail = Schema.Struct({ kind: Schema.Literal("edge"), ...edgeFields });
 type EdgeNotFoundDetail = typeof EdgeNotFoundDetail.Type;
-const ClaimHeldDetail = Schema.Struct(claimHeldFields);
+export const ClaimHeldDetail = Schema.Struct(claimHeldFields);
 type ClaimHeldDetail = typeof ClaimHeldDetail.Type;
-const OpenDescendantsDetail = Schema.Struct(openDescendantsFields);
+export const OpenDescendantsDetail = Schema.Struct(openDescendantsFields);
 type OpenDescendantsDetail = typeof OpenDescendantsDetail.Type;
-const UnachievedGoalsDetail = Schema.Struct(unachievedGoalsFields);
+export const UnachievedGoalsDetail = Schema.Struct(unachievedGoalsFields);
 type UnachievedGoalsDetail = typeof UnachievedGoalsDetail.Type;
-const GoalsRequirePlanDetail = Schema.Struct(goalsRequirePlanFields);
+export const GoalsRequirePlanDetail = Schema.Struct(goalsRequirePlanFields);
 type GoalsRequirePlanDetail = typeof GoalsRequirePlanDetail.Type;
-const TaskParentDetail = Schema.Struct(taskParentFields);
+export const TaskParentDetail = Schema.Struct(taskParentFields);
 type TaskParentDetail = typeof TaskParentDetail.Type;
-const ForeignNoteParentDetail = Schema.Struct(foreignNoteParentFields);
+export const ForeignNoteParentDetail = Schema.Struct(foreignNoteParentFields);
 type ForeignNoteParentDetail = typeof ForeignNoteParentDetail.Type;
 
 /** Where a refusal happened: the id of a call over several ids, or the op of an apply. */

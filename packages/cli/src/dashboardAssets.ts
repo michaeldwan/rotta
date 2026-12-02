@@ -2,15 +2,16 @@ import { layerDashboardAssets } from "@things/server";
 import { Effect, Layer } from "effect";
 
 /**
- * `DashboardAssets` over `@things/web/assets`, the module the dashboard's
- * build (`mise run web-build`) writes, which a compiled things carries. From
- * source with no build there is no module, and no
- * `DashboardAssets`: the API serves and the pages say the dashboard isn't
- * built. A build made while the server runs takes a restart.
+ * `DashboardAssets` over the dashboard's build, `@things/dashboard/assets`,
+ * which `mise run web-build` writes; a compiled things carries the one it was
+ * compiled with (scripts/compile.ts). From source with no build
+ * there is no module, and no `DashboardAssets`: the API serves and the pages
+ * say the dashboard isn't built. A build made while the server runs takes a
+ * restart.
  */
 export const layerBuiltDashboard = Layer.unwrap(
   Effect.promise(() =>
-    import("@things/web/assets").then(
+    import("@things/dashboard/assets").then(
       ({ files }) => layerDashboardAssets(files),
       (error: unknown) => {
         const { code, url } = error as { code?: unknown; url?: unknown };

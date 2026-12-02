@@ -73,7 +73,7 @@ export const headerProject = (
  *
  *   /scratch/demo/          { project: "scratch/demo", rest: undefined }
  *   /scratch/demo/-/42      { project: "scratch/demo", rest: ["42"] }
- *   /things/-/api/forest    { project: "things", rest: ["api", "forest"] }
+ *   /things/-/api/things    { project: "things", rest: ["api", "things"] }
  */
 export const parseDashboardPath = (
   pathname: string,
@@ -93,6 +93,20 @@ export const parseDashboardPath = (
     return undefined;
   }
 };
+
+/**
+ * Whether a request to `/mcp` is a browser loading the dashboard of a project
+ * named `mcp`, not an MCP client: a GET that accepts HTML and not an event
+ * stream. The dashboard links a project without the trailing `/`, so a
+ * reload of that project's page asks for `/mcp`; an MCP client's GET asks
+ * for `text/event-stream`, and its other requests are POSTs and DELETEs.
+ */
+export const isDashboardPageLoad = (method: string, accept: string | null | undefined): boolean =>
+  method === "GET" &&
+  accept !== null &&
+  accept !== undefined &&
+  accept.includes("text/html") &&
+  !accept.includes("text/event-stream");
 
 /** A project's dashboard path, with the trailing `/` it is served at. */
 export const projectPath = (project: string): string =>

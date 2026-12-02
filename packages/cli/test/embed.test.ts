@@ -15,7 +15,7 @@ const replaced = ["primeFiles.ts", "version.ts", "environment.ts"].map((name) =>
 it("replaces each module with one exporting the same names", async () => {
   const loads: Array<{ filter: RegExp; contents: string }> = [];
   for (const plugin of embedPlugins({
-    webAssets: "/nonexistent/assets.js",
+    dashboardAssets: "/nonexistent/assets.js",
     build: { release: "2026.10.1", commit: "abc1234", time: "2026-10-04T00:00:00Z" },
     environment: "production",
   })) {
@@ -35,4 +35,23 @@ it("replaces each module with one exporting the same names", async () => {
     assert.deepStrictEqual(Object.keys(replacement).sort(), Object.keys(original).sort(), path);
   }
   assert.strictEqual(loads.length, replaced.length);
+});
+
+it("resolves the dashboard's build to the one it carries", () => {
+  const resolves: Array<{ filter: RegExp; path: string }> = [];
+  for (const plugin of embedPlugins({
+    dashboardAssets: "/nonexistent/assets.js",
+    build: { release: "2026.10.1", commit: "abc1234", time: "2026-10-04T00:00:00Z" },
+    environment: "production",
+  })) {
+    plugin.setup({
+      onResolve: ({ filter }, callback) => resolves.push({ filter, path: callback().path }),
+      onLoad: () => {},
+    });
+  }
+  const matching = resolves.filter(({ filter }) => filter.test("@things/dashboard/assets"));
+  assert.deepStrictEqual(
+    matching.map(({ path }) => path),
+    ["/nonexistent/assets.js"],
+  );
 });

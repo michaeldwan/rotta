@@ -60,17 +60,26 @@ const getJson = async (path: string, status = 200) => {
   return body;
 };
 
-const postStatus = (
-  id: number | string,
-  body: unknown,
-  project = "things",
-  headers: Record<string, string> = {},
-) =>
-  get(`/${project}/-/api/things/${id}/status`, {
+/** /_/projects with each project's name and aliases only, for the tests about which are listed. */
+const listedProjects = async () => {
+  const { projects } = (await getJson("/_/projects")) as { projects: Array<Json> };
+  return { projects: projects.map(({ project, aliases }) => ({ project, aliases })) };
+};
+
+/** POSTs `body` to the close write, `/<project>/-/api/close`. */
+const postClose = (body: unknown, project = "things", headers: Record<string, string> = {}) =>
+  get(`/${project}/-/api/close`, {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+
+/** A close of the thing `id`, seen open. */
+const closing = (id: number, status: "done" | "canceled", message?: string) => ({
+  things: [{ id, from: "open" }],
+  status,
+  ...(message === undefined ? {} : { message }),
+});
 
 let rpc = 0;
 const mcp = async (name: string, args: Json, project = "things") => {
@@ -203,7 +212,9 @@ describe("/_/status", () => {
       const unchecked = (await getJson("/_/status")).backups as Array<Json>;
       assert.deepStrictEqual(unchecked[1], { directory: true, stale: false });
 
-      await mkdir(join(dir, "backups"));
+      // Listing the projects opened things.db, whose first migration backed
+      // it up into backups/things.
+      await mkdir(join(dir, "backups"), { recursive: true });
       await checkUnwritable(monitor, join(dir, "backups"), Date.now());
       const failing = (await getJson("/_/status")).backups as Array<Json>;
       assert.isTrue(failing[1]!.directory);
@@ -213,18 +224,21 @@ describe("/_/status", () => {
 });
 
 describe("the dashboard API", () => {
-  it("serves the forest, a thing's detail and search for the project in the path", async () => {
+  it("serves the list, a thing's detail and search for the project in the path", async () => {
     const plan = await mcp("create", { title: "a plan", type: "plan" });
     const note = await mcp("create", { title: "a note under it" });
     await mcp("link", { source: note.id, target: plan.id, type: "child_of" });
     await mcp("add_comment", { id: note.id, body: "a comment" });
 
-    const forest = (await getJson("/things/-/api/forest")) as unknown as Array<Json>;
+    const list = (await getJson("/things/-/api/things")).things as Array<Json>;
     assert.deepStrictEqual(
-      forest.map((node) => [node.thing.id, node.children?.map((c: Json) => c.thing.id)]),
-      [[plan.id, [note.id]]],
+      list.map((thing) => [thing.id, thing.parent_ids, thing.frontier]),
+      [
+        [plan.id, undefined, "blocked"],
+        [note.id, [plan.id], "open"],
+      ],
     );
-    assert.strictEqual(forest[0]!.thing.frontier, "blocked");
+    assert.deepStrictEqual(list[0]!.frontier_reasons, [{ type: "no_goals", thing_id: plan.id }]);
 
     const detail = await getJson(`/things/-/api/things/${note.id}`);
     assert.strictEqual(detail.title, "a note under it");
@@ -247,13 +261,10 @@ describe("the dashboard API", () => {
     assert.strictEqual(missing.code, "not_found");
   });
 
-  it("answers meta with the project, the vocabularies, the store and polling for changes", async () => {
+  it("answers meta with the project, the store and polling for changes", async () => {
     const meta = await getJson("/things/-/api/meta");
     assert.deepStrictEqual(meta, {
       project: "things",
-      statuses: ["open", "done", "canceled"],
-      frontiers: ["ready", "blocked", "reviewable", "open", "done", "canceled"],
-      terminal: ["done", "canceled"],
       store: { path: dir, live: false },
       changes: "poll",
     });
@@ -266,49 +277,48 @@ describe("the dashboard API", () => {
     const note = await mcp("create", { title: "note" });
     const afterMcp = await version();
     assert.notStrictEqual(afterMcp, start);
-    const response = await postStatus(note.id, { from: "open", status: "done", message: "done" });
+    const response = await postClose(closing(note.id, "done", "done"));
     assert.strictEqual(response.status, 200);
     assert.notStrictEqual(await version(), afterMcp);
   });
 
-  it("writes a status with compare-and-swap, as the owner alone, and MCP reads it back", async () => {
+  it("closes with compare-and-swap, as web and the owner, and MCP reads it back", async () => {
     const note = await mcp("create", { title: "note" });
-    // A dashboard write's actor is its user, whatever X-Things-* headers it carries.
-    const written = await postStatus(
-      note.id,
-      { from: "open", status: "canceled", message: "not needed" },
-      "things",
-      { "x-things-host": "laptop", "x-things-session": "s", "x-things-model": "m" },
-    );
+    // A dashboard write's actor is agent web and its user, whatever X-Things-* headers it carries.
+    const written = await postClose(closing(note.id, "canceled", "not needed"), "things", {
+      "x-things-host": "laptop",
+      "x-things-session": "s",
+      "x-things-model": "m",
+    });
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
-    assert.strictEqual(body.status, "canceled");
-    assert.deepStrictEqual(body.updated_by, { user: "md" });
+    assert.strictEqual(body.items[0].status, "canceled");
+    assert.deepStrictEqual(body.items[0].updated_by, { user: "md", agent: "web" });
 
     const shown = await mcp("show", { ids: [note.id], fields: ["status", "comments"] });
     assert.strictEqual(shown.items[0].status, "canceled");
     assert.strictEqual(shown.items[0].comments[0].body, "not needed");
 
-    const stale = await postStatus(note.id, { from: "open", status: "done", message: "done" });
+    const stale = await postClose(closing(note.id, "done", "done"));
     assert.strictEqual(stale.status, 409);
     assert.deepStrictEqual(await stale.json(), {
-      error: "status conflict: expected open, but it is canceled",
+      error: `status conflict on #${note.id}: expected open, but it is canceled`,
       code: "conflict",
-      detail: { expected: "open", current: "canceled" },
+      detail: { expected: "open", current: "canceled", thing_id: note.id },
     });
   });
 
-  it("refuses a status write it can't read, or that update refuses", async () => {
+  it("refuses a write it can't read, or that close refuses", async () => {
     const note = await mcp("create", { title: "note" });
-    const noMessage = await postStatus(note.id, { from: "open", status: "done" });
+    const noMessage = await postClose(closing(note.id, "done"));
     assert.strictEqual(noMessage.status, 400);
     assert.strictEqual(((await noMessage.json()) as Json).code, "validation");
 
-    const extra = await postStatus(note.id, { from: "open", status: "done", scope: "x" });
+    const extra = await postClose({ ...closing(note.id, "done", "done"), scope: "x" });
     assert.strictEqual(extra.status, 400);
     assert.strictEqual(((await extra.json()) as Json).code, "validation");
 
-    const badJson = await get(`/things/-/api/things/${note.id}/status`, {
+    const badJson = await get("/things/-/api/close", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{",
@@ -316,18 +326,14 @@ describe("the dashboard API", () => {
     assert.strictEqual(badJson.status, 400);
     assert.strictEqual(((await badJson.json()) as Json).code, "invalid_json");
 
-    const tooBig = await postStatus(note.id, {
-      from: "open",
-      status: "done",
-      message: "x".repeat(100_000),
-    });
+    const tooBig = await postClose(closing(note.id, "done", "x".repeat(100_000)));
     assert.strictEqual(tooBig.status, 413);
     assert.strictEqual(((await tooBig.json()) as Json).code, "too_large");
 
-    const crossOrigin = await get(`/things/-/api/things/${note.id}/status`, {
+    const crossOrigin = await get("/things/-/api/close", {
       method: "POST",
       headers: { "content-type": "application/json", "sec-fetch-site": "cross-site" },
-      body: JSON.stringify({ from: "open", status: "done", message: "x" }),
+      body: JSON.stringify(closing(note.id, "done", "x")),
     });
     assert.strictEqual(crossOrigin.status, 403);
 
@@ -336,27 +342,29 @@ describe("the dashboard API", () => {
   });
 
   it("answers 404 for a project that doesn't exist and for an unknown route", async () => {
-    const project = await getJson("/nope/-/api/forest", 404);
+    const project = await getJson("/nope/-/api/things", 404);
     assert.strictEqual(project.code, "not_found");
     assert.include(project.error, "existing: things");
     for (const path of [
       // The owner is no longer part of a project's path.
-      "/md/things/-/api/forest",
+      "/md/things/-/api/things",
       "/things/-/api/nope",
-      "/things/-/api/forest/x",
+      // Routes only the retired Solid dashboard read.
+      "/things/-/api/forest",
+      "/things/-/api/things/1/x",
       "/things/-/api/things/1/status",
       "/things/-/api",
       "/things/-/1/x",
-      "/-/api/forest",
+      "/-/api/things",
       "/_/nope",
       // `-` and `_` are never a segment of a name, encoded or not.
-      "/things/%2D/api/forest",
+      "/things/%2D/api/things",
     ]) {
       assert.strictEqual((await getJson(path, 404)).code, "not_found", path);
     }
     // A path that isn't valid percent-encoding matches no route.
     assert.strictEqual((await get("/things/%ZZ/")).status, 404);
-    const wrongMethod = await get("/things/-/api/forest", {
+    const wrongMethod = await get("/things/-/api/version", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
@@ -364,25 +372,21 @@ describe("the dashboard API", () => {
     assert.strictEqual(wrongMethod.status, 404);
   });
 
-  it("serves a project whose name has a slash, and records the owner as a write's user", async () => {
+  it("serves a project whose name has a slash, and records web and the owner as a write's actor", async () => {
     const note = await mcp("create", { title: "a demo note" }, "scratch/demo");
-    const forest = await getJson("/scratch/demo/-/api/forest");
-    assert.include(JSON.stringify(forest), "a demo note");
+    const list = await getJson("/scratch/demo/-/api/things");
+    assert.include(JSON.stringify(list), "a demo note");
     assert.strictEqual((await getJson("/scratch/demo/-/api/meta")).project, "scratch/demo");
     assert.strictEqual(
       (await getJson(`/scratch/demo/-/api/things/${note.id}`)).title,
       "a demo note",
     );
-    const written = await postStatus(
-      note.id,
-      { from: "open", status: "done", message: "done" },
-      "scratch/demo",
-    );
+    const written = await postClose(closing(note.id, "done", "done"), "scratch/demo");
     const body = (await written.json()) as Json;
     assert.strictEqual(written.status, 200, JSON.stringify(body));
-    assert.deepStrictEqual(body.updated_by, { user: "md" });
+    assert.deepStrictEqual(body.items[0].updated_by, { user: "md", agent: "web" });
     // Its things aren't another project's, and a prefix of its name is no project.
-    assert.notInclude(JSON.stringify(await getJson("/things/-/api/forest")), "a demo note");
+    assert.notInclude(JSON.stringify(await getJson("/things/-/api/things")), "a demo note");
     assert.strictEqual((await get("/scratch/")).status, 404);
   });
 });
@@ -391,7 +395,7 @@ describe("the dashboard pages", () => {
   it("lists the projects at /_/projects, by name", async () => {
     await writeFile(join(dir, "projects", "other.db"), "");
     await writeFile(join(dir, "projects", "scratch+demo.db"), "");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "other", aliases: [] },
         { project: "scratch/demo", aliases: [] },
@@ -400,23 +404,39 @@ describe("the dashboard pages", () => {
     });
   });
 
+  it("lists each project's counts and last change, and none for a database it can't read", async () => {
+    await writeFile(join(dir, "projects", "broken.db"), "not a database");
+    const plan = await mcp("create", { title: "a plan with no goals", type: "plan" });
+    await mcp("create", { title: "an inbox note" });
+    const listed = (await getJson("/_/projects")).projects as Array<Json>;
+    assert.deepStrictEqual(listed[0], { project: "broken", aliases: [] });
+    const shown = (await mcp("show", { ids: [plan.id], fields: ["updated_at"] })).items[0];
+    assert.isAtLeast(Date.parse(listed[1]!.updated_at), Date.parse(shown.updated_at));
+    assert.deepStrictEqual(listed[1], {
+      project: "things",
+      aliases: [],
+      counts: { needs_you: 1, claimed: 0, ready: 0, inbox: 1 },
+      updated_at: listed[1]!.updated_at,
+    });
+  });
+
   it("lists a project its first MCP request created; the dashboard creates none", async () => {
-    for (const path of ["/typo", "/typo/", "/typo/-/1", "/typo/-/api/forest", "/typo/-/api/meta"]) {
+    for (const path of ["/typo", "/typo/", "/typo/-/1", "/typo/-/api/things", "/typo/-/api/meta"]) {
       assert.strictEqual((await get(path)).status, 404, path);
     }
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "things", aliases: [] }],
     });
 
     await mcp("create", { title: "first" }, "fresh");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "fresh", aliases: [] },
         { project: "things", aliases: [] },
       ],
     });
-    const forest = await getJson("/fresh/-/api/forest");
-    assert.include(JSON.stringify(forest), "first");
+    const list = await getJson("/fresh/-/api/things");
+    assert.include(JSON.stringify(list), "first");
   });
 
   it("serves the SPA at /, a project's path and a thing's path, and its assets", async () => {
@@ -449,7 +469,13 @@ describe("the dashboard pages", () => {
       assert.strictEqual(response.status, 200, path);
       assert.include(await response.text(), "<title>things</title>", path);
     }
-    assert.include(JSON.stringify(await getJson("/mcp/-/api/forest")), "in mcp");
+    // The dashboard links the project as /mcp, so a browser's reload asks for it.
+    const reload = await get("/mcp?view=inbox", {
+      headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+    });
+    assert.strictEqual(reload.status, 200);
+    assert.include(await reload.text(), "<title>things</title>");
+    assert.include(JSON.stringify(await getJson("/mcp/-/api/things")), "in mcp");
     // MCP still answers at /mcp, for the project the header names.
     assert.strictEqual((await mcp("list", {}, "mcp")).items.length, 1);
   });
@@ -494,7 +520,7 @@ describe("a project's aliases", () => {
     await writeFile(join(dir, "projects", "other.db"), "");
     await addAlias("things", "t");
     await addAlias("things", "scratch/stuff");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "other", aliases: [] },
         { project: "things", aliases: ["scratch/stuff", "t"] },
@@ -508,17 +534,17 @@ describe("a project's aliases", () => {
       ["/scratch/stuff", "/things/"],
       ["/scratch/stuff/", "/things/"],
       ["/scratch/stuff/-/42?tag=x", "/things/-/42?tag=x"],
-      ["/scratch/stuff/-/api/forest", "/things/-/api/forest"],
+      ["/scratch/stuff/-/api/things", "/things/-/api/things"],
       ["/scratch/stuff/-/api/search?q=a%20b", "/things/-/api/search?q=a%20b"],
     ] as const) {
       const response = await get(path);
       assert.strictEqual(response.status, 307, path);
       assert.strictEqual(response.headers.get("location"), location, path);
     }
-    // A status write is redirected too, keeping its method and body.
-    const write = await postStatus(1, { from: "open", to: "done" }, "scratch/stuff");
+    // A write is redirected too, keeping its method and body.
+    const write = await postClose(closing(1, "done", "done"), "scratch/stuff");
     assert.strictEqual(write.status, 307);
-    assert.strictEqual(write.headers.get("location"), "/things/-/api/things/1/status");
+    assert.strictEqual(write.headers.get("location"), "/things/-/api/close");
   });
 
   it("redirects a project's name or alias in another case to the project's own", async () => {
@@ -527,7 +553,7 @@ describe("a project's aliases", () => {
       ["/THINGS/", "/things/"],
       ["/Things/-/42?tag=x", "/things/-/42?tag=x"],
       ["/T/", "/things/"],
-      ["/T/-/api/forest", "/things/-/api/forest"],
+      ["/T/-/api/things", "/things/-/api/things"],
     ] as const) {
       const response = await get(path);
       assert.strictEqual(response.status, 307, path);
@@ -542,7 +568,7 @@ describe("a project's aliases", () => {
     await rename(join(dir, "projects", "things.db"), join(dir, "projects", "tmp.db"));
     await rename(join(dir, "projects", "tmp.db"), join(dir, "projects", "Things.db"));
 
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "Things", aliases: ["t"] }],
     });
     for (const [path, location] of [
@@ -560,9 +586,9 @@ describe("a project's aliases", () => {
       const created = await mcp("create", { title: `through ${name}` }, name);
       assert.notProperty(created, "created_project");
     }
-    const forest = JSON.stringify(await getJson("/Things/-/api/forest"));
-    assert.include(forest, "through t");
-    assert.include(forest, "through things");
+    const list = JSON.stringify(await getJson("/Things/-/api/things"));
+    assert.include(list, "through t");
+    assert.include(list, "through things");
     const databases = (await readdir(join(dir, "projects"))).filter((name) => name.endsWith(".db"));
     assert.deepStrictEqual(databases, ["Things.db"]);
   });
@@ -573,7 +599,7 @@ describe("a project's aliases", () => {
     // named like the alias in another case, which names the alias's project.
     await writeFile(join(dir, "projects", "late.db"), "");
     await writeFile(join(dir, "projects", "T.db"), "");
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [
         { project: "late", aliases: [] },
         { project: "things", aliases: ["t"] },
@@ -581,13 +607,13 @@ describe("a project's aliases", () => {
     });
     assert.strictEqual((await getJson("/late/-/api/meta")).project, "late");
     assert.strictEqual((await get("/late/")).status, 200);
-    const alias = await get("/T/-/api/forest");
+    const alias = await get("/T/-/api/things");
     assert.strictEqual(alias.status, 307);
-    assert.strictEqual(alias.headers.get("location"), "/things/-/api/forest");
+    assert.strictEqual(alias.headers.get("location"), "/things/-/api/things");
 
     // Deleted by hand, it stays registered but leaves the list.
     await rm(join(dir, "projects", "late.db"));
-    assert.deepStrictEqual(await getJson("/_/projects"), {
+    assert.deepStrictEqual(await listedProjects(), {
       projects: [{ project: "things", aliases: ["t"] }],
     });
   });
@@ -596,8 +622,8 @@ describe("a project's aliases", () => {
     await addAlias("things", "t");
     const created = await mcp("create", { title: "through the alias" }, "t");
     assert.notProperty(created, "created_project");
-    const forest = await getJson("/things/-/api/forest");
-    assert.include(JSON.stringify(forest), "through the alias");
+    const list = await getJson("/things/-/api/things");
+    assert.include(JSON.stringify(list), "through the alias");
     assert.strictEqual((await getJson("/things/-/api/meta")).project, "things");
   });
 });

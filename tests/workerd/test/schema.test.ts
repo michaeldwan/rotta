@@ -14,13 +14,16 @@ import {
   summarySource,
   type ThingId,
 } from "@things/core";
+import { projectActivity } from "@things/core/dashboard";
 import {
   expectedFrontier,
+  expectedProjectCounts,
   expectedReasons,
   legacyActorCount,
   legacyWriters,
   migrateLegacyWriters,
   readFrontier,
+  readListedFrontier,
   seedFrontierFixture,
 } from "@things/core/testing";
 import { runInDurableObject } from "cloudflare:test";
@@ -89,6 +92,22 @@ it("derives every frontier value and reason", async () => {
   expect(result.frontier).toEqual(expectedFrontier);
   expect(result.reasons).toEqual(expectedReasons);
   expect(result.gated).toEqual(["open_blocker", "open_child"]);
+});
+
+it("reads the dashboard's list and counts as on node:sqlite", async () => {
+  const result = await inProject(
+    "dashboard",
+    Effect.gen(function* () {
+      yield* migrate;
+      const ids = yield* seedFrontierFixture;
+      const listed = yield* readListedFrontier(ids);
+      const activity = yield* projectActivity;
+      return { ...listed, counts: activity.counts };
+    }),
+  );
+  expect(result.frontier).toEqual(expectedFrontier);
+  expect(result.reasons).toEqual(expectedReasons);
+  expect(result.counts).toEqual(expectedProjectCounts);
 });
 
 it("keeps content digests through writes and queues the summaries they make stale", async () => {

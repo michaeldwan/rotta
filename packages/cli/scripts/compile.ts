@@ -81,8 +81,10 @@ if (process.platform !== "darwin" && chosen.some((target) => target.startsWith("
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const out = resolve(values.out ?? join(root, "dist", "release"));
-const webAssets = fileURLToPath(new URL("../../web/dist/assets.js", import.meta.url));
-if (!existsSync(webAssets)) fail(`${webAssets} doesn't exist; run mise run web-build`);
+const dashboardAssets = fileURLToPath(new URL("../../dashboard/dist/assets.js", import.meta.url));
+if (!existsSync(dashboardAssets)) {
+  fail(`${dashboardAssets} doesn't exist; run mise run web-build`);
+}
 
 const build = describeBuild(root, { release: true });
 const label = build.release ?? `dev-${build.commit}`;
@@ -111,7 +113,7 @@ for (const target of chosen) {
     bytecode: true,
     // scripts/install-cli identifies standalone builds by this marker.
     banner: "// things standalone executable",
-    plugins: embedPlugins({ webAssets, build, environment }),
+    plugins: embedPlugins({ dashboardAssets, build, environment }),
   });
   if (!result.success) {
     for (const log of result.logs) console.error(log);

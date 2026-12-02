@@ -1,0 +1,260 @@
+/* The list pane's rules, imported by ListPane.ts: the header, the Inbox's
+   filters and batch bar, the group headings, the rows and the Plans tree.
+   The pane's box (.list) and the pieces every area shares (.lbl, .cue,
+   .pbar, .ib, .tlink, .btn, .empty) are in styles.css. */
+.lh {
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.lh h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.lh h1 span {
+  font-size: 14px;
+  color: var(--ink3);
+  font-weight: 400;
+}
+.lh p {
+  margin: 0;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+.chip {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--line2);
+  color: var(--ink2);
+}
+.chip.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+.lh .keys {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink3);
+  padding-top: 8px;
+}
+.batch {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  font-size: 13px;
+}
+.batch b {
+  font-weight: 600;
+  margin-right: 4px;
+}
+.batch .sp {
+  flex: 1;
+}
+.rows {
+  overflow: auto;
+  flex: 1;
+  padding: 4px 0 24px;
+}
+
+/* group headings */
+.gh {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px 6px;
+  font-size: 12px;
+  color: var(--ink3);
+  font-weight: 500;
+}
+.gh b {
+  font-weight: 500;
+  color: var(--ink2);
+}
+.gh i {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.gh.closed {
+  padding-top: 2px;
+}
+.ghint {
+  margin: 0;
+  padding: 0 18px 4px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+/* rows: a link to the thing, with the tree's caret or the Inbox's checkbox beside it */
+.r {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  border-left: 2px solid transparent;
+}
+.r:hover {
+  background: var(--hover);
+}
+.r.on {
+  background: var(--sel);
+  border-left-color: var(--ink);
+}
+.r .rl,
+.inl,
+.gh.closed .tlink {
+  color: inherit;
+  text-decoration: none;
+}
+.r .rl {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px 18px 9px 16px;
+  min-width: 0;
+}
+.r .rl:focus-visible {
+  outline: 2px solid var(--ink3);
+  outline-offset: -2px;
+}
+.r.pick {
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding-left: 16px;
+}
+.r.pick .rl {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 0;
+}
+.pk {
+  width: 15px;
+  height: 15px;
+  margin: 12px 0 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+.r.tr {
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 2px;
+}
+.r.tr .rl {
+  padding-left: 4px;
+}
+.r .car {
+  height: 20px;
+  width: 16px;
+  margin-top: 8px;
+}
+.r .g {
+  padding-top: 2px;
+}
+.r .rb {
+  min-width: 0;
+}
+.r .t {
+  font-weight: 500;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.r.note .t {
+  font-weight: 400;
+}
+.r.dim .t {
+  color: var(--ink3);
+}
+.r .m {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink3);
+  flex-wrap: wrap;
+}
+.r .m.lead {
+  margin: 0 0 2px;
+}
+.r .who {
+  color: var(--ink2);
+}
+.r .actor,
+.r .held {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.r .why {
+  overflow-wrap: anywhere;
+}
+.ctx {
+  display: block;
+  font-size: 12px;
+  color: var(--ink3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+.old {
+  color: var(--ink2);
+}
+
+/* Needs you's link to the inbox, under its counted groups */
+.inl {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 18px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.inl:hover {
+  background: var(--hover);
+}
+.inl b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.inl svg {
+  margin-top: 2px;
+}
+.empty p {
+  margin: 14px 0 0;
+}
+
+@media (max-width: 900px) {
+  .lh,
+  .gh,
+  .ghint,
+  .inl,
+  .r .rl {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .r.pick .rl {
+    padding-left: 0;
+  }
+}

@@ -4,8 +4,8 @@
 import { assert, describe } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { forest, type TreeNode } from "../src/dashboard/index.ts";
-import { create, type Json, parent, run, T0, test, tick } from "./helpers.ts";
+import { thingList } from "../src/dashboard/index.ts";
+import { create, type Json, parent, run, T0, test } from "./helpers.ts";
 
 /** A child_of edge written straight to the table, bypassing the cycle check. */
 const insertChildOf = (source: number, target: number) =>
@@ -34,13 +34,6 @@ const treeOutline = (node: Json): unknown =>
     ? node.title
     : [node.title, (node.children as Array<Json>).map(treeOutline)];
 
-const forestOutline = (nodes: ReadonlyArray<TreeNode>): Array<unknown> =>
-  nodes.map((node) =>
-    node.children === undefined
-      ? node.thing.title
-      : [node.thing.title, forestOutline(node.children)],
-  );
-
 describe("a child_of cycle in stored data", () => {
   test("tree over the whole subtree finishes, showing a thing already on the path without its children", () =>
     Effect.gen(function* () {
@@ -59,39 +52,21 @@ describe("a child_of cycle in stored data", () => {
       assert.deepStrictEqual(treeOutline(result.items[0]), ["self", ["self"]]);
     }));
 
-  test("the dashboard forest finishes, showing a thing already on the path without its children", () =>
+  test("the dashboard list finishes, listing each thing once with the parents stored", () =>
     Effect.gen(function* () {
-      yield* cycleUnderRoot;
+      const { root, a, b } = yield* cycleUnderRoot;
       const self = yield* create("self");
       yield* insertChildOf(self.id, self.id);
-      const loose = yield* create("loose");
-      yield* parent(self.id, loose.id);
-      assert.sameDeepMembers(forestOutline(yield* forest), [
-        ["root", [["a", [["b", ["a"]]]]]],
-        ["loose", [["self", ["self"]]]],
-      ]);
-    }));
-
-  test("the dashboard forest roots a cycle with no parent outside it at its oldest member", () =>
-    Effect.gen(function* () {
-      // Older than the cycle it sits under, so it isn't taken for the cycle's root.
-      const under = yield* create("under");
-      yield* tick;
-      const a = yield* create("a");
-      yield* tick;
-      const b = yield* create("b");
-      yield* parent(under.id, b.id);
-      yield* insertChildOf(a.id, b.id);
-      yield* insertChildOf(b.id, a.id);
-      // A thing whose only parent is itself, with a child.
-      const self = yield* create("self");
-      const child = yield* create("child");
-      yield* insertChildOf(self.id, self.id);
-      yield* parent(child.id, self.id);
-      assert.sameDeepMembers(forestOutline(yield* forest), [
-        ["a", [["b", ["a", "under"]]]],
-        ["self", ["self", "child"]],
-      ]);
+      const { things } = yield* thingList;
+      assert.deepStrictEqual(
+        things.map((thing) => [thing.title, thing.parent_ids ?? []]),
+        [
+          ["root", []],
+          ["a", [root.id, b.id]],
+          ["b", [a.id]],
+          ["self", [self.id]],
+        ],
+      );
     }));
 
   test("a thing in the cycle isn't its own ancestor; its comments stay its own", () =>

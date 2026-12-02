@@ -29,8 +29,11 @@ the agent.
   project databases with `@effect/sql-sqlite-node` over `node:sqlite`, or with
   `@effect/sql-sqlite-bun` when it runs on bun, reads files and serves HTTP on
   loopback by default.
-- `packages/web` (`@things/web`) is a SolidJS SPA. Its Vite build writes
-  `@things/web/assets`, a module mapping each built file's path to its bytes.
+- `packages/dashboard` (`@things/dashboard`) is the dashboard, a single-page
+  app on Effect UI. Its Vite build writes `@things/dashboard/assets`, a module
+  mapping each built file's path to its bytes. Its tests are Effect UI Stories
+  (update), Scenes (view) and Plays (whole flows over a stubbed API), on
+  vitest with `@effect/vitest`, in Node with no DOM.
 - `packages/worker` (`@things/worker`) is the Cloudflare host. A deployment
   repo links it and configures Cloudflare Access on its hostname. Access
   handles browser sign-in and Managed OAuth for agents and the transfer CLI.
@@ -338,8 +341,8 @@ none generated yet, out of date, failing, no command configured, or no body.
 Ancestors in `show` carry it, and `list`, `tree` and `ready` rows by default. A thing's
 own summary is a `show` field sent only when named, and the dashboard's thing
 detail carries it. Edge entries carry it in `show`, and in `list`, `tree` and
-`ready` when `edges` is named; the dashboard's forest and detail, and write results,
-leave it out, since the SPA never reads it. A read takes the summaries for its
+`ready` when `edges` is named; the dashboard's list sends edges as ids, and its
+detail and write results leave edge summaries out, since the SPA never reads them. A read takes the summaries for its
 whole result in one query (`currentSummaries`, `attachSummaries`,
 `attachEdgeSummaries`).
 
@@ -433,8 +436,8 @@ a prerequisite chain through a terminal row. Ancestor blocker derivation uses
 direct live blockers, not that global transitive walk.
 
 Ready orders by primary parent -- lowest parent ID, unparented last -- then
-creation and ID. `unblocks` counts direct unfinished dependents. Tree and
-dashboard sibling order is different: open before terminal, plan/task/note,
+creation and ID. `unblocks` counts direct unfinished dependents. Tree's
+sibling order is different: open before terminal, plan/task/note,
 subtree recency descending, then ID, with unfinished sibling prerequisites
 placed ahead of dependents (`model/forest.ts`).
 
@@ -665,39 +668,43 @@ review rendered execution topics both with and without hooks.
 paths split at `/-/`, so a multi-segment project name is unambiguous. A path
 under an alias, or under the project's name in another case, answers 307 to
 the same path under the project's own name, so each project's pages and API
-have one address; 307 keeps a status write's
+have one address; 307 keeps a write's
 method and body, and isn't cached as permanent, since an alias can be removed.
 
 | Method and route | Response |
 |---|---|
 | `GET /` | SPA project list |
-| `GET /_/projects` | the directory's projects that have a database, each with its aliases |
+| `GET /_/projects` | the directory's projects that have a database, each with its aliases, its counts (needs you, claimed, ready, inbox) and last change |
 | `GET /_/assets/*` | built frontend assets |
 | `GET /_/version` | server software version |
 | `GET /_/status` | software version and the backup health of each project, then of `directory.db` |
-| `GET /<project>/` | SPA project forest |
+| `GET /<project>/` | SPA project page |
 | `GET /<project>/-/<id>` | SPA detail, or 301 from a resolvable imported alias |
-| `GET /<project>/-/api/forest` | whole project forest |
+| `GET /<project>/-/api/things` | every live thing as a list row: own frontier, reasons, claim, parents, goal counts, other edges as ids, an open thing's summary; no body, properties or goal text |
 | `GET /<project>/-/api/things/<id>` | composed thing detail |
-| `POST /<project>/-/api/things/<id>/status` | guarded status update |
+| `POST /<project>/-/api/things` | create a thing, as `create` |
+| `POST /<project>/-/api/move`, `make-task`, `close`, `reopen` | batch triage, close and reopen, all or nothing; closing a plan moves its open notes to the inbox |
+| `POST /<project>/-/api/things/<id>/approve`, `comments`, `release` | one thing's goal approval, comment and claim release |
 | `GET /<project>/-/api/search?q=` | bounded title/ID search or recent activity |
 | `GET /<project>/-/api/version` | database `data_version`, not software version |
-| `GET /<project>/-/api/meta` | project, vocabularies, store path/live flag and how the page follows changes |
+| `GET /<project>/-/api/meta` | project, store path/live flag and how the page follows changes |
 
 Dashboard search spans statuses, returns at most fifty items and `has_more`,
 and accepts integer IDs or imported aliases. A blank query returns recent
-activity. Forest and tree share sibling ordering and show multiple-parent
-work under each parent. Detail includes comments and the thing's ancestors, not
+activity. The list (`api/things`) is flat, oldest first; the dashboard
+builds its trees from `parent_ids`. `/_/projects` reads each project's
+counts on its connection, which opens and migrates it; the hosted Directory
+object asks each `Project` object for them. Detail includes comments and the thing's ancestors, not
 just the stored row.
 
 Freshness uses `PRAGMA data_version` on a dedicated connection that never
-writes, so the dashboard's own status mutations move the watermark. The page
+writes, so the dashboard's own writes move the watermark. The page
 learns of a new one as `api/meta`'s `changes` says: `poll` reads `api/version`
 every 500 ms; `socket`, the hosted server's, takes each one pushed over the
 `api/changes` WebSocket, which `Project` answers itself. A socket that closes
-reconnects with growing waits, and one that never opens falls back to polling. Status
-writes compare `from` to the current authored status inside the write
-transaction; a stale value returns HTTP 409. They use the same core mutation
+reconnects with growing waits, and one that never opens falls back to polling.
+Writes compare each thing's `from` to its current authored status inside the
+write transaction; a stale value returns HTTP 409 and writes nothing. They use the same core mutation
 and close gates as MCP. Their actor is the user `Identity` gives, with no
 other part.
 
@@ -707,7 +714,7 @@ require `Content-Type: application/json` for unsafe methods. A bodyless DELETE
 can end a legacy MCP session without a content type but still gets the origin
 check. These guards aren't remote authentication.
 
-Assets come from `@things/web/assets`: from source, the module `web-build` last
+Assets come from `@things/dashboard/assets`: from source, the module `web-build` last
 wrote, loaded when the server starts; in a compiled things, the copy built
 into the executable. Without a build, APIs still work and pages return 503. Production
 assets aren't HMR. `web-dev` runs Vite 5173 over source serve on the dev store;
@@ -752,7 +759,7 @@ executable per platform, with no checkout needed at runtime (`scripts/compile.ts
 tag's commit, else a dev build (`src/buildVersion.ts`). `src/primeFiles.ts` reads
 `prime/` when it loads, so from source a prime edit shows up the next time the
 CLI or a test starts; the compile replaces that module with one holding the
-text. `dashboardAssets.ts` imports `@things/web/assets`, which the compile
+text. `dashboardAssets.ts` imports `@things/dashboard/assets`, which the compile
 builds in; from source with no build the import fails and the server goes
 without assets.
 

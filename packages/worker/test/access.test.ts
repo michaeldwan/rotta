@@ -77,10 +77,14 @@ describe("the Access Worker", () => {
     try {
       const initial = await changes.next();
       expect(initial).toBeGreaterThan(0);
-      const closed = await withEmail(`/${project}/-/api/things/${created.id}/status`, {
+      const closed = await withEmail(`/${project}/-/api/close`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ from: "open", status: "done", message: "Test live update" }),
+        body: JSON.stringify({
+          things: [{ id: created.id, from: "open" }],
+          status: "done",
+          message: "Test live update",
+        }),
       });
       expect(closed.status, await closed.text()).toBe(200);
       expect(await changes.next()).toBeGreaterThan(initial);

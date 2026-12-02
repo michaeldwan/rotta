@@ -23,7 +23,7 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run test:compiled` compiles this machine's executable in a temporary
   directory and runs the black-box MCP suite against it.
 - `mise run lint` typechecks the workspace and runs oxlint.
-- `mise run test` runs package, workerd, Worker and web tests, and the black-box
+- `mise run test` runs package, workerd, Worker and dashboard tests, and the black-box
   MCP suite against both the Node server and the Worker under `cf dev`
   (`test:mcp:hosted`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
@@ -43,9 +43,9 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
-depend on them as `catalog:`. The core, server and CLI tests use
-`@effect/vitest` on vitest 5. `packages/web` has its own vitest 4 suite, run by
-`mise run web-test` rather than `test:packages`. `tests/workerd` and
+depend on them as `catalog:`. The core, server, CLI and dashboard tests use
+`@effect/vitest` on vitest 5. The dashboard's Stories, Scenes and Plays run in
+Node with no DOM, by `mise run web-test` rather than `test:packages`. `tests/workerd` and
 `packages/worker` (`mise run test:worker`) use vitest 4 for
 `@cloudflare/vitest-pool-workers` compatibility.
 
@@ -127,19 +127,20 @@ mise run data:reset -- "$scratch/dev" "$scratch/source"
 Here `$scratch` is an isolated directory and its `source` store already has TS
 project backups. Never make the destination overlap the source or a live store.
 
-**Editing `packages/web/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
-this worktree's server on the dev store, port 7719. Ctrl-C stops both. The script
-can stop a previous server identified by this worktree's dev lock; it doesn't
-reuse a stale API. Don't replace this loop with manual rebuild/restart attempts.
-`mise run web-build` and `serve-dev` are for checking the built SPA; a server
-from source loads the build when it starts, so rebuilding takes a restart.
+**Editing `packages/dashboard/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
+this worktree's server on the dev store, port 7719 (or `THINGS_WEB_PORT`). Ctrl-C
+stops both. The script can stop a previous server identified by this worktree's
+dev lock; it doesn't reuse a stale API. Don't replace this loop with manual
+rebuild/restart attempts. `mise run web-build` and `serve-dev` are for checking
+the built SPA; a server from source loads the build when it starts, so
+rebuilding takes a restart.
 
 **Judging layout or density? Use `mise run web-live` when authorized.** Vite on
 5174 shows this branch's frontend over the installed server already serving the
 live store. It reads `server.lock` and never starts, stops or replaces that server.
-It warns when the branch changes `packages/` outside `packages/web`, since the
+It warns when the branch changes `packages/` outside `packages/dashboard`, since the
 API isn't this branch's.
-Status writes from this UI are real and irreversible. Don't use them for tests.
+Writes from this UI are real and irreversible. Don't use them for tests.
 The dev build's pill says `REAL DATA` or `dev data`, with the store path in its
 tooltip, from the project's `api/meta`. A built UI has no pill.
 
@@ -195,9 +196,11 @@ uses the dev MCP URL.
   (`@effect/sql-sqlite-bun` under bun): store directories, serve, backups,
   push and pull (`src/transfer.ts`, with browser sign-in in
   `src/signIn.ts`) and compiling.
-- `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
-  `dist/assets.js`, the `@things/web/assets` module of the built files, which
-  the CLI serves from and a compiled things carries.
+- `packages/dashboard/` (`@things/dashboard`) -- the dashboard, on Effect UI.
+  Its build writes `dist/assets.js`, the `@things/dashboard/assets` module of
+  the built files, which the CLI serves from, a compiled things carries and
+  the Worker bundles. Its README describes the app and its tests, and how the
+  Effect UI snapshot is pinned and moved.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only

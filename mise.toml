@@ -34,7 +34,7 @@ sources = [
   "packages/core/package.json",
   "packages/server/package.json",
   "packages/cli/package.json",
-  "packages/web/package.json",
+  "packages/dashboard/package.json",
   "packages/worker/package.json",
 ]
 outputs = [
@@ -45,26 +45,27 @@ outputs = [
   "packages/core/node_modules/",
   "packages/server/node_modules/",
   "packages/cli/node_modules/",
-  "packages/web/node_modules/",
+  "packages/dashboard/node_modules/",
   "packages/worker/node_modules/",
 ]
 run = "pnpm install"
 auto = true
 
 [tasks.web-build]
-description = "Build the web dashboard (@things/web, vite) into the assets module the CLI serves it from"
+description = "Build the dashboard (@things/dashboard, vite) into the assets module the CLI and the Worker serve it from"
 run = """
 #!/usr/bin/env bash
-# Builds packages/web into packages/web/dist/assets.js, the @things/web/assets
-# module: each built file's bytes by its path. The CLI serves the dashboard
-# from it at / and /<project>/ (packages/cli/src/dashboardAssets.ts), from
-# source after a server restart, and a compiled things carries it.
+# Builds packages/dashboard into packages/dashboard/dist/assets.js, the
+# @things/dashboard/assets module: each built file's bytes by its path. The
+# CLI serves the dashboard from it at / and /<project>/
+# (packages/cli/src/dashboardAssets.ts), from source after a server restart,
+# and a compiled things carries it.
 set -euo pipefail
-pnpm --filter @things/web run build
+pnpm --filter @things/dashboard run build
 """
 
 [tasks.web-dev]
-description = "The dashboard iteration loop: vite (HMR on packages/web/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719). Use this for any work on packages/web/src."
+description = "The dashboard iteration loop: vite (HMR on packages/dashboard/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719, or THINGS_WEB_PORT). Use this for any work on packages/dashboard/src."
 run = "./scripts/web-dev"
 
 [tasks.web-live]
@@ -104,16 +105,16 @@ THINGS_TEST_SERVER="$out/$target/things" mise run test:mcp
 """
 
 [tasks.web-test]
-description = "Run the web dashboard's unit and component tests (packages/web, on its own vitest 4)"
-run = "pnpm --filter @things/web run test"
+description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard, vitest with @effect/vitest)"
+run = "pnpm --filter @things/dashboard run test"
 
 [tasks."test:mcp"]
 description = "Typecheck and run the black-box MCP suite on fresh temporary stores, against the TS server from source or the compiled things THINGS_TEST_SERVER names"
 run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
-description = "Run the vitest suites of the TS packages (packages/*), except the web dashboard's and the Worker's, which web-test and test:worker run"
-run = "pnpm --filter './packages/*' --filter '!@things/web' --filter '!@things/worker' run test"
+description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
+run = "pnpm --filter './packages/*' --filter '!@things/dashboard' --filter '!@things/worker' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -152,7 +153,7 @@ depends = ["web-build"]
 run = "./scripts/worker-demo"
 
 [tasks.test]
-description = "Run all tests: the TS packages, the workerd tests, the Worker, the web frontend, and the MCP suite against both hosts"
+description = "Run all tests: the TS packages, the workerd tests, the Worker, the dashboard, and the MCP suite against both hosts"
 depends = ["test:packages", "test:workerd", "test:worker", "web-test", "test:mcp", "test:mcp:hosted"]
 
 [tasks.typecheck]

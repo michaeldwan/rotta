@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The dashboard's iteration loop, behind `mise run web-dev`. Runs the two halves
 # a dev session needs as one foreground command: a vite dev server for
-# packages/web/src
+# packages/dashboard/src
 # (HMR, so an edit lands in the browser with no rebuild) in front of this
 # worktree's TS server (`things serve`, from source) on the dev store,
 # storage/dev — the server `mise run serve-dev` runs. Ctrl-C stops both.
@@ -13,13 +13,14 @@
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
-# serve-dev's port, and the one packages/web/vite.config.ts proxies to by default.
+package="packages/dashboard"
+# serve-dev's port, and the one packages/dashboard/vite.config.ts proxies to by default.
 # Exporting it keeps the server and the proxy agreeing when the caller overrides it.
 port="${THINGS_WEB_PORT:-7719}"
 export THINGS_WEB_PORT="$port"
-# Vite's own default. Pinned here (and with --strictPort below) so a second
-# session fails on the busy port instead of drifting to 5174 and leaving two
-# dashboards up, one of them pointed at a server this run is about to stop.
+# Vite's own default. Pinned here (and with --strictPort below) so a second session fails on the busy port instead of
+# drifting to 5174 and leaving two dashboards up, one of them pointed at a
+# server this run is about to stop.
 ui_port=5173
 store="$root/storage/dev"
 lock="$store/server.lock"
@@ -126,8 +127,8 @@ if [[ -z "$up" ]]; then
 fi
 
 echo "web-dev: server on http://127.0.0.1:$port (dev store), pid $api_pid" >&2
-echo "web-dev: starting vite — edit packages/web/src and the browser updates; no rebuild, no restart" >&2
-cd "$root/packages/web"
+echo "web-dev: starting vite — edit $package/src and the browser updates; no rebuild, no restart" >&2
+cd "$root/$package"
 # --open so one command lands you in the browser. Vite runs in the foreground,
 # so Ctrl-C here also fires the trap above. `pnpm exec` rather than `pnpm run dev
 # --`, which forwards the `--` to vite as an argument.

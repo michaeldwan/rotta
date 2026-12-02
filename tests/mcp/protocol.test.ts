@@ -332,7 +332,7 @@ describe("MCP protocols", () => {
     }
   });
 
-  test("unsupported protocol versions and a missing version header are refused", async () => {
+  test("unsupported protocol versions and a sessionless request without a version header are refused", async () => {
     const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list", params: {} });
     const status = async (response: Response) => {
       await response.text();
@@ -372,10 +372,12 @@ describe("MCP protocols", () => {
 
     expect(await status(await send(list(2))), "no version header").toBe(400);
     const session = await initializeLegacy({ name: "pi", version: "refusals" });
+    // A session's request without the header is read as the version its
+    // initialize negotiated, as the spec allows.
     expect(
       await status(await send(list(3), { "Mcp-Session-Id": session })),
       "a session without the version header",
-    ).toBe(400);
+    ).toBe(200);
     expect(
       await status(
         await send(list(4), {

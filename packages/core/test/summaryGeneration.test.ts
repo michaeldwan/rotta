@@ -2,7 +2,7 @@ import { assert, describe } from "@effect/vitest";
 import { Clock, Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { writeStatus } from "../src/dashboard/index.ts";
+import { closeThings } from "../src/dashboard/index.ts";
 import {
   summaryMaxRetryDelay,
   summaryRetryDelay,
@@ -394,18 +394,18 @@ describe("the CommitListener", () => {
       assert.strictEqual(yield* commits(run("show", { ids: [thing.id] })), 0);
     }));
 
-  test("is told of a dashboard status write", () =>
+  test("is told of a dashboard write", () =>
     Effect.gen(function* () {
       const thing = yield* create("a note");
       assert.strictEqual(
         yield* commits(
-          writeStatus(String(thing.id), { from: "open", status: "done", message: "m" }),
+          closeThings({ things: [{ id: thing.id, from: "open" }], status: "done", message: "m" }),
         ),
         1,
       );
       assert.strictEqual(
         yield* commits(
-          writeStatus(String(thing.id), { from: "open", status: "done", message: "m" }),
+          closeThings({ things: [{ id: thing.id, from: "open" }], status: "done", message: "m" }),
         ),
         0,
       );

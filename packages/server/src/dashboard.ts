@@ -1,21 +1,44 @@
-// The dashboard: the SPA built from packages/web and the JSON API it reads. A project's
+// The dashboard: the SPA built from packages/dashboard and the JSON API it reads. A project's
 // paths are its name, then `-` before what's in it; `-` and `_` are never a
 // segment of a name (project.ts), so neither can be read as one.
 //
 //   GET  /                                 the SPA: the project list
 //   GET  /_/projects                       ProjectsResponse: the directory's
-//                                          projects, with their aliases
+//                                          projects, with their aliases, and
+//                                          each one's counts (needs you,
+//                                          claimed, ready, inbox) and last
+//                                          change
 //   GET  /_/assets/*                       the SPA's built assets
-//   GET  /<project>/                       the SPA: the project's forest
+//   GET  /<project>/                       the SPA: the project's page
 //   GET  /<project>/-/<id>                 the SPA, focused on a thing; an
 //                                          imported thing's old id, or a unique
 //                                          prefix of it, redirects to its
 //                                          integer id
-//   GET  /<project>/-/api/forest           Forest
-//   GET  /<project>/-/api/things/<id>      Thing, with its detail
-//   POST /<project>/-/api/things/<id>/status
-//                                          StatusWriteRequest → StatusWriteResponse,
-//                                          409 conflict on a stale `from`
+//   GET  /<project>/-/api/things           ThingList: every live thing, open
+//                                          and closed, as a list row, outline
+//                                          or graph draws it: its own frontier,
+//                                          reasons and claim, parents, goal
+//                                          counts, other edges as ids, and an
+//                                          open thing's summary; no body,
+//                                          properties, goal text or comments
+//   GET  /<project>/-/api/things/<id>      Thing, with its detail: body,
+//                                          comments, ancestors, summary, and
+//                                          goals with their stamps
+//   POST /<project>/-/api/things           CreateRequest → WriteResult
+//   POST /<project>/-/api/move             MoveRequest → BatchWriteResponse
+//   POST /<project>/-/api/make-task        MakeTaskRequest → BatchWriteResponse
+//   POST /<project>/-/api/close            CloseRequest → BatchWriteResponse;
+//                                          closing a plan takes its open
+//                                          notes out of it, to the inbox
+//   POST /<project>/-/api/reopen           ReopenRequest → BatchWriteResponse
+//   POST /<project>/-/api/things/<id>/approve
+//                                          ApproveRequest → ApproveResponse
+//   POST /<project>/-/api/things/<id>/comments
+//                                          CommentRequest → Comment
+//   POST /<project>/-/api/things/<id>/release
+//                                          ReleaseRequest (`{}`) →
+//                                          ReleaseResponse; records the
+//                                          release as a comment
 //   GET  /<project>/-/api/search?q=        SearchResponse
 //   GET  /<project>/-/api/version          VersionResponse
 //   GET  /<project>/-/api/meta             Meta
@@ -27,8 +50,17 @@
 // <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
 // project's alias redirects (307) to the same path under the project's own
 // name. A project with no database has no paths: the dashboard creates none. The
-// shapes are the core's (`@things/core/dashboard`). A failure answers
-// `{error, code, detail?}`, with the HTTP status the code implies.
+// shapes are the core's (`@things/core/dashboard`), and responses are encoded
+// strictly: a field the schema doesn't name fails the response rather than
+// being dropped.
+//
+// Every write is recorded with agent `web` and the request's user when the
+// host's Identity names one. A write over things the client has seen sends
+// the status it saw for each as `from`, and is refused with a 409 `conflict`,
+// writing nothing, when one no longer has it. A batch is all or nothing. A
+// failure answers ApiError, `{error, code, detail?}`, with the HTTP status the
+// code implies; a refusal from the core carries the code and message its MCP
+// tool gives.
 import { Caller, type IdCounter } from "@things/core";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as Dashboard from "@things/core/dashboard";
@@ -41,8 +73,9 @@ import { Store } from "./Store.ts";
 import { notifyingDatabase } from "./summaries.ts";
 
 /**
- * The SPA's build, which the host provides: the Node host serves `@things/web/assets`.
- * Without it the API still serves and the pages answer 503.
+ * The SPA's build, which the host provides: the Node host and the Worker
+ * serve `@things/dashboard/assets`. Without it the API still serves and the
+ * pages answer 503.
  */
 export class DashboardAssets extends Context.Service<
   DashboardAssets,
@@ -70,6 +103,10 @@ export const httpStatusFor = (code: string): number => {
     case "empty_update":
       return 400;
     case "conflict":
+    case "claim_held":
+    case "cycle":
+    case "duplicate_edge":
+    case "foreign_note_parent":
     case "open_descendants":
     case "unachieved_goals":
     case "task_parent_required":
@@ -109,25 +146,23 @@ const internal = (cause: Cause.Cause<unknown>) => {
 };
 
 const json = <A, I>(schema: Schema.Codec<A, I>) => {
-  const encode = HttpServerResponse.schemaJson(schema);
+  const encode = HttpServerResponse.schemaJson(schema, { onExcessProperty: "error" });
   return (value: A) =>
     encode(value, { headers: { "cache-control": "no-store" } }).pipe(Effect.orDie);
 };
 
-/** A status write's body is a few short fields; 64 KiB is generous. */
-const maxStatusBody = 64 * 1024;
+/** A write's body is a few short fields, or a batch of ids; 64 KiB is generous. */
+const maxWriteBody = 64 * 1024;
 
-const decodeStatusWrite = Schema.decodeUnknownEffect(Dashboard.StatusWriteRequest);
-
-/** Reads a status write's body: too large, not JSON, and not a StatusWriteRequest are each refused. */
-const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
+/** Reads a write's body: too large, not JSON, and not a `schema` are each refused. */
+const readBody = <A, I>(request: HttpServerRequest.HttpServerRequest, schema: Schema.Codec<A, I>) =>
   Effect.gen(function* () {
     const tooLarge: Refusal = {
-      message: `request body too large: the limit is ${maxStatusBody} bytes`,
+      message: `request body too large: the limit is ${maxWriteBody} bytes`,
       code: "too_large",
-      detail: { limit: maxStatusBody },
+      detail: { limit: maxWriteBody },
     };
-    if (Number(request.headers["content-length"] ?? 0) > maxStatusBody) {
+    if (Number(request.headers["content-length"] ?? 0) > maxWriteBody) {
       return yield* Effect.fail(tooLarge);
     }
     const text = yield* request.text.pipe(
@@ -137,7 +172,7 @@ const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
         detail: {},
       })),
     );
-    if (new TextEncoder().encode(text).length > maxStatusBody) return yield* Effect.fail(tooLarge);
+    if (new TextEncoder().encode(text).length > maxWriteBody) return yield* Effect.fail(tooLarge);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -148,7 +183,10 @@ const readStatusBody = (request: HttpServerRequest.HttpServerRequest) =>
         detail: {},
       });
     }
-    return yield* decodeStatusWrite(parsed, { onExcessProperty: "error", errors: "all" }).pipe(
+    return yield* Schema.decodeUnknownEffect(schema)(parsed, {
+      onExcessProperty: "error",
+      errors: "all",
+    }).pipe(
       Effect.mapError((error): Refusal => ({
         message: error.message,
         code: "validation",
@@ -174,6 +212,9 @@ export const addDashboard = (options: {
   readonly store?: { readonly path: string; readonly live: boolean } | undefined;
   readonly dataVersion?: ((project: string) => Effect.Effect<number>) | undefined;
   readonly changes?: Dashboard.Meta["changes"] | undefined;
+  readonly projectActivity?:
+    | ((project: string) => Effect.Effect<Dashboard.ProjectActivity | undefined, unknown>)
+    | undefined;
 }) =>
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
@@ -267,6 +308,31 @@ export const addDashboard = (options: {
         });
       });
 
+    /**
+     * Runs a write: reads its body as `request`, runs `run` as agent `web` and
+     * the request's user, and encodes its result as `response`.
+     */
+    const write = <Req, ReqI, Res, ResI>(
+      project: string,
+      request: HttpServerRequest.HttpServerRequest,
+      requestSchema: Schema.Codec<Req, ReqI>,
+      responseSchema: Schema.Codec<Res, ResI>,
+      run: (body: Req) => Effect.Effect<Res, Dashboard.WriteError, Dashboard.WriteServices>,
+    ) =>
+      withDatabase(
+        project,
+        Effect.gen(function* () {
+          const body = yield* readBody(request, requestSchema);
+          const user = yield* identity.user(request);
+          const result = yield* run(body).pipe(
+            Effect.provideService(Caller, {
+              actor: { agent: "web", ...(user === undefined ? {} : { user }) },
+            }),
+          );
+          return yield* json(responseSchema)(result);
+        }),
+      );
+
     /** A project's API: `route` is the path's segments after `/-/api/`. */
     const api = (
       project: string,
@@ -276,8 +342,11 @@ export const addDashboard = (options: {
       const [first, id, last, ...extra] = route;
       if (request.method === "GET" && route.length === 1) {
         switch (first) {
-          case "forest":
-            return withDatabase(project, Effect.flatMap(Dashboard.forest, json(Dashboard.Forest)));
+          case "things":
+            return withDatabase(
+              project,
+              Effect.flatMap(Dashboard.thingList, json(Dashboard.ThingList)),
+            );
           case "search":
             return withDatabase(
               project,
@@ -297,10 +366,49 @@ export const addDashboard = (options: {
           case "meta":
             return json(Dashboard.Meta)({
               project,
-              ...Dashboard.vocabulary,
               store: storeInfo,
               changes: options.changes ?? "poll",
             });
+        }
+      }
+      if (request.method === "POST" && route.length === 1) {
+        switch (first) {
+          case "things":
+            return write(project, request, Dashboard.CreateRequest, Dashboard.WriteResult, (body) =>
+              Dashboard.createFromDashboard(body),
+            );
+          case "move":
+            return write(
+              project,
+              request,
+              Dashboard.MoveRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.moveThings,
+            );
+          case "make-task":
+            return write(
+              project,
+              request,
+              Dashboard.MakeTaskRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.makeTasks,
+            );
+          case "close":
+            return write(
+              project,
+              request,
+              Dashboard.CloseRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.closeThings,
+            );
+          case "reopen":
+            return write(
+              project,
+              request,
+              Dashboard.ReopenRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.reopenThings,
+            );
         }
       }
       if (first === "things" && id !== undefined && extra.length === 0) {
@@ -310,19 +418,29 @@ export const addDashboard = (options: {
             Effect.flatMap(Dashboard.thingDetail(id), json(Dashboard.Thing)),
           );
         }
-        if (request.method === "POST" && last === "status") {
-          return withDatabase(
-            project,
-            Effect.gen(function* () {
-              const body = yield* readStatusBody(request);
-              // A dashboard write's actor is its user alone.
-              const user = yield* identity.user(request);
-              const result = yield* Dashboard.writeStatus(id, body).pipe(
-                Effect.provideService(Caller, { actor: user === undefined ? {} : { user } }),
+        if (request.method === "POST") {
+          switch (last) {
+            case "approve":
+              return write(
+                project,
+                request,
+                Dashboard.ApproveRequest,
+                Dashboard.ApproveResponse,
+                (body) => Dashboard.approveGoals(id, body),
               );
-              return yield* json(Dashboard.StatusWriteResponse)(result);
-            }),
-          );
+            case "comments":
+              return write(project, request, Dashboard.CommentRequest, Dashboard.Comment, (body) =>
+                Dashboard.addComment(id, body),
+              );
+            case "release":
+              return write(
+                project,
+                request,
+                Dashboard.ReleaseRequest,
+                Dashboard.ReleaseResponse,
+                () => Dashboard.releaseClaim(id),
+              );
+          }
         }
       }
       return Effect.succeed(noRoute(request, "API route"));
@@ -354,6 +472,27 @@ export const addDashboard = (options: {
     yield* router.add("GET", "/_/assets/*", (request) =>
       page(new URL(request.url, "http://x").pathname.slice(1)),
     );
+    /**
+     * A project's counts and last change, read on its shared connection
+     * unless the host reads them itself; `undefined` when they can't be read,
+     * such as from a database a newer build migrated.
+     */
+    const activity = (project: string) =>
+      (
+        options.projectActivity?.(project) ??
+        Effect.scoped(
+          Effect.flatMap(store.connection(project), (database) =>
+            Effect.provideContext(Dashboard.projectActivity, database),
+          ),
+        )
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`project ${project}: counts not read`, cause).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+
     yield* router.add(
       "GET",
       "/_/projects",
@@ -362,11 +501,17 @@ export const addDashboard = (options: {
         const projects = yield* store.directory.listProjects;
         // A registration can outlive its database (a crash before the first
         // write's file, a file deleted by hand); listing it would link to a 404.
-        return yield* json(Dashboard.ProjectsResponse)({
-          projects: projects
-            .filter(({ name }) => databases.has(name))
-            .map(({ name, aliases }) => ({ project: name, aliases })),
-        });
+        const listed = yield* Effect.forEach(
+          projects.filter(({ name }) => databases.has(name)),
+          ({ name, aliases }) =>
+            Effect.map(activity(name), (read) => ({
+              project: name,
+              aliases,
+              ...(read === undefined ? {} : read),
+            })),
+          { concurrency: 8 },
+        );
+        return yield* json(Dashboard.ProjectsResponse)({ projects: listed });
       }).pipe(Effect.catchCause(internal)),
     );
     yield* router.add("*", "/*", projectRoutes);

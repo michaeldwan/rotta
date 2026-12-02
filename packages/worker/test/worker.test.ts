@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   changesOf,
   listed,
+  listedWhole,
   onDirectory,
   openChanges,
   request,
@@ -68,10 +69,29 @@ describe("projects", () => {
     expect((await request("GET", "/fresh/", alex)).status).toBe(200);
   });
 
+  it("lists each project's counts and last change, read from its own object", async () => {
+    await toolResult(
+      await tool(alex, "counted", "create", { title: "a goalless plan", type: "plan" }),
+    );
+    await toolResult(await tool(alex, "counted", "create", { title: "an inbox note" }));
+    const entry = (await listedWhole(alex)).find((project) => project.project === "counted");
+    expect(entry?.counts).toEqual({ needs_you: 1, claimed: 0, ready: 0, inbox: 1 });
+    expect(entry?.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    const list = await request("GET", "/counted/-/api/things", alex);
+    expect(list.status, await list.clone().text()).toBe(200);
+    const { things } = (await list.json()) as {
+      things: Array<{ title: string; frontier: string }>;
+    };
+    expect(things.map((thing) => [thing.title, thing.frontier])).toEqual([
+      ["a goalless plan", "blocked"],
+      ["an inbox note", "open"],
+    ]);
+  });
+
   it("serves a slash-named project at its path", async () => {
     await toolResult(await tool(alex, "team/app", "create", { title: "in app" }));
-    const forest = await request("GET", "/team/app/-/api/forest", alex);
-    expect(forest.status, await forest.clone().text()).toBe(200);
+    const list = await request("GET", "/team/app/-/api/things", alex);
+    expect(list.status, await list.clone().text()).toBe(200);
   });
 
   it("reaches a project by an alias or by its name in another case, by its own name", async () => {
@@ -138,7 +158,7 @@ describe("projects", () => {
 });
 
 describe("the dashboard", () => {
-  it("records a status change as the signed-in person, and moves the data version", async () => {
+  it("records a close as the signed-in person, and moves the data version", async () => {
     const version = async () =>
       (
         (await (await request("GET", "/things/-/api/version", alex)).json()) as {
@@ -149,13 +169,15 @@ describe("the dashboard", () => {
       await tool(alex, "things", "create", { title: "dashboard target" }),
     );
     const before = await version();
-    const response = await request("POST", `/things/-/api/things/${thing.id}/status`, alex, {
-      from: "open",
+    const response = await request("POST", "/things/-/api/close", alex, {
+      things: [{ id: thing.id, from: "open" }],
       status: "canceled",
       message: "not needed",
     });
     expect(response.status, await response.clone().text()).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "canceled", updated_by: { user: alex } });
+    expect(await response.json()).toMatchObject({
+      items: [{ status: "canceled", updated_by: { user: alex } }],
+    });
     expect(await version()).not.toBe(before);
   });
 
@@ -180,20 +202,29 @@ describe("the dashboard", () => {
     expect(shown.items[0]!.created_by).toEqual({ user: alex, agent: "claude-code" });
     const response = await request(
       "POST",
-      `/things/-/api/things/${thing.id}/status`,
+      "/things/-/api/close",
       alex,
-      { from: "open", status: "canceled", message: "forged" },
+      { things: [{ id: thing.id, from: "open" }], status: "canceled", message: "forged" },
       { "x-things-user": robin },
     );
-    expect(await response.json()).toMatchObject({ updated_by: { user: alex } });
+    expect(await response.json()).toMatchObject({ items: [{ updated_by: { user: alex } }] });
   });
 
-  it("serves the shell and the project's forest", async () => {
+  it("serves a browser's load of /mcp as the page of a project named mcp", async () => {
+    await toolResult(await tool(alex, "mcp", "create", { title: "in mcp" }));
+    const page = await request("GET", "/mcp", alex, undefined, {
+      accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+    });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+  });
+
+  it("serves the shell and the project's list", async () => {
     const shell = await request("GET", "/things/", alex);
     expect(shell.status).toBe(200);
     expect(shell.headers.get("content-type")).toContain("text/html");
-    const forest = await request("GET", "/things/-/api/forest", alex);
-    expect(forest.status).toBe(200);
+    const list = await request("GET", "/things/-/api/things", alex);
+    expect(list.status).toBe(200);
   });
 });
 
@@ -211,12 +242,12 @@ describe("the dashboard's changes", () => {
     );
     const second = await changes.next();
     expect(second).toBeGreaterThan(first);
-    const status = await request("POST", `/things/-/api/things/${thing.id}/status`, alex, {
-      from: "open",
+    const closed = await request("POST", "/things/-/api/close", alex, {
+      things: [{ id: thing.id, from: "open" }],
       status: "canceled",
       message: "seen",
     });
-    expect(status.status).toBe(200);
+    expect(closed.status).toBe(200);
     expect(await changes.next()).toBeGreaterThan(second);
     changes.socket.close(1000);
   });

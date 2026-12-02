@@ -26,7 +26,7 @@ cp ../things/examples/cloudflare/* .
 
 - In `package.json`, set the deployment's package name, keep it private, and change `@things/worker` to `link:../things/packages/worker` for this layout. Adjust the path for other layouts. `file:` copies the package without its workspace dependencies and catalog. Keep the example's `cf` and `wrangler` versions and `pnpm-workspace.yaml`.
 - In `things.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. Things' config disables preview URLs and disables workers.dev when you specify a custom domain.
-- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard and embeds prime from the linked checkout during the build.
+- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard (`packages/dashboard`) and embeds prime from the linked checkout during the build.
 
 Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development.
 
