@@ -27,6 +27,11 @@ deployment repo.
   name, SQLite Durable Object classes and `BACKUPS` binding so the update
   keeps the existing database and recovery data.
 
+To choose a Workers AI summary model, set `summaryModel` in the deployment's
+[worker options](../examples/cloudflare/things.ts). Omit it to use the
+[built-in default](../packages/worker/src/config.ts). The selected model must return
+chat completions with text at `choices[0].message.content`.
+
 ## Connect
 
 Open `https://<hostname>/` and sign in through Access. Project pages live at

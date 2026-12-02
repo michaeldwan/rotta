@@ -15,6 +15,8 @@ const options: WorkerOptions = {
   config: { models: { standard: "example-model" }, hooks: { after_task: "example-hook" } },
 };
 
+const customSummaryModel = "@cf/google/gemma-4-26b-a4b-it";
+
 it("builds the linked checkout before declaring a Worker with the existing data and restore exports", async () => {
   const config = await thingsWorker(
     options,
@@ -46,6 +48,17 @@ it("builds the linked checkout before declaring a Worker with the existing data 
   });
 });
 
+it.each(["deploy", "dev-ai"])("binds the configured summary model in %s mode", async (mode) => {
+  const config = await thingsWorker(
+    { ...options, summaryModel: customSummaryModel },
+    "./worker.ts",
+  )({ mode, isPreview: false });
+  expect(config.env).toMatchObject({
+    AI: { type: "ai" },
+    SUMMARY_MODEL: { type: "text", value: customSummaryModel },
+  });
+});
+
 it("requires an explicit mode before invoking the build", async () => {
   await expect(
     thingsWorker(options, "./worker.ts")({ mode: undefined, isPreview: false }),
@@ -53,10 +66,27 @@ it("requires an explicit mode before invoking the build", async () => {
   expect(buildHost).not.toHaveBeenCalled();
 });
 
+it.each(["", " \t "])(
+  "rejects a blank summary model (%j) before building",
+  async (summaryModel) => {
+    await expect(
+      thingsWorker(
+        { ...options, summaryModel },
+        "./worker.ts",
+      )({ mode: "deploy", isPreview: false }),
+    ).rejects.toThrow("summaryModel must be a non-empty Workers AI model ID");
+    expect(buildHost).not.toHaveBeenCalled();
+  },
+);
+
 it("keeps a custom domain and account-backed AI out of local development", async () => {
-  const config = await thingsWorker(options, "./worker.ts")({ mode: "dev", isPreview: false });
+  const config = await thingsWorker(
+    { ...options, summaryModel: customSummaryModel },
+    "./worker.ts",
+  )({ mode: "dev", isPreview: false });
   expect(config.domains).toEqual([]);
   expect(config.env).not.toHaveProperty("AI");
+  expect(config.env).not.toHaveProperty("SUMMARY_MODEL");
   expect(config.env).not.toHaveProperty("THINGS_DEV_EMAIL");
 });
 

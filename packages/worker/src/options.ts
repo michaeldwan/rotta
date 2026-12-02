@@ -12,5 +12,7 @@ export interface WorkerOptions {
   /** Omit to use the Worker's workers.dev hostname. */
   readonly domain?: string;
   readonly auth: AuthMiddleware<WorkerAuthContext, Readonly<NonNullable<WorkerConfig["env"]>>>;
+  /** Workers AI model ID for summaries. Omit to use the built-in default. */
+  readonly summaryModel?: string;
   readonly config?: Pick<ConfigFile, "models" | "hooks" | "harness">;
 }
