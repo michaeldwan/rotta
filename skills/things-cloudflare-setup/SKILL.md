@@ -84,10 +84,10 @@ Set `origin` to `https://<hostname>` and use signed-out requests without followi
 ```sh
 curl -sS -D - -o /dev/null -H 'Accept: text/html' "$origin/"
 curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/"
-curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/mcp"
+curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$origin/mcp"
 ```
 
-The browser request returns a 302 to Access login. Both JSON requests return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients or copying projects.
+The browser request returns a 302 to Access login. The root JSON request and the MCP request return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Keep `text/event-stream` in the MCP request's `Accept` header so Access handles it as Streamable HTTP. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients or copying projects.
 
 Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to compare the reported commit with the linked checkout. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
 
