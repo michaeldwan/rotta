@@ -12,11 +12,15 @@ export const thingsBindings = (options: WorkerOptions, { ai = true } = {}) => {
   if (options.auth.bindings && "THINGS_DEV_EMAIL" in options.auth.bindings) {
     throw new Error("THINGS_DEV_EMAIL is reserved for local development");
   }
+  const selectedModel = options.summaryModel?.trim() ?? summaryModel;
+  if (ai && selectedModel === "") {
+    throw new Error("summaryModel must be a non-empty Workers AI model ID");
+  }
   return {
     ...options.auth.bindings,
     BACKUPS: backupBinding(),
     THINGS_CONFIG: bindings.text(JSON.stringify(options.config ?? {})),
-    ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(summaryModel) } : {}),
+    ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(selectedModel) } : {}),
   };
 };
 
