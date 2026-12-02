@@ -19,6 +19,7 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@things/core": "workspace:*",
+    "@things/dashboard": "workspace:*",
     "@things/server": "workspace:*",
     "@things/web": "workspace:*",
     "effect": "catalog:"

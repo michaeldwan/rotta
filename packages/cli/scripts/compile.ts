@@ -11,7 +11,8 @@
 //   things-<version>-<os>-<arch>.tar.gz         that executable alone
 //   things-<version>-<os>-<arch>.tar.gz.sha256  `<sha256>  <tarball name>`
 //
-// The executable carries the dashboard, the MCP prime text, the version and
+// The executable carries the dashboard (the Effect UI one with
+// THINGS_DASHBOARD=effect), the MCP prime text, the version and
 // its environment (scripts/embed.ts, src/environment.ts), and bun's SQLite
 // client (src/ProjectDatabase.ts). <version> is the release tag's on a clean
 // tree at a release tag's exact commit, and a release build is production;
@@ -81,8 +82,17 @@ if (process.platform !== "darwin" && chosen.some((target) => target.startsWith("
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const out = resolve(values.out ?? join(root, "dist", "release"));
-const webAssets = fileURLToPath(new URL("../../web/dist/assets.js", import.meta.url));
-if (!existsSync(webAssets)) fail(`${webAssets} doesn't exist; run mise run web-build`);
+// THINGS_DASHBOARD=effect compiles in the Effect UI dashboard in place of the
+// Solid one, as it chooses for `things serve` from source (src/dashboardAssets.ts).
+const effectDashboard = process.env["THINGS_DASHBOARD"]?.trim() === "effect";
+const dashboardAssets = fileURLToPath(
+  new URL(`../../${effectDashboard ? "dashboard" : "web"}/dist/assets.js`, import.meta.url),
+);
+if (!existsSync(dashboardAssets)) {
+  fail(
+    `${dashboardAssets} doesn't exist; run mise run ${effectDashboard ? "dashboard-build" : "web-build"}`,
+  );
+}
 
 const build = describeBuild(root, { release: true });
 const label = build.release ?? `dev-${build.commit}`;
@@ -111,7 +121,7 @@ for (const target of chosen) {
     bytecode: true,
     // scripts/install-cli identifies standalone builds by this marker.
     banner: "// things standalone executable",
-    plugins: embedPlugins({ webAssets, build, environment }),
+    plugins: embedPlugins({ dashboardAssets, build, environment }),
   });
   if (!result.success) {
     for (const log of result.logs) console.error(log);

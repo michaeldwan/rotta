@@ -8,16 +8,17 @@ packages:
   - packages/server
   - packages/cli
   - packages/web
+  - packages/dashboard
   - packages/worker
 # Effect packages must all be on the same exact version; packages depend on
 # them as "catalog:" so the version is set only here.
 catalog:
-  effect: 4.0.0
-  '@effect/platform-node': 4.0.0
-  '@effect/sql-sqlite-bun': 4.0.0
-  '@effect/sql-sqlite-do': 4.0.0
-  '@effect/sql-sqlite-node': 4.0.0
-  '@effect/vitest': 4.0.0
+  effect: 4.1.6
+  '@effect/platform-node': 4.1.6
+  '@effect/sql-sqlite-bun': 4.1.6
+  '@effect/sql-sqlite-do': 4.1.6
+  '@effect/sql-sqlite-node': 4.1.6
+  '@effect/vitest': 4.1.6
 allowBuilds:
   '@google/genai': true
   esbuild: true

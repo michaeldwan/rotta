@@ -1,8 +1,9 @@
 # Compiled executables and release tarballs.
 /dist/
 
-# The web dashboard's build (vite) and the assets module written from it.
+# The dashboards' builds (vite) and the assets modules written from them.
 /packages/web/dist/
+/packages/dashboard/dist/
 
 # Editor
 .idea/

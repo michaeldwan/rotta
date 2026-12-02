@@ -1,0 +1,47 @@
+/* Placeholder styles for the skeleton. The app shell (styles, tokens, light
+   and dark) replaces this file. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aliases {
+  color: GrayText;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.4);
+}
+
+.dialog-viewport {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.dialog-popup {
+  max-width: 24rem;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+}

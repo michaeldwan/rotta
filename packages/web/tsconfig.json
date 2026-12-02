@@ -17,5 +17,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "scripts", "vite.config.ts", "assets.d.ts"]
+  "include": ["src", "vite.config.ts", "assets.d.ts"]
 }
