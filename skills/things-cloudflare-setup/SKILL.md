@@ -1,13 +1,13 @@
 ---
 name: things-cloudflare-setup
-description: Set up or redeploy a things server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, linking a things checkout, configuring Access and Managed OAuth, connecting agents, or pushing a local project to that deployment.
+description: Set up or redeploy a things server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, linking a things checkout, configuring Access and Managed OAuth, or connecting agents.
 ---
 
 # Deploy things on Cloudflare
 
 Use [the linked Cloudflare example](../../examples/cloudflare/) for the deployment files. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. Things records their lowercased Access email as the author.
 
-Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Get separate approval before every push, naming the source store and project, destination and any replacement. Have the human complete interactive sign-ins.
+Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Have the human complete interactive sign-ins.
 
 ## Prepare a separate repo
 
@@ -87,7 +87,7 @@ curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/"
 curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$origin/mcp"
 ```
 
-The browser request returns a 302 to Access login. The root JSON request and the MCP request return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Keep `text/event-stream` in the MCP request's `Accept` header so Access handles it as Streamable HTTP. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients or copying projects.
+The browser request returns a 302 to Access login. The root JSON request and the MCP request return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Keep `text/event-stream` in the MCP request's `Accept` header so Access handles it as Streamable HTTP. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients.
 
 Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to compare the reported commit with the linked checkout. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
 
@@ -100,16 +100,6 @@ Start each agent from the repo whose project it should see. Use the full `https:
 - **Codex.** For a persistent change, run `THINGS_MCP_URL=https://<hostname>/mcp /absolute/path/to/things/scripts/install-codex /absolute/path/to/things`. This replaces the existing `things` MCP entry in the user's Codex config, so get approval before repointing a user's existing setup. If the integration is already installed, use `-c 'mcp_servers.things.url="https://<hostname>/mcp"'` on both login and launch for a temporary override. Use `codex mcp login things` for OAuth. The project header comes from the session repo's `git config things.project <project>` or its `origin` repo name. Codex reads the URL from its config and skips `THINGS_PROJECT`.
 
 Use `prime` to confirm the client resolved the expected project. Connecting and reading leave the project list alone. A project's first write creates it.
-
-## Push a local project
-
-Run the CLI from the linked things checkout with `bin/things-dev`, so its migrations match the deployed build. After approval, run this from a machine where the human can finish browser sign-in. Use the base HTTPS URL.
-
-```sh
-bin/things-dev push "$project" "$origin" --dir "$store"
-```
-
-This copies all project rows and their history from a fresh backup. Use `--as <name>` to choose a different destination. An occupied destination is refused by default. If the human explicitly approves `--replace`, the CLI saves the previous hosted rows locally and prints the backup path. Verify the destination project in the dashboard. Use a scratch store and a scratch project for a rehearsal.
 
 ## Redeploy and clean up
 
