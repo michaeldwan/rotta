@@ -27,20 +27,24 @@ const replace = (name: string, path: string, contents: string) => ({
 });
 
 /**
- * The plugins that build `webAssets`, the module `mise run web-build` writes,
- * the prime text read now, `build`'s version and `environment` into the CLI.
+ * The plugins that build `dashboardAssets`, the module `mise run web-build`
+ * or `mise run dashboard-build` writes, the prime text read now, `build`'s
+ * version and `environment` into the CLI.
  */
 export const embedPlugins = (options: {
-  readonly webAssets: string;
+  readonly dashboardAssets: string;
   readonly build: BuildVersion;
   readonly environment: Environment;
 }) => [
   {
-    // src/dashboardAssets.ts imports the dashboard's build, or goes without
-    // one when there is none; a build always carries it.
-    name: "web-assets",
+    // src/dashboardAssets.ts imports a dashboard's build, or goes without one
+    // when there is none; a build always carries the one it was given, for
+    // either import.
+    name: "dashboard-assets",
     setup: (build: PluginBuild) => {
-      build.onResolve({ filter: /^@things\/web\/assets$/ }, () => ({ path: options.webAssets }));
+      build.onResolve({ filter: /^@things\/(web|dashboard)\/assets$/ }, () => ({
+        path: options.dashboardAssets,
+      }));
     },
   },
   // src/primeFiles.ts reads prime/ from disk when it loads.

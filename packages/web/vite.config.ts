@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
-import { writeAssetsModule } from "./scripts/assetsModule.ts";
+import { writeAssetsModule } from "@things/dashboard/assets-module";
 
 // The build goes to dist/site, then into dist/assets.js, the module that
 // `@things/web/assets` names: each built file's bytes by its path. `things

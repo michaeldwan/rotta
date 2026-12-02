@@ -36,17 +36,19 @@ const olderThan = (found: string, minimum: string) => {
  * loading allowed, which bun's macOS build (the system SQLite) refuses, so
  * under bun every open would fail. Both are imported here, when the first
  * database opens, so neither runtime loads the other's module. Each client's
- * own WAL switch is off: `layerClient` sets WAL and checks it took.
+ * own WAL switch is off: `layerClient` sets WAL and checks it took. A file
+ * that can't be opened is a defect, as it was before the clients typed it as
+ * a `SqlError`.
  */
 export const layerSqlite = (filename: string, readonly = false, busyTimeout?: number) =>
   Layer.unwrap(
     Effect.promise((): Promise<Layer.Layer<SqlClient>> =>
       process.versions.bun !== undefined
         ? import("@effect/sql-sqlite-bun").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }),
+            Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout })),
           )
         : import("@effect/sql-sqlite-node").then(({ SqliteClient }) =>
-            SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }),
+            Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout })),
           ),
     ),
   );

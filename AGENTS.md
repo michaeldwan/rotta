@@ -43,8 +43,8 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
-depend on them as `catalog:`. The core, server and CLI tests use
-`@effect/vitest` on vitest 5. `packages/web` has its own vitest 4 suite, run by
+depend on them as `catalog:`. The core, server, CLI and Effect UI dashboard
+tests use `@effect/vitest` on vitest 5. `packages/web` has its own vitest 4 suite, run by
 `mise run web-test` rather than `test:packages`. `tests/workerd` and
 `packages/worker` (`mise run test:worker`) use vitest 4 for
 `@cloudflare/vitest-pool-workers` compatibility.
@@ -134,6 +134,12 @@ reuse a stale API. Don't replace this loop with manual rebuild/restart attempts.
 `mise run web-build` and `serve-dev` are for checking the built SPA; a server
 from source loads the build when it starts, so rebuilding takes a restart.
 
+**Editing `packages/dashboard/src`? Use `mise run dashboard-dev`.** The same loop
+for the Effect UI dashboard, with Vite on port 5175. Run one of the two loops in
+a worktree at a time: each restarts the dev-store server. `THINGS_DASHBOARD=effect`
+makes `serve-dev` serve its build (`mise run dashboard-build`) in place of the
+Solid one.
+
 **Judging layout or density? Use `mise run web-live` when authorized.** Vite on
 5174 shows this branch's frontend over the installed server already serving the
 live store. It reads `server.lock` and never starts, stops or replaces that server.
@@ -198,6 +204,10 @@ uses the dev MCP URL.
 - `packages/web/` (`@things/web`) -- SolidJS dashboard. Its build writes
   `dist/assets.js`, the `@things/web/assets` module of the built files, which
   the CLI serves from and a compiled things carries.
+- `packages/dashboard/` (`@things/dashboard`) -- the Effect UI dashboard that
+  replaces `packages/web`. Its build writes `@things/dashboard/assets` in the
+  same shape, which the CLI serves and compiles in with `THINGS_DASHBOARD=effect`.
+  Its README says how the Effect UI snapshot is pinned and moved.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only

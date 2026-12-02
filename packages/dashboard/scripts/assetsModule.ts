@@ -38,7 +38,7 @@ export const writeAssetsModule = (dir: string, out: string): void => {
         ? `  [${key}, base64(${JSON.stringify(bytes.toString("base64"))})],`
         : `  [${key}, text(${JSON.stringify(text)})],`;
     });
-  const module = `// The dashboard's build, written by packages/web/scripts/assetsModule.ts.
+  const module = `// The dashboard's build, written by packages/dashboard/scripts/assetsModule.ts.
 const encoder = new TextEncoder();
 const text = (value) => encoder.encode(value);
 const base64 = (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));

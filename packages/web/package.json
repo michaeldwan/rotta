@@ -6,8 +6,7 @@
     "./assets": {
       "types": "./assets.d.ts",
       "default": "./dist/assets.js"
-    },
-    "./assets-module": "./scripts/assetsModule.ts"
+    }
   },
   "scripts": {
     "dev": "vite",
@@ -26,6 +25,7 @@
   "devDependencies": {
     "@solidjs/testing-library": "^0.8.10",
     "@things/core": "workspace:*",
+    "@things/dashboard": "workspace:*",
     "@types/d3-selection": "^3.0.11",
     "@types/d3-zoom": "^3.0.8",
     "@types/node": "^26.1.2",

@@ -35,6 +35,7 @@ sources = [
   "packages/server/package.json",
   "packages/cli/package.json",
   "packages/web/package.json",
+  "packages/dashboard/package.json",
   "packages/worker/package.json",
 ]
 outputs = [
@@ -46,6 +47,7 @@ outputs = [
   "packages/server/node_modules/",
   "packages/cli/node_modules/",
   "packages/web/node_modules/",
+  "packages/dashboard/node_modules/",
   "packages/worker/node_modules/",
 ]
 run = "pnpm install"
@@ -63,6 +65,23 @@ set -euo pipefail
 pnpm --filter @things/web run build
 """
 
+[tasks.dashboard-build]
+description = "Build the Effect UI dashboard (@things/dashboard, vite) into its assets module; THINGS_DASHBOARD=effect serves or compiles it in place of the Solid one"
+run = """
+#!/usr/bin/env bash
+# Builds packages/dashboard into packages/dashboard/dist/assets.js, the
+# @things/dashboard/assets module, the same shape as @things/web/assets. The
+# CLI serves it in place of the Solid dashboard with THINGS_DASHBOARD=effect
+# (packages/cli/src/dashboardAssets.ts), and `THINGS_DASHBOARD=effect mise run
+# compile` builds it into the executable.
+set -euo pipefail
+pnpm --filter @things/dashboard run build
+"""
+
+[tasks.dashboard-dev]
+description = "The Effect UI dashboard's iteration loop: vite (HMR on packages/dashboard/src, port 5175) in front of this worktree's TS server on the dev store (storage/dev, port 7719, or THINGS_WEB_PORT), as web-dev does for the Solid one"
+run = "./scripts/web-dev packages/dashboard 5175"
+
 [tasks.web-dev]
 description = "The dashboard iteration loop: vite (HMR on packages/web/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719). Use this for any work on packages/web/src."
 run = "./scripts/web-dev"
@@ -77,8 +96,8 @@ depends = ["web-build"]
 run = "echo 'worktree ready — mise run serve-dev serves the TS CLI and dashboard'"
 
 [tasks.compile]
-description = "Compile the CLI with bun into standalone executables and release tarballs. Arguments: [--production] [--out <dir>] [<target>...], targets darwin-arm64, darwin-x64, linux-x64, linux-arm64 or all; default this machine's, into dist/release."
-depends = ["web-build"]
+description = "Compile the CLI with bun into standalone executables and release tarballs. Arguments: [--production] [--out <dir>] [<target>...], targets darwin-arm64, darwin-x64, linux-x64, linux-arm64 or all; default this machine's, into dist/release. THINGS_DASHBOARD=effect carries the Effect UI dashboard in place of the Solid one."
+depends = ["web-build", "dashboard-build"]
 run = """
 #!/usr/bin/env bash
 # For each target, <out>/<target>/things is the executable, and
@@ -112,7 +131,7 @@ description = "Typecheck and run the black-box MCP suite on fresh temporary stor
 run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
-description = "Run the vitest suites of the TS packages (packages/*), except the web dashboard's and the Worker's, which web-test and test:worker run"
+description = "Run the vitest suites of the TS packages (packages/*), the Effect UI dashboard's Stories, Scenes and Plays among them, except the web dashboard's and the Worker's, which web-test and test:worker run"
 run = "pnpm --filter './packages/*' --filter '!@things/web' --filter '!@things/worker' run test"
 
 [tasks."test:workerd"]
