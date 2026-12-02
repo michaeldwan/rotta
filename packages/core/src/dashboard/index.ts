@@ -10,7 +10,7 @@ export {
   makeTasks,
   moveThings,
   releaseClaim,
-  reopenThing,
+  reopenThings,
   StatusConflictError,
   type WriteError,
   type WriteServices,

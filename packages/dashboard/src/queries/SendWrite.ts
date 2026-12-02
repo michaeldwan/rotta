@@ -124,10 +124,9 @@ const sendRequest = (
         BatchWriteResponse,
       ).pipe(Effect.map(({ items }) => doneOf(items)));
     case "Reopen":
-      // The API reopens one thing per request; an Undo of a batch sends one each, in order.
-      return Effect.forEach(request.things, ({ id, from }) =>
-        send(thing(id, "reopen"), { from }, WriteResult),
-      ).pipe(Effect.map((items) => doneOf(items)));
+      return send("reopen", { things: request.things }, BatchWriteResponse).pipe(
+        Effect.map(({ items }) => doneOf(items)),
+      );
     case "Approve":
       return send(
         thing(request.id, "approve"),

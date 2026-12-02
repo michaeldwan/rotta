@@ -139,7 +139,7 @@ const write = (store: Store, path: string, body: any): { status: number; body: u
       if (body.parent === null) delete thing.parent_ids;
       else thing.parent_ids = [body.parent];
     }
-    if (path.endsWith("/reopen")) {
+    if (path === "reopen") {
       thing.status = "open";
       thing.frontier = thing.type === "note" ? "open" : "blocked";
     }
@@ -148,7 +148,7 @@ const write = (store: Store, path: string, body: any): { status: number; body: u
     ...asDetail(byId(id)),
     ...(i === 0 && effects.length > 0 ? { effects } : {}),
   }));
-  return { status: 200, body: path.endsWith("/reopen") ? items[0] : { items } };
+  return { status: 200, body: { items } };
 };
 
 const ServerFake = (store: Store) =>

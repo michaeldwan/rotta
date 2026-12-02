@@ -30,8 +30,7 @@
 //   POST /<project>/-/api/close            CloseRequest → BatchWriteResponse;
 //                                          closing a plan takes its open
 //                                          notes out of it, to the inbox
-//   POST /<project>/-/api/things/<id>/reopen
-//                                          ReopenRequest → WriteResult
+//   POST /<project>/-/api/reopen           ReopenRequest → BatchWriteResponse
 //   POST /<project>/-/api/things/<id>/approve
 //                                          ApproveRequest → ApproveResponse
 //   POST /<project>/-/api/things/<id>/comments
@@ -402,6 +401,14 @@ export const addDashboard = (options: {
               Dashboard.BatchWriteResponse,
               Dashboard.closeThings,
             );
+          case "reopen":
+            return write(
+              project,
+              request,
+              Dashboard.ReopenRequest,
+              Dashboard.BatchWriteResponse,
+              Dashboard.reopenThings,
+            );
         }
       }
       if (first === "things" && id !== undefined && extra.length === 0) {
@@ -413,14 +420,6 @@ export const addDashboard = (options: {
         }
         if (request.method === "POST") {
           switch (last) {
-            case "reopen":
-              return write(
-                project,
-                request,
-                Dashboard.ReopenRequest,
-                Dashboard.WriteResult,
-                (body) => Dashboard.reopenThing(id, body),
-              );
             case "approve":
               return write(
                 project,

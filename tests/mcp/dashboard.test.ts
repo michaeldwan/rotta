@@ -239,7 +239,7 @@ describe("the dashboard's writes", () => {
     expect(items[0]!.status).toBe("canceled");
     expect((await shown(b!.id)).updated_by).toEqual(web);
 
-    await posted(`things/${b!.id}/reopen`, { from: "canceled" });
+    await posted("reopen", { things: [{ id: b!.id, from: "canceled" }] });
     expect((await shown(b!.id)).status).toBe("open");
 
     const declared = await plan(client, "declared");

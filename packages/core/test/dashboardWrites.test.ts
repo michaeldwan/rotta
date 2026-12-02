@@ -13,7 +13,7 @@ import {
   moveThings,
   releaseClaim,
   ReleaseResponse,
-  reopenThing,
+  reopenThings,
   type WriteError,
 } from "../src/dashboard/index.ts";
 import { toRefusal } from "../src/errors.ts";
@@ -229,10 +229,32 @@ describe("dashboard writes", () => {
     Effect.gen(function* () {
       const note = yield* create("note");
       yield* close(note.id, "canceled");
-      const stale = yield* Effect.flip(asWeb(reopenThing(String(note.id), { from: "open" })));
+      const other = yield* create("note");
+      yield* close(other.id, "canceled");
+      // A reopen of several is all or nothing: one already open refuses it.
+      const stale = yield* Effect.flip(
+        asWeb(
+          reopenThings({
+            things: [
+              { id: other.id, from: "canceled" },
+              { id: note.id, from: "open" },
+            ],
+          }),
+        ),
+      );
       assert.strictEqual(stale.code, "conflict");
-      yield* asWeb(reopenThing(String(note.id), { from: "canceled", message: "back" }));
+      assert.strictEqual(yield* status(other.id), "canceled");
+      yield* asWeb(
+        reopenThings({
+          things: [
+            { id: note.id, from: "canceled" },
+            { id: other.id, from: "canceled" },
+          ],
+          message: "back",
+        }),
+      );
       assert.strictEqual(yield* status(note.id), "open");
+      assert.strictEqual(yield* status(other.id), "open");
 
       const declared = yield* plan("declared");
       const approved = yield* asWeb(approveGoals(String(declared.id), { from: "open" }));

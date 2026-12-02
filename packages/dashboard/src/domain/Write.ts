@@ -19,7 +19,7 @@ export type Seen = typeof Seen.Type;
  * - `Move`: make `parent` each thing's only parent, or none (the inbox).
  * - `MakeTask`: make each a task, under `parent` when one is given.
  * - `Close`: close each done or canceled, with the message as its comment.
- * - `Reopen`: reopen each, one request per thing.
+ * - `Reopen`: reopen each.
  * - `Approve`: approve a plan's goals, or only those named.
  * - `Comment`, `Release`: comment on a thing, drop its claim.
  * - `Create`: a new note, task or plan.

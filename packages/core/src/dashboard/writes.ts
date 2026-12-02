@@ -245,16 +245,16 @@ export const closeThings = (
     }),
   );
 
-/** Reopens a thing, as `reopen` does. */
-export const reopenThing = (
-  ref: string,
+/** Reopens each thing, as `reopen` does. All or nothing. */
+export const reopenThings = (
   request: ReopenRequest,
-): Effect.Effect<WriteResult, WriteError, WriteServices> =>
+): Effect.Effect<BatchWriteResponse, WriteError, WriteServices> =>
   transact(
     Effect.gen(function* () {
-      const id = yield* resolveThingRef(ref);
-      yield* checkSeen(id, request.from);
-      return asResult(yield* setStatus(id, "open", request.message));
+      const ids = yield* checkAllSeen(request.things);
+      const items: Array<WriteResult> = [];
+      for (const id of ids) items.push(asResult(yield* setStatus(id, "open", request.message)));
+      return { items };
     }),
   );
 

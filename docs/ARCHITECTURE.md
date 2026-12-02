@@ -683,8 +683,8 @@ method and body, and isn't cached as permanent, since an alias can be removed.
 | `GET /<project>/-/api/things` | every live thing as a list row: own frontier, reasons, claim, parents, goal counts, other edges as ids, an open thing's summary; no body, properties or goal text |
 | `GET /<project>/-/api/things/<id>` | composed thing detail |
 | `POST /<project>/-/api/things` | create a thing, as `create` |
-| `POST /<project>/-/api/move`, `make-task`, `close` | batch triage and close, all or nothing; closing a plan moves its open notes to the inbox |
-| `POST /<project>/-/api/things/<id>/reopen`, `approve`, `comments`, `release` | one thing's reopen, goal approval, comment and claim release |
+| `POST /<project>/-/api/move`, `make-task`, `close`, `reopen` | batch triage, close and reopen, all or nothing; closing a plan moves its open notes to the inbox |
+| `POST /<project>/-/api/things/<id>/approve`, `comments`, `release` | one thing's goal approval, comment and claim release |
 | `GET /<project>/-/api/search?q=` | bounded title/ID search or recent activity |
 | `GET /<project>/-/api/version` | database `data_version`, not software version |
 | `GET /<project>/-/api/meta` | project, store path/live flag and how the page follows changes |

@@ -287,8 +287,11 @@ export const CloseRequest = Schema.Struct({
 });
 export type CloseRequest = typeof CloseRequest.Type;
 
-/** POST api/things/{id}/reopen: reopens a closed thing, as `reopen` does. */
-export const ReopenRequest = Schema.Struct({ from: Status, message: optional(Schema.String) });
+/** POST api/reopen: reopens each closed thing, as `reopen` does. All or nothing. */
+export const ReopenRequest = Schema.Struct({
+  things: SeenThings,
+  message: optional(Schema.String),
+});
 export type ReopenRequest = typeof ReopenRequest.Type;
 
 /**
