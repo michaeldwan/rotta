@@ -107,42 +107,57 @@ loopback, which needs no sign-in.
 
 ## Development loops
 
-`mise run serve-dev` serves worktree source on `storage/dev`, port 7719, in the
-foreground. It seeds first with `mise run data:seed`: copy each project's newest
-TS backup snapshot, and the directory's newest, from `$THINGS_DIR` or
-`~/.config/things` into the isolated dev store. It lists and copies backups
-without opening source databases, and copies neither config nor lockfiles.
-`seeded-from` records the source snapshots. A completed seed is left alone.
+The dev loop runs the Worker locally under `cf dev`, on loopback only, with
+generated data. No account, backup or live store is involved.
 
-`mise run data:reset` replaces a marked seed with fresh snapshots, refusing while
-a server may serve it. An unmarked nonempty destination must be moved aside,
-not deleted or merged. Both tasks accept an explicit destination and
-backup-source store for scratch verification:
+**Editing `packages/dashboard/src`? Use `mise run web-dev`.** It serves the
+Worker on port 8787, as `mise run worker-dev` does, and Vite HMR on port 5173
+in front of it, with the Worker's output in
+`packages/worker/.wrangler/things-dev-server.log`. Ctrl-C stops both. `--port`
+after `--` picks another Worker port. A Worker an earlier run left behind is
+stopped and replaced, never reused, since it runs that run's code. Don't
+replace this loop with manual rebuild/restart attempts. Writes from the page and
+through MCP reach an open page live, over the Vite proxy's WebSocket.
+
+`mise run worker-dev` serves the Worker alone, for MCP sessions. It keeps
+`cf dev`'s state in `packages/worker/.wrangler/state` across restarts. Every
+loopback request is the `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`,
+which is written with `dev@example.com` when missing. Only an explicit
+`THINGS_DEV_AI=1` in its environment binds Workers AI for summaries, on the
+account `cf` is signed in to; without it, things have no summaries. Cron
+doesn't fire under `cf dev`.
+
+Both generate dev data into fresh state before serving, as `mise run data:seed`
+does: the projects `things`, `acme/web` and `inbox`, written through MCP by
+`packages/worker/scripts/devData.ts`. They cover deep nesting, long titles and
+bodies, goals in every state, comments from several agents, every edge type, a
+live claim, and tags. `data:seed` leaves generated data alone and never writes
+into state it didn't generate. `mise run data:reset` clears the state and
+generates again, refusing while a Worker serves it or when the state holds
+projects `data:seed` didn't write. Both take `--size small|large` and
+`--seed <n>` after `--`; `large` adds enough plans and notes to judge layout and
+density. The same arguments give the same things, ids included.
+
+To look at a real project, copy it in rather than pointing a dev UI at it. From
+a `main` checkout, so the copy matches the hosted migrations, pull it into a
+scratch store and take a backup:
 
 ```sh
-mise run data:seed -- "$scratch/dev" "$scratch/source"
-mise run data:reset -- "$scratch/dev" "$scratch/source"
+scratch="$(mktemp -d)"
+bin/things-dev pull things https://<hosted things> --dir "$scratch"
+bin/things-dev backup create things --dir "$scratch"
 ```
 
-Here `$scratch` is an isolated directory and its `source` store already has TS
-project backups. Never make the destination overlap the source or a live store.
+Then, with `worker-dev` or `web-dev` running, push that backup over the
+generated `things`:
 
-**Editing `packages/dashboard/src`? Use `mise run web-dev`.** Vite HMR on port 5173 proxies to
-this worktree's server on the dev store, port 7719 (or `THINGS_WEB_PORT`). Ctrl-C
-stops both. The script can stop a previous server identified by this worktree's
-dev lock; it doesn't reuse a stale API. Don't replace this loop with manual
-rebuild/restart attempts. `mise run web-build` and `serve-dev` are for checking
-the built SPA; a server from source loads the build when it starts, so
-rebuilding takes a restart.
+```sh
+bin/things-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace \
+  --snapshot "$scratch"/backups/things/<backup>.db
+```
 
-**Judging layout or density? Use `mise run web-live` when authorized.** Vite on
-5174 shows this branch's frontend over the installed server already serving the
-live store. It reads `server.lock` and never starts, stops or replaces that server.
-It warns when the branch changes `packages/` outside `packages/dashboard`, since the
-API isn't this branch's.
-Writes from this UI are real and irreversible. Don't use them for tests.
-The dev build's pill says `REAL DATA` or `dev data`, with the store path in its
-tooltip, from the project's `api/meta`. A built UI has no pill.
+A push is refused when the branch has migrations the copy lacks.
+`mise run data:reset` puts the generated data back.
 
 ## MCP and harnesses
 
@@ -163,14 +178,15 @@ load procedures through MCP `prime`. The server also exposes `planning`,
 `execute` and `triage` MCP prompts. `.claude/settings.json` denies Bash calls
 to the installed `things` CLI; don't reach around that restriction.
 
-A test session must explicitly use a dev MCP URL. From this worktree:
+A test session must explicitly use a dev MCP URL, such as `worker-dev`'s. From
+this worktree:
 
 ```sh
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
   claude --plugin-dir harness/claude-code
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:7719/mcp \
+THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
   pi -e ./harness/pi
-codex -c 'mcp_servers.things.url="http://127.0.0.1:7719/mcp"'
+codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
 ```
 
 Without the URL override, each uses live. Codex reads neither variable when it
@@ -219,8 +235,8 @@ uses the dev MCP URL.
   `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`. It applies only on
   loopback. Only explicit `THINGS_DEV_AI=1` in worker-dev enables account-backed
   AI. Scratch and test wrappers keep all bindings local.
-  `mise run worker-demo` serves it on `storage/worker-demo`, with a backup
-  snapshot copied there and imported by `things push --snapshot` from source.
+  `scripts/dev.ts` runs the dev loop's tasks and `scripts/devData.ts` writes
+  its generated data.
 - `tests/workerd/` -- the core on Durable Object SQLite, as backend test
   support.
 

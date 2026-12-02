@@ -506,7 +506,10 @@ export class Project extends DurableObject<WorkerEnv> {
       version,
       dataVersion: () => Effect.sync(() => this.#dataVersion),
       changes: "socket",
-      store: { path: project, live: true },
+      // THINGS_DEV_EMAIL is set only for local development (config.ts
+      // refuses it in a deployment), so the dev dashboard's pill doesn't
+      // call generated data real.
+      store: { path: project, live: this.env.THINGS_DEV_EMAIL === undefined },
     });
   }
 }

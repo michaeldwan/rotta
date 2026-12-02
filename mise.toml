@@ -65,17 +65,14 @@ pnpm --filter @things/dashboard run build
 """
 
 [tasks.web-dev]
-description = "The dashboard iteration loop: vite (HMR on packages/dashboard/src, port 5173) in front of this worktree's TS server on the dev store (storage/dev, port 7719, or THINGS_WEB_PORT). Use this for any work on packages/dashboard/src."
-run = "./scripts/web-dev"
-
-[tasks.web-live]
-description = "Same HMR loop as web-dev (port 5174), but in front of the installed TS server already running on the LIVE store — for judging a design change against real data. Never starts or stops that server. Writes are real."
-run = "./scripts/web-live"
+description = "The dashboard iteration loop: the Worker under cf dev on port 8787 (worker-dev), generating dev data first into fresh state, with vite in front on port 5173 (HMR on packages/dashboard/src). Ctrl-C stops both. Pass --port <port> after -- for another Worker port. Use this for any work on packages/dashboard/src."
+depends = ["web-build"]
+run = "node packages/worker/scripts/dev.ts web"
 
 [tasks.setup]
 description = "Bootstrap a fresh worktree: install dependencies and build the dashboard"
 depends = ["web-build"]
-run = "echo 'worktree ready — mise run serve-dev serves the TS CLI and dashboard'"
+run = "echo 'worktree ready — mise run web-dev serves the Worker with dev data and the dashboard'"
 
 [tasks.compile]
 description = "Compile the CLI with bun into standalone executables and release tarballs. Arguments: [--production] [--out <dir>] [<target>...], targets darwin-arm64, darwin-x64, linux-x64, linux-arm64 or all; default this machine's, into dist/release."
@@ -142,15 +139,9 @@ depends = ["web-build"]
 run = "THINGS_TEST_HOST=example-node pnpm --dir tests/mcp test"
 
 [tasks."worker-dev"]
-description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, with variables from packages/worker/.dev.vars, e.g. THINGS_DEV_EMAIL=you@example.com, whom every loopback request is. Pass cf dev flags after --, e.g. --port 8788. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to"
+description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the THINGS_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."
 depends = ["web-build"]
-dir = "packages/worker"
-run = "pnpm exec cf dev --mode dev"
-
-[tasks."worker-demo"]
-description = "Serve the Cloudflare Worker locally (cf dev, port 8787) with a copy of the things project's newest backup, signed in as $USER; prints how to connect Claude Code and pi"
-depends = ["web-build"]
-run = "./scripts/worker-demo"
+run = "node packages/worker/scripts/dev.ts worker"
 
 [tasks.test]
 description = "Run all tests: the TS packages, the workerd tests, the Worker, the dashboard, and the MCP suite against both hosts"
@@ -210,45 +201,15 @@ fi
 scripts/install-cli "$HOME/bin"
 """
 
-[tasks."serve-dev"]
-description = "Serve the TS dev store (storage/dev) from this worktree's source on port 7719, seeding it first if missing. Stop with Ctrl-C."
-depends = ["data:seed"]
-run = """
-#!/usr/bin/env bash
-# The TS server from source, on the dev store: MCP at http://127.0.0.1:7719/mcp,
-# for the project the X-Things-Project header names. A test session reaches it
-# with THINGS_MCP_URL=http://127.0.0.1:7719/mcp and the worktree's plugin or
-# extension (AGENTS.md, MCP and harnesses). 7719 keeps it off the live server on 7720.
-# A second one on the same store, or anything else on the port, stops it with an error.
-set -euo pipefail
-root="$(git rev-parse --show-toplevel)"
-export THINGS_WEB_PORT="${THINGS_WEB_PORT:-7719}"
-exec node "$root/packages/cli/src/main.ts" serve
-"""
-
 [tasks."data:seed"]
-description = "Copy each project's newest TS backup snapshot, and the directory's, into storage/dev once. Optional arguments: <isolated dev store> <backup source store>."
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-root="$(git rev-parse --show-toplevel)"
-if [[ $# -eq 0 ]]; then
-  set -- "$root/storage/dev" "${THINGS_DIR:-$HOME/.config/things}"
-fi
-exec node "$root/packages/cli/scripts/seed-dev.ts" "$@"
-"""
+description = "Generate dev data through MCP into the local Worker's state (packages/worker/.wrangler/state) unless it has some: through a running worker-dev, or a temporary one. Arguments after --: [--size small|large] [--seed <n>]; the same ones give the same data."
+depends = ["web-build"]
+run = "node packages/worker/scripts/dev.ts seed"
 
 [tasks."data:reset"]
-description = "Replace the seeded dev store with fresh TS backup snapshots; refuses while served. Optional arguments: <isolated dev store> <backup source store>."
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-root="$(git rev-parse --show-toplevel)"
-if [[ $# -eq 0 ]]; then
-  set -- "$root/storage/dev" "${THINGS_DIR:-$HOME/.config/things}"
-fi
-exec node "$root/packages/cli/scripts/seed-dev.ts" --reset "$@"
-"""
+description = "Clear the local Worker's state and generate dev data again; refuses while worker-dev or web-dev serves it. Arguments after --: [--size small|large] [--seed <n>]."
+depends = ["web-build"]
+run = "node packages/worker/scripts/dev.ts reset"
 
 [tasks.dogfood]
 description = "Install the compiled CLI and integrations for Claude Code, pi and Codex when available on PATH"
