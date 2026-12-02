@@ -6,7 +6,7 @@ export const compatibilityDate = "2026-08-15";
 export const compatibilityFlags = ["nodejs_compat", "global_fetch_strictly_public"];
 export const backupBinding = () => bindings.r2();
 
-export const summaryModel = "@cf/zai-org/glm-5.3-flash";
+export const summaryModel = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 
 export const thingsBindings = (options: WorkerOptions, { ai = true } = {}) => {
   if (options.auth.bindings && "THINGS_DEV_EMAIL" in options.auth.bindings) {

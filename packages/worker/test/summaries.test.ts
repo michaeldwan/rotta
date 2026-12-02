@@ -9,7 +9,6 @@ import { summaryBatchSize } from "@things/server";
 import { describe, expect, it } from "vitest";
 import {
   layerWorkersAiSummaries,
-  modelInputs,
   replyText,
   summaryMaxTokens,
   type TextModels,
@@ -44,14 +43,15 @@ describe("the Workers AI generator", () => {
     });
     expect(asked).toEqual([
       [
-        env.SUMMARY_MODEL,
+        "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
         {
           messages: [
             { role: "system", content: "You write summaries." },
             { role: "user", content: summaryPrompt(source) },
           ],
           max_tokens: summaryMaxTokens,
-          ...modelInputs[env.SUMMARY_MODEL],
+          reasoning_effort: "none",
+          temperature: 0,
         },
       ],
     ]);
