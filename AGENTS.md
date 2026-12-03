@@ -52,7 +52,8 @@ backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
 hosted rows a `rotta push --replace` replaced.
 
 Without `--dir`, the store is the checkout's `storage/dev`
-(`packages/cli/src/environment.ts`); under vitest there is none. Opening an
+(`packages/cli/src/environment.ts`); under vitest, and in the published
+`@michaeldwan/rotta` package, there is none. Opening an
 existing database can migrate it or replace its derived views, so pass `--dir`
 only on a scratch or dev store.
 
@@ -191,7 +192,9 @@ uses the dev MCP URL.
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
-  they use, on `node:sqlite` through `@effect/sql-sqlite-node`.
+  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. It publishes
+  as `@michaeldwan/rotta`: its build (`tsdown.config.ts`) bundles core and
+  server into a JS `rotta` bin that prints the package's version.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of
   the built files, which the Worker bundles. Its README describes the app and its tests, and how the

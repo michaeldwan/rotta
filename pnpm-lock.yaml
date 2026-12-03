@@ -64,22 +64,28 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(supports-color@10.2.2)(zod@4.4.3)
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.6
+      mustache:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.1.6(effect@4.1.6)(vitest@5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
       '@rotta/core':
         specifier: workspace:*
         version: link:../core
       '@rotta/server':
         specifier: workspace:*
         version: link:../server
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.6
-    devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.1.6(effect@4.1.6)(vitest@5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(typescript@7.0.2)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

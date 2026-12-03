@@ -4,6 +4,7 @@
 // imports only the package's dependencies and peer, the runtime's modules
 // (`cloudflare:*`, `node:*`) and nothing from the workspace. The prime module
 // reports the package's version rather than a checkout's commit.
+import { dirname, resolve } from "node:path";
 import { defineConfig } from "tsdown";
 import { primeModule, primeModulePath, releaseVersion } from "./scripts/primeModule.ts";
 
@@ -30,6 +31,11 @@ export default defineConfig({
   plugins: [
     {
       name: "rotta-release-prime",
+      // The module is ignored by git, so a fresh checkout may not have it yet.
+      resolveId: (source, importer) =>
+        importer !== undefined && resolve(dirname(importer), source) === primeModulePath
+          ? primeModulePath
+          : undefined,
       load: (id) => (id === primeModulePath ? primeModule(releaseVersion) : undefined),
     },
   ],

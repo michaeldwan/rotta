@@ -472,7 +472,7 @@ describe("resolveDirectory", () => {
 
   it("takes --dir in every environment", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
-    for (const env of ["development", "test"] as const) {
+    for (const env of ["development", "test", "installed"] as const) {
       assert.strictEqual(resolved("/store", env), "/store");
     }
   });
@@ -487,6 +487,12 @@ describe("resolveDirectory", () => {
   it("gives test no default", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
     const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "test")));
+    assert.include(error.message, "--dir");
+  });
+
+  it("gives an installed CLI no default", () => {
+    vi.stubEnv("ROTTA_DIR", "/elsewhere");
+    const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "installed")));
     assert.include(error.message, "--dir");
   });
 });

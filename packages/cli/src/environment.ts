@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { packedVersion } from "./packed.ts";
 
 /**
  * Which store this CLI defaults to:
@@ -7,10 +8,13 @@ import { fileURLToPath } from "node:url";
  *   defaults to that checkout's development store.
  * - `test`: the CLI run from source under vitest, or by a process vitest
  *   started, which inherits `VITEST`. It has no default store.
+ * - `installed`: the CLI built into the published package. It has no
+ *   checkout, so no default store.
  */
-export type Environment = "development" | "test";
+export type Environment = "development" | "test" | "installed";
 
-export const environment: Environment = process.env["VITEST"] ? "test" : "development";
+export const environment: Environment =
+  packedVersion !== undefined ? "installed" : process.env["VITEST"] ? "test" : "development";
 
 /** The development store: the `storage/dev` of the checkout this CLI runs from. */
 export const developmentStore: string = fileURLToPath(

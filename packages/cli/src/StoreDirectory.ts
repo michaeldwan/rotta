@@ -67,20 +67,30 @@ export const projectFromFileName = (name: string): string | undefined => {
 /**
  * The store directory: `--dir` when given, else the default for the
  * `environment` this CLI runs in. Development's is the checkout's development
- * store. Test has none, so a test that forgets `--dir` touches no store.
+ * store. Test has none, so a test that forgets `--dir` touches no store, and
+ * neither has an installed CLI, which has no checkout.
  */
 export const resolveDirectory = (
   flag: string | undefined,
   env: Environment = environment,
 ): Effect.Effect<string, StoreError> => {
   if (flag !== undefined) return Effect.succeed(resolve(flag));
-  return env === "development"
-    ? Effect.succeed(developmentStore)
-    : Effect.fail(
+  switch (env) {
+    case "development":
+      return Effect.succeed(developmentStore);
+    case "test":
+      return Effect.fail(
         new StoreError({
           message: "this rotta runs under test, so it has no default store: pass --dir",
         }),
       );
+    case "installed":
+      return Effect.fail(
+        new StoreError({
+          message: "no store directory: pass --dir <directory> to name the local store",
+        }),
+      );
+  }
 };
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(ConfigFile));

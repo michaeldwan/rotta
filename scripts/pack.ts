@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The published packages, by directory. */
-const packages = ["packages/worker"];
+const packages = ["packages/worker", "packages/cli"];
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const out = resolve(process.argv[2] ?? join(root, "dist"));

@@ -530,7 +530,8 @@ covers using them.
 A local store is a directory of SQLite files, opened with `node:sqlite`:
 `directory.db`, `projects/<project>.db` with each `/` in the name written as
 `+`, and backups under `backups/`. Without `--dir`, the store is the
-checkout's `storage/dev` (`packages/cli/src/environment.ts`). Opening an
+checkout's `storage/dev` (`packages/cli/src/environment.ts`); the published
+`@michaeldwan/rotta` package has no default and refuses. Opening an
 existing database migrates it, so point `--dir` only at a scratch or dev
 store.
 

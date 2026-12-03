@@ -10,7 +10,7 @@ import { version } from "./version.ts";
 
 const dirFlag = Flag.String("dir").pipe(
   Flag.withDescription(
-    "The store directory: config.json, directory.db, projects/<project>.db and backups/<project>/, a '/' in the project name written as '+'. Defaults to the checkout's storage/dev.",
+    "The store directory: config.json, directory.db, projects/<project>.db and backups/<project>/, a '/' in the project name written as '+'. Required, except from a checkout (bin/rotta-dev), where it defaults to the checkout's storage/dev.",
   ),
   Flag.optional,
 );
