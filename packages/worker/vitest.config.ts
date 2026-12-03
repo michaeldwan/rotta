@@ -1,8 +1,7 @@
 // The Worker's own tests, in workerd with its real bindings: authentication,
 // who may reach which project, and cases that edit Durable Object storage.
-// The black-box MCP tests in tests/mcp run against `cf dev`. Like
-// tests/workerd, this runs vitest 4, which @cloudflare/vitest-pool-workers
-// supports.
+// This runs vitest 4, which @cloudflare/vitest-pool-workers supports.
+// tests/mcp runs the black-box suite against the built Worker.
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 import { localWorkerConfig } from "./cloudflare.config.ts";

@@ -25,7 +25,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/cli`                                       | `@rotta/cli`       | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
 | `prime/`                                             |                    | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
 | `harness/claude-code`, `harness/codex`, `harness/pi` |                    | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
-| `tests/mcp`                                          |                    | Black-box MCP and HTTP suite against the Worker under `cf dev`                                                     |
+| `tests/mcp`                                          |                    | Black-box MCP and HTTP suite against a prebuilt Worker                                                     |
 | `tests/workerd`                                      |                    | The core's schema, directory and snapshots on Durable Object SQLite                                                |
 | `examples/cloudflare`                                |                    | The deployment app a real deployment copies                                                                        |
 
@@ -595,16 +595,15 @@ loops and checks.
 | Worker scripts: dev loop, config | `packages/worker/scripts/test/`            | Node                                 |
 | Dashboard                        | `src/**/*.test.ts` in `packages/dashboard` | Node with no DOM, vitest 5           |
 | Push, pull, sign-in, scripts     | `packages/cli/test/`                       | Node, vitest 5                       |
-| The whole surface, black box     | `tests/mcp/`                               | the Worker under `cf dev`            |
+| The whole surface, black box     | `tests/mcp/`                               | Cloudflare test server              |
 
 New behavior gets its test where the behavior lives: a model rule in
 `packages/core/test/`, a change to the tool surface in `tests/mcp/` too, and a
 case that edits a project's or the directory's storage directly in
 `packages/worker/test/` through `runInDurableObject`. Shared fixtures for the
-frontier are in `@rotta/core/testing`. `tests/mcp/launcher.ts` starts a fresh
-Worker with fresh state for each test file; never point a test at a real
-deployment.
+frontier are in `@rotta/core/testing`. The MCP fixture builds the Worker once
+and starts an isolated test server per file from the same build.
 
-`mise run test` runs every suite, and `mise run ci` runs what CI runs: the
-MCP suite against the linked `examples/cloudflare` app installed outside the
-workspace, then lint, the tests and a format check.
+`mise run test` runs every suite. `mise run ci` first runs the deployment dry
+run and smoke test against `examples/cloudflare` installed outside the
+workspace, then runs lint, the test suites and the format check.
