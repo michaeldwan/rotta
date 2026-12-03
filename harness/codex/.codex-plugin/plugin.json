@@ -1,9 +1,9 @@
 {
-  "name": "things",
+  "name": "rotta",
   "version": "2026.10.1",
-  "description": "things task tracker integration for Codex: the things:plan, things:execute and things:triage skills. The things MCP server is configured in ~/.codex/config.toml, with scripts/project-header as its headers helper.",
+  "description": "rotta task tracker integration for Codex: the rotta:plan, rotta:execute and rotta:triage skills. The rotta MCP server is configured in ~/.codex/config.toml, with scripts/project-header as its headers helper.",
   "author": { "name": "Michael Dwan" },
-  "repository": "https://github.com/michaeldwan/things",
+  "repository": "https://github.com/michaeldwan/rotta",
   "license": "MIT",
   "keywords": ["tasks", "project-management", "agents"],
   "skills": "./skills/"

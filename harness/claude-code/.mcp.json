@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "things": {
+    "rotta": {
       "type": "http",
-      "url": "${THINGS_MCP_URL}",
+      "url": "${ROTTA_MCP_URL}",
       "headersHelper": "\"${CLAUDE_PLUGIN_ROOT}/scripts/project-header\""
     }
   }

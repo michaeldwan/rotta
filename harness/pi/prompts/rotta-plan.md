@@ -1,0 +1,12 @@
+---
+description: Plan in rotta
+---
+
+The procedure lives in the rotta MCP server. Call its `prime` tool with this input
+and follow the procedure it returns:
+
+```json
+{ "topic": "planning" }
+```
+
+$ARGUMENTS

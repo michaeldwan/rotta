@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# The http_headers_helper for the things MCP server in ~/.codex/config.toml.
+# The http_headers_helper for the rotta MCP server in ~/.codex/config.toml.
 # Codex runs it once per connection, with no arguments, in the session's
 # directory, and sends the JSON object it prints as request headers:
 #
-# - X-Things-Project: the `things.project` git config of the session's
+# - X-Rotta-Project: the `rotta.project` git config of the session's
 #   repository, else the repository name from the `origin` remote's URL. Codex
-#   runs the helper with a minimal environment, without THINGS_PROJECT, and its
+#   runs the helper with a minimal environment, without ROTTA_PROJECT, and its
 #   headers take precedence over the server's `env_http_headers` and
 #   `http_headers`, so git config is the override. With no project header the
 #   server offers only `prime`, which says how to opt in.
-# - X-Things-Host: the hostname up to its first dot, since the domain can
+# - X-Rotta-Host: the hostname up to its first dot, since the domain can
 #   change with the network.
 set -euo pipefail
 
@@ -51,12 +51,12 @@ usable_project() {
   done
 }
 
-# The project the current directory's repository names: its `things.project`
+# The project the current directory's repository names: its `rotta.project`
 # git config, else the last path segment of its `origin` URL without `.git`,
-# as in git@github.com:me/things.git or https://github.com/me/things.
+# as in git@github.com:me/rotta.git or https://github.com/me/rotta.
 repo_project() {
   local name url
-  name="$(git config --get things.project 2>/dev/null || true)"
+  name="$(git config --get rotta.project 2>/dev/null || true)"
   if [ -z "$name" ]; then
     url="$(git remote get-url origin 2>/dev/null || true)"
     while [[ "$url" == */ ]]; do url="${url%/}"; done
@@ -81,6 +81,6 @@ add() {
     members+="${members:+, }\"$1\": \"$(json_escape "$2")\""
   fi
 }
-add X-Things-Project "$project"
-add X-Things-Host "$(header_value "$host")"
+add X-Rotta-Project "$project"
+add X-Rotta-Host "$(header_value "$host")"
 printf '{%s}\n' "$members"

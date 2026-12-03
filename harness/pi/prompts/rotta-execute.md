@@ -1,9 +1,9 @@
 ---
-description: Execute things plans or tasks by id
+description: Execute rotta plans or tasks by id
 argument-hint: "<id> [<id>...]"
 ---
 
-The procedure lives in the things MCP server. Call its `prime` tool with this input
+The procedure lives in the rotta MCP server. Call its `prime` tool with this input
 and follow the procedure it returns:
 
 ```json

@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# The headersHelper for the plugin's things MCP server (../.mcp.json). Claude
+# The headersHelper for the plugin's rotta MCP server (../.mcp.json). Claude
 # Code runs it on each connection and sends the JSON object it prints as
 # request headers:
 #
-# - X-Things-Project: THINGS_PROJECT when set; else, in the session's
-#   directory, the `things.project` git config, else the repository name from
+# - X-Rotta-Project: ROTTA_PROJECT when set; else, in the session's
+#   directory, the `rotta.project` git config, else the repository name from
 #   the `origin` remote's URL. Claude Code runs the helper in the plugin's
 #   directory, so the session's directory is the working directory of its
 #   parent, the Claude Code process. With no project header the server offers
 #   only `prime`, which says how to opt in.
-# - X-Things-Host: THINGS_HOST when set; else `claude-code-remote` in a Claude
+# - X-Rotta-Host: ROTTA_HOST when set; else `claude-code-remote` in a Claude
 #   Code remote session (CLAUDE_CODE_REMOTE or CLAUDE_CODE_REMOTE_SESSION_ID
 #   set), whose container hostname means nothing; else the hostname up to its
 #   first dot, since the domain can change with the network.
-# - X-Things-Session: CLAUDE_CODE_REMOTE_SESSION_ID in a remote session, else
+# - X-Rotta-Session: CLAUDE_CODE_REMOTE_SESSION_ID in a remote session, else
 #   the `sessionId` in the file Claude Code keeps for its process,
 #   `<config dir>/sessions/<pid>.json`, since the helper's environment has no
 #   session id. A connection keeps the id it started with, so after /clear
 #   writes still carry the earlier session's id.
 #
-# The helper can't see the model, so it sends no X-Things-Model.
+# The helper can't see the model, so it sends no X-Rotta-Model.
 set -euo pipefail
 
 # Escapes a header value, printable ASCII, for a JSON string literal: backslash
@@ -69,14 +69,14 @@ cwd_of() {
   fi
 }
 
-# The project a directory's repository names: its `things.project` git config,
+# The project a directory's repository names: its `rotta.project` git config,
 # else the last path segment of its `origin` URL without `.git`, as in
-# git@github.com:me/things.git or https://github.com/me/things. Empty outside
+# git@github.com:me/rotta.git or https://github.com/me/rotta. Empty outside
 # a repository or with neither.
 repo_project() {
   local dir="$1" name url
   [ -n "$dir" ] || return 0
-  name="$(git -C "$dir" config --get things.project 2>/dev/null || true)"
+  name="$(git -C "$dir" config --get rotta.project 2>/dev/null || true)"
   if [ -z "$name" ]; then
     url="$(git -C "$dir" remote get-url origin 2>/dev/null || true)"
     while [[ "$url" == */ ]]; do url="${url%/}"; done
@@ -86,7 +86,7 @@ repo_project() {
   printf '%s' "$name"
 }
 
-project="${THINGS_PROJECT:-}"
+project="${ROTTA_PROJECT:-}"
 if [ -z "$project" ]; then
   project="$(repo_project "$(cwd_of "$PPID")")"
 fi
@@ -100,8 +100,8 @@ case "$(printf '%s' "${CLAUDE_CODE_REMOTE:-}" | tr '[:upper:]' '[:lower:]')" in
 esac
 if [ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]; then remote=true; fi
 
-if [ -n "${THINGS_HOST:-}" ]; then
-  host="$THINGS_HOST"
+if [ -n "${ROTTA_HOST:-}" ]; then
+  host="$ROTTA_HOST"
 elif [ "$remote" = true ]; then
   host=claude-code-remote
 else
@@ -122,7 +122,7 @@ add() {
     members+="${members:+, }\"$1\": \"$(json_escape "$2")\""
   fi
 }
-add X-Things-Project "$project"
-add X-Things-Host "$(header_value "$host")"
-add X-Things-Session "$(header_value "$session")"
+add X-Rotta-Project "$project"
+add X-Rotta-Host "$(header_value "$host")"
+add X-Rotta-Session "$(header_value "$session")"
 printf '{%s}\n' "$members"
