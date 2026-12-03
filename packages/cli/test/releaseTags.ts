@@ -29,5 +29,9 @@ export const notReleaseTags: ReadonlyArray<string> = [
   "v2026.1.012",
   "v2026.10.1-",
   "v2026.10.1-rc_1",
+  // Prerelease suffixes npm refuses: an empty identifier, and a numeric one
+  // with a leading zero.
+  "v2026.10.1-.rc",
+  "v2026.10.1-rc.01",
   "nightly",
 ];

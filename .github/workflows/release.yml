@@ -22,9 +22,11 @@ permissions:
   contents: read
 
 # One release publishes at a time, so two tags can't race to set `latest`.
+# `queue: max` keeps every waiting tag; the default keeps only the newest
+# and cancels the others.
 concurrency:
   group: release
-  cancel-in-progress: false
+  queue: max
 
 env:
   MISE_EXPERIMENTAL: "1"

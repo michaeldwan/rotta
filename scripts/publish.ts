@@ -107,17 +107,21 @@ if (import.meta.main) {
   for (const { tarball, manifest } of packed) {
     const name = String(manifest["name"]);
     const version = String(manifest["version"]);
+    const tag = distTag(version);
+    // Publishing an older release, such as retrying one a newer release has
+    // since followed, would move \`latest\` back. Checked for every package,
+    // published or not, so one package's newer release refuses the others.
+    // The spec names `latest` itself: a bare name resolves through npm's
+    // configured tag, which can be one the package doesn't have.
+    const latest =
+      tag === "latest" ? view(registry, name, `${name}@latest`, "version") : undefined;
+    if (latest && !atLeast(version, latest)) {
+      refusals.push(`${name}@${version} is older than its latest, ${latest}`);
+      continue;
+    }
     // Prints nothing when the package exists without that version.
     if (view(registry, name, `${name}@${version}`, "version")) {
       console.error(`${name}@${version} is already on ${registry}; skipping it`);
-      continue;
-    }
-    const tag = distTag(version);
-    // Publishing an older release, such as retrying one a newer release has
-    // since followed, would move \`latest\` back.
-    const latest = tag === "latest" ? view(registry, name, name, "dist-tags.latest") : undefined;
-    if (latest && !atLeast(version, latest)) {
-      refusals.push(`${name}@${version} is older than its latest, ${latest}`);
       continue;
     }
     plan.push({ tarball, name, version, tag });

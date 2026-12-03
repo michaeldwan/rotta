@@ -4,7 +4,9 @@
 #   scripts/check-release-tag <tag>
 #
 # The tag must be vYYYY.M.N or vYYYY.M.N-<suffix>, the form
-# packages/cli/src/buildVersion.ts reads a build's version from, and its
+# packages/cli/src/buildVersion.ts reads a build's version from, with a suffix
+# npm accepts as a prerelease: dot-separated identifiers, numeric ones without
+# a leading zero. Its
 # version must be the one packages/cli/package.json,
 # packages/worker/package.json, harness/pi/package.json,
 # harness/claude-code/.claude-plugin/plugin.json and
@@ -24,7 +26,7 @@ fi
 tag="$1"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
-if ! [[ "$tag" =~ ^v([0-9]{4}\.([1-9]|1[0-2])\.(0|[1-9][0-9]*))(-[0-9A-Za-z.-]+)?$ ]]; then
+if ! [[ "$tag" =~ ^v([0-9]{4}\.([1-9]|1[0-2])\.(0|[1-9][0-9]*))(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
   echo "check-release-tag: $tag isn't a release tag, vYYYY.M.N or vYYYY.M.N-<suffix>" >&2
   exit 1
 fi
