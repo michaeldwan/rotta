@@ -12,14 +12,14 @@
 // fresh state first, and Ctrl-C stops everything they started.
 //
 // State is cf dev's own, in packages/worker/.wrangler/state. Every loopback
-// request is the user packages/worker/.dev.vars names in THINGS_DEV_EMAIL;
+// request is the user packages/worker/.dev.vars names in ROTTA_DEV_EMAIL;
 // a missing .dev.vars is written with dev@example.com. cloudflare.config.ts
-// binds Workers AI only for THINGS_DEV_AI=1 in this process's environment.
-// THINGS_DEV_WORKER_DIR names another cf project directory than
+// binds Workers AI only for ROTTA_DEV_AI=1 in this process's environment.
+// ROTTA_DEV_WORKER_DIR names another cf project directory than
 // packages/worker, such as one devProject.ts made, for tests.
 //
 // One run at a time serves a checkout's state. Each run holds
-// .wrangler/things-dev-server.json, naming itself and the processes it
+// .wrangler/rotta-dev-server.json, naming itself and the processes it
 // started. A second run refuses while the first is alive. When the first was
 // killed outright, the next run stops what it left running, rather than
 // reusing a Worker that runs that earlier run's code.
@@ -43,23 +43,23 @@ import { generate, projects, renewClaims, sizes, type Generated, type Size } fro
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const worker = resolve(
-  process.env["THINGS_DEV_WORKER_DIR"] ?? fileURLToPath(new URL("..", import.meta.url)),
+  process.env["ROTTA_DEV_WORKER_DIR"] ?? fileURLToPath(new URL("..", import.meta.url)),
 );
 const dashboard = join(root, "packages", "dashboard");
 const cf = join(root, "node_modules", ".bin", "cf");
 const wranglerDir = join(worker, ".wrangler");
 const state = join(wranglerDir, "state");
 // Inside the state, so clearing the state clears it too.
-const marker = join(state, "things-dev-data.json");
-const recordFile = join(wranglerDir, "things-dev-server.json");
-const serverLog = join(wranglerDir, "things-dev-server.log");
+const marker = join(state, "rotta-dev-data.json");
+const recordFile = join(wranglerDir, "rotta-dev-server.json");
+const serverLog = join(wranglerDir, "rotta-dev-server.log");
 const devVars = join(worker, ".dev.vars");
 const defaultPort = 8787;
 const vitePort = 5173;
 const workerArgs = (port: number) => ["dev", "--mode", "dev", "--port", String(port)];
 const defaultEmail = "dev@example.com";
 
-const say = (line: string) => process.stderr.write(`things dev: ${line}\n`);
+const say = (line: string) => process.stderr.write(`rotta dev: ${line}\n`);
 class Refusal extends Error {}
 
 // ---- arguments ----
@@ -190,7 +190,7 @@ const acquire = async () => {
   mkdirSync(wranglerDir, { recursive: true });
   // Publish before looking for peers. A second contender sees this entry
   // until the run record is ready, even while orphan cleanup is waiting.
-  const prefix = "things-dev-starting-";
+  const prefix = "rotta-dev-starting-";
   const intent = join(wranglerDir, `${prefix}${process.pid}`);
   writeFileSync(intent, "");
   try {
@@ -290,16 +290,16 @@ const startGroup = (
 
 // ---- the Worker ----
 
-/** Writes .dev.vars when it's missing; refuses one without THINGS_DEV_EMAIL. */
+/** Writes .dev.vars when it's missing; refuses one without ROTTA_DEV_EMAIL. */
 const ensureDevVars = () => {
   if (!existsSync(devVars)) {
-    writeFileSync(devVars, `THINGS_DEV_EMAIL=${defaultEmail}\n`);
+    writeFileSync(devVars, `ROTTA_DEV_EMAIL=${defaultEmail}\n`);
     say(`wrote ${devVars}: every loopback request is ${defaultEmail}`);
     return;
   }
-  if (!/^\s*THINGS_DEV_EMAIL\s*=\s*["'`]?[^\s"'`]/m.test(readFileSync(devVars, "utf8"))) {
+  if (!/^\s*ROTTA_DEV_EMAIL\s*=\s*["'`]?[^\s"'`]/m.test(readFileSync(devVars, "utf8"))) {
     throw new Refusal(
-      `${devVars} sets no THINGS_DEV_EMAIL, so every request would get a 401. Add THINGS_DEV_EMAIL=${defaultEmail}, or delete the file to have it written.`,
+      `${devVars} sets no ROTTA_DEV_EMAIL, so every request would get a 401. Add ROTTA_DEV_EMAIL=${defaultEmail}, or delete the file to have it written.`,
     );
   }
 };
@@ -402,7 +402,7 @@ const stateKind = (): "fresh" | "generated" | "partial" | "foreign" => {
 const seedFresh = async (seedPort: number) => {
   mkdirSync(state, { recursive: true });
   writeMarker({ status: "generating", size, seed });
-  const server = await startServer(seedPort, join(wranglerDir, "things-dev-seed.log"));
+  const server = await startServer(seedPort, join(wranglerDir, "rotta-dev-seed.log"));
   try {
     say(`generating ${size} dev data (seed ${seed}) into ${projects.join(", ")}`);
     const generated = await Promise.race([
@@ -457,7 +457,7 @@ const resetCommand = async () => {
 const banner = (base: string) => {
   say(`Worker on ${base} (cf dev), state in ${state}`);
   say(`dashboard: ${base}/things/   MCP: ${base}/mcp`);
-  say(`Claude Code: THINGS_MCP_URL=${base}/mcp claude --plugin-dir harness/claude-code`);
+  say(`Claude Code: ROTTA_MCP_URL=${base}/mcp claude --plugin-dir harness/claude-code`);
 };
 
 /** Starts the Worker on `port` and readies its data. */
@@ -522,7 +522,7 @@ const serveWeb = async () => {
   const vite = startGroup(
     "pnpm",
     ["exec", "vite", "--open", "--strictPort", "--host", "127.0.0.1", "--port", String(vitePort)],
-    { cwd: dashboard, env: { ...process.env, THINGS_WEB_PORT: String(port) } },
+    { cwd: dashboard, env: { ...process.env, ROTTA_WEB_PORT: String(port) } },
   );
   held = { ...held!, vite: vite.pid };
   writeHeld();

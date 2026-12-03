@@ -4,8 +4,8 @@ import { createWorker } from "../src/index.ts";
 import { access } from "../src/access.ts";
 import { accessContext, changesOf, snapshot, tool, toolResult } from "./helpers.ts";
 
-const { worker } = createWorker({ name: "things-access-test", auth: access() });
-const origin = "https://things.example";
+const { worker } = createWorker({ name: "rotta-access-test", auth: access() });
+const origin = "https://rotta.example";
 const project = "access-test";
 const changesPath = `/${project}/-/api/changes`;
 
@@ -36,7 +36,7 @@ describe("the Access Worker", () => {
       new Request(`${origin}${changesPath}`, { headers: { upgrade: "websocket", origin } }),
     ];
     for (const request of requests) {
-      request.headers.set("x-things-user", "forged@example.com");
+      request.headers.set("x-rotta-user", "forged@example.com");
       request.headers.set("cf-access-authenticated-user-email", "forged@example.com");
       expect((await worker.fetch(request, env, ctx)).status).toBe(401);
     }
@@ -59,7 +59,7 @@ describe("the Access Worker", () => {
         "create",
         { title: "Created through Access" },
         {
-          "x-things-user": "forged@example.com",
+          "x-rotta-user": "forged@example.com",
         },
       ),
     );
@@ -94,7 +94,7 @@ describe("the Access Worker", () => {
   });
 
   it("uses a local identity only on loopback", async () => {
-    const local = { ...env, THINGS_DEV_EMAIL: "Local@EXAMPLE.com" };
+    const local = { ...env, ROTTA_DEV_EMAIL: "Local@EXAMPLE.com" };
     const who = (base: string) => worker.fetch(new Request(`${base}/_/me`), local, accessContext());
     expect(await (await who("http://127.0.0.1:8787")).json()).toEqual({
       user: "local@example.com",

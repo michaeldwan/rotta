@@ -59,14 +59,14 @@ describe("MCP routing and write guards", () => {
     });
   }
 
-  test("a request naming no project gets only prime, which says to set THINGS_PROJECT", async () => {
+  test("a request naming no project gets only prime, which says to set ROTTA_PROJECT", async () => {
     const before = await projectsWithDatabases();
     const none = createClient(server.url, undefined);
-    expect(await instructions(undefined)).toContain("THINGS_PROJECT");
+    expect(await instructions(undefined)).toContain("ROTTA_PROJECT");
     const { tools } = await none.request<{ tools: { name: string }[] }>("tools/list");
     expect(tools.map((tool) => tool.name)).toEqual(["prime"]);
     const primed = await none.tool<string>("prime", { topic: "planning" });
-    expect(primed).toContain("THINGS_PROJECT");
+    expect(primed).toContain("ROTTA_PROJECT");
     expect(await projectsWithDatabases()).toEqual(before);
   });
 

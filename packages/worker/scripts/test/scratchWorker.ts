@@ -41,7 +41,7 @@ export const withScratchWorker = async (
   },
   use: (worker: ScratchWorker) => Promise<void>,
 ): Promise<void> => {
-  const scratch = await mkdtemp(join(tmpdir(), "things-scratch-worker-"));
+  const scratch = await mkdtemp(join(tmpdir(), "rotta-scratch-worker-"));
   const port = await freePort();
   const env = { PATH: process.env["PATH"], HOME: scratch, ...options.env };
   let child: ReturnType<typeof spawn> | undefined;

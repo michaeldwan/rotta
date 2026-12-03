@@ -11,7 +11,7 @@ const tool = async (origin: string, project: string, name: string, args: object)
   (await client(origin, project, { client: "dev-data-test" })(name, { ...args })) as Items;
 
 it("generates every dev project with goals in each state and a live claim", async () => {
-  await withScratchWorker({ vars: ["THINGS_DEV_EMAIL=dev@example.com"] }, async ({ origin }) => {
+  await withScratchWorker({ vars: ["ROTTA_DEV_EMAIL=dev@example.com"] }, async ({ origin }) => {
     const generated = await generate(origin, { size: "small", seed: 1 });
 
     const all = { filter: { status: ["open", "done", "canceled"] }, fields: ["id", "title"] };

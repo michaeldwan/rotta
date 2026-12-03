@@ -62,7 +62,7 @@ export class Store extends Context.Service<
     /**
      * The store's directory, as the server reads and writes it. Nothing read
      * through it is cached: another process may write the directory (a
-     * `things` command beside the server), and the next operation sees what
+     * `rotta` command beside the server), and the next operation sees what
      * it committed.
      */
     readonly directory: StoreDirectory;

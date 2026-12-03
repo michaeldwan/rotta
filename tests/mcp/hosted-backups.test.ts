@@ -74,7 +74,7 @@ describe("hosted backups", { timeout: 30_000 }, () => {
     const cron = "0 3 * * *";
     const time = new Date("2026-11-30T03:00:00.000Z");
     const schedule = await explorer<{ outcome: string }>(
-      "/local/scheduled?worker=things",
+      "/local/scheduled?worker=rotta",
       post({ cron, scheduled_time: time.getTime() }),
     );
     expect(schedule.outcome).toBe("exception");

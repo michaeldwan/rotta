@@ -28,7 +28,7 @@ const hour = 60 * 60 * 1000;
 const now = Date.UTC(2026, 6, 10, 12, 0, 0);
 
 const tempDir = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), "things-backup-"))),
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-backup-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
 

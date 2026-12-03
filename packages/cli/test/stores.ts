@@ -16,7 +16,7 @@ export type Migrations = Record<string, Effect.Effect<void, unknown, SqlClient>>
 
 /** A store directory with no projects, removed when the test ends. */
 export const emptyStore = async () => {
-  const dir = await tempDir("things-store-");
+  const dir = await tempDir("rotta-store-");
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "tester" }));
   await mkdir(paths(dir).projects);
   return dir;

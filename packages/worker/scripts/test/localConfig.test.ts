@@ -10,9 +10,9 @@ const worker = (mode: string | undefined) => {
 afterEach(() => vi.unstubAllEnvs());
 
 it("only binds Workers AI when local development opts in", async () => {
-  vi.stubEnv("THINGS_DEV_AI", "0");
+  vi.stubEnv("ROTTA_DEV_AI", "0");
   expect((await worker("dev")).env).not.toHaveProperty("AI");
-  vi.stubEnv("THINGS_DEV_AI", "1");
+  vi.stubEnv("ROTTA_DEV_AI", "1");
   expect((await worker("dev")).env).toMatchObject({
     AI: { type: "ai" },
     SUMMARY_MODEL: { type: "text", value: summaryModel },

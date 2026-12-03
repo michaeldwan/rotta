@@ -1,6 +1,6 @@
 import { createWorker } from "@rotta/worker";
-import { options } from "./things.ts";
+import { options } from "./rotta.ts";
 
-const things = createWorker(options);
-export const { Project, Directory, BackupAdmin } = things;
-export default things.worker;
+const rotta = createWorker(options);
+export const { Project, Directory, BackupAdmin } = rotta;
+export default rotta.worker;

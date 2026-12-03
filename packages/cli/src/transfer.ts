@@ -1,5 +1,5 @@
-// `things push` and `things pull`: copy a whole project between this store and
-// a hosted things (the Worker in packages/worker), in either direction. Every
+// `rotta push` and `rotta pull`: copy a whole project between this store and
+// a hosted rotta server (the Worker in packages/worker), in either direction. Every
 // project row moves as it is, ids kept (a `Snapshot` in @rotta/core), and the
 // destination's rows become the source's: nothing is merged. Aliases live in
 // the directory, not the project, so they stay behind.
@@ -71,18 +71,18 @@ const usableName = (name: string) => {
 /**
  * The rows of the project database at `file`, a backup or another file in
  * rollback-journal mode, which a read-only connection reads without writing
- * anything (`layerReadOnlyDatabase`). Refuses a file that isn't a things
+ * anything (`layerReadOnlyDatabase`). Refuses a file that isn't a rotta
  * project's database: `readSnapshot` reads any SQLite database without failing.
  */
 const readProjectFile = (file: string) =>
   readSnapshot.pipe(
     Effect.provide(layerReadOnlyDatabase(file)),
     Effect.mapError((cause) =>
-      refuse(`${file} isn't a things project database: ${describeCause(cause)}`, cause),
+      refuse(`${file} isn't a rotta project database: ${describeCause(cause)}`, cause),
     ),
     Effect.filterOrFail(
       (snapshot) => snapshot.migrations.length > 0 && snapshot.tables["things"] !== undefined,
-      () => refuse(`${file} isn't a things project database`),
+      () => refuse(`${file} isn't a rotta project database`),
     ),
   );
 
@@ -138,7 +138,7 @@ const connect = (server: string, standIns: TransferStandIns) =>
     const loopback = isLoopbackHost(url.host);
     if (url.protocol !== "https:" && !loopback) {
       return yield* refuse(
-        `${url.origin} isn't https: a hosted things is reached only over https, or over http on loopback`,
+        `${url.origin} isn't https: a hosted rotta server is reached only over https, or over http on loopback`,
       );
     }
     const origin = url.origin;
@@ -262,13 +262,13 @@ const newest = (keys: ReadonlyArray<MigrationKey>) => {
 const hostedEnd = (hosted: Hosted, migrations: ReadonlyArray<MigrationKey>): End => ({
   name: `the hosted server at ${hosted.origin}`,
   migrations,
-  update: "Deploy the hosted server at this things' version",
+  update: "Deploy the hosted server at this rotta's version",
 });
 
 const thisThings = (migrations: ReadonlyArray<MigrationKey>): End => ({
-  name: "this things",
+  name: "this rotta",
   migrations,
-  update: "Update this things",
+  update: "Update this rotta",
 });
 
 /**
@@ -288,7 +288,7 @@ const migrationsDiffer = (
   const late = behind === "snapshot" ? from : behind === "destination" ? to : undefined;
   if (late === undefined) {
     return refuse(
-      `${ends.local.name} and ${ends.hosted.name} have run different migrations, up to ${newest(ends.local.migrations)} and ${newest(ends.hosted.migrations)}, and neither is behind the other. Bring both to the same things version, then ${again}.`,
+      `${ends.local.name} and ${ends.hosted.name} have run different migrations, up to ${newest(ends.local.migrations)} and ${newest(ends.hosted.migrations)}, and neither is behind the other. Bring both to the same rotta version, then ${again}.`,
     );
   }
   const ahead = late === "local" ? "hosted" : "local";
@@ -417,11 +417,11 @@ const removingUnlessSaved = <A, E, R>(
 /**
  * Writes the rows a hosted project had, `exported`, as a project database
  * under `backups/@hosted/<project>/`, by the hosted project's own name: one
- * self-contained file, migrated by this things, that `push --snapshot` can
+ * self-contained file, migrated by this rotta, that `push --snapshot` can
  * send back. `@hosted` is no project's name, so no backup command, retention
  * or seed takes the file for a local project's backup, and nothing prunes it.
  * Refuses, writing nothing, when the server has run other migrations than
- * this things, and when the file doesn't hold exactly the rows the server
+ * this rotta, and when the file doesn't hold exactly the rows the server
  * sent.
  */
 const saveHosted = (dir: string, hosted: Hosted, exported: Exported, now: number) =>
@@ -522,7 +522,7 @@ export const settlingSave = <A, E, R>(
       Effect.sync(() => {
         if (saved === undefined) return;
         if (interrupted() === "unchanged") discard();
-        else process.stderr.write(`things: interrupted. ${keptIn(whose, saved)}\n`);
+        else process.stderr.write(`rotta: interrupted. ${keptIn(whose, saved)}\n`);
       }),
     ),
   );
@@ -560,12 +560,12 @@ export const pushProject = (options: PushOptions) =>
         ? {
             name: file,
             migrations: snapshot.migrations,
-            update: "Take the backup again with a things as new as the hosted server",
+            update: "Take the backup again with a rotta as new as the hosted server",
           }
         : {
             name: `project ${from} in ${dir}`,
             migrations: snapshot.migrations,
-            update: "Update this things and open the project with it",
+            update: "Update this rotta and open the project with it",
           };
 
     // With nothing there to replace, a replace is a plain import.

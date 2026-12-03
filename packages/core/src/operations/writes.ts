@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 import { Caller } from "../Caller.ts";
-import { refusalOf, Refused, ValidationError, type ThingsError } from "../errors.ts";
+import { refusalOf, Refused, ValidationError, type RottaError } from "../errors.ts";
 import {
   approveGoalsView,
   commentView,
@@ -334,7 +334,7 @@ export const apply = (input: ApplyInput) =>
  * path, and its problems' paths, made paths into the apply's input. A type
  * invariant, checked once every op has run, is reported as it is.
  */
-export const opFailure = (index: number, op: string | undefined, error: ThingsError) => {
+export const opFailure = (index: number, op: string | undefined, error: RottaError) => {
   const at = `ops[${index}]`;
   const within = (path: string) =>
     path === "" ? at : path.startsWith("[") ? `${at}${path}` : `${at}.${path}`;

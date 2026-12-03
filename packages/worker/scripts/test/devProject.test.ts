@@ -8,8 +8,8 @@ it.each(["package config", "scratch config"])("serves on loopback with the %s", 
   const worker = fileURLToPath(new URL("../../", import.meta.url));
   await withScratchWorker(
     {
-      vars: ["THINGS_DEV_EMAIL=local@example.com"],
-      env: { THINGS_DEV_AI: mode === "scratch config" ? "1" : "0" },
+      vars: ["ROTTA_DEV_EMAIL=local@example.com"],
+      env: { ROTTA_DEV_AI: mode === "scratch config" ? "1" : "0" },
       prepare: async (scratch) => {
         if (mode === "package config") {
           // Exercise the same local wrapper as worker-dev, without its user's files.

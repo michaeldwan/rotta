@@ -39,6 +39,6 @@ export type ConfigFile = typeof ConfigFile.Type;
  * The install's configuration, read by the host (from `config.json` locally)
  * and provided to the core.
  */
-export class ThingsConfig extends Context.Service<ThingsConfig, ConfigFile>()(
-  "@rotta/core/ThingsConfig",
+export class RottaConfig extends Context.Service<RottaConfig, ConfigFile>()(
+  "@rotta/core/RottaConfig",
 ) {}

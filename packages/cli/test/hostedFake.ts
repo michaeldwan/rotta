@@ -1,4 +1,4 @@
-// A stand-in for a hosted things on loopback, where the CLI signs in to
+// A stand-in for a hosted rotta server on loopback, where the CLI signs in to
 // nothing: GET /_/export and POST /_/import as packages/worker/src/worker.ts
 // documents them, over a scratch store of its own, read and loaded with the
 // core's snapshot code as the Worker's Project object does. A test can run it

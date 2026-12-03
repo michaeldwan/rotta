@@ -4,7 +4,7 @@ import { agentActor, startServer, testOwner, type TestServer } from "./launcher.
 
 // Who an MCP write is recorded as: the verified identity as user, clientInfo's name
 // as agent, and the host, session and model the harness sends in
-// X-Things-Host, X-Things-Session and X-Things-Model on each request.
+// X-Rotta-Host, X-Rotta-Session and X-Rotta-Model on each request.
 
 type ID = string | number;
 interface Thing {
@@ -16,9 +16,9 @@ interface Thing {
 
 const pi = { name: "pi", version: "actors-suite" };
 const harness = {
-  "X-Things-Host": "laptop",
-  "X-Things-Session": "session-1",
-  "X-Things-Model": "anthropic/claude-opus-5",
+  "X-Rotta-Host": "laptop",
+  "X-Rotta-Session": "session-1",
+  "X-Rotta-Model": "anthropic/claude-opus-5",
 };
 
 let server: TestServer;
@@ -56,8 +56,8 @@ describe("an MCP write's actor", () => {
 
     // Another connection's write, a comment and a claim carry its own parts.
     const other = createClient(server.url, server.project, {
-      "X-Things-Host": "desktop",
-      "X-Things-Session": "session-2",
+      "X-Rotta-Host": "desktop",
+      "X-Rotta-Session": "session-2",
     });
     const agent = { name: "claude-code", version: "actors-suite" };
     await other.tool("update", { id: thing.id, title: "actors: updated" }, agent);
@@ -71,7 +71,7 @@ describe("an MCP write's actor", () => {
 
   test("leaves out each part whose header is missing or blank", async () => {
     expect((await created({}, "actors: no headers")).created_by).toEqual(agentActor("pi"));
-    expect((await created({ "X-Things-Host": "laptop" }, "actors: host only")).created_by).toEqual({
+    expect((await created({ "X-Rotta-Host": "laptop" }, "actors: host only")).created_by).toEqual({
       user: testOwner,
       host: "laptop",
       agent: "pi",
@@ -79,7 +79,7 @@ describe("an MCP write's actor", () => {
     expect(
       (
         await created(
-          { "X-Things-Session": "session-3", "X-Things-Model": "openai/gpt" },
+          { "X-Rotta-Session": "session-3", "X-Rotta-Model": "openai/gpt" },
           "actors: session and model",
         )
       ).created_by,
@@ -87,7 +87,7 @@ describe("an MCP write's actor", () => {
     expect(
       (
         await created(
-          { "X-Things-Host": "", "X-Things-Session": "   ", "X-Things-Model": " openai/gpt " },
+          { "X-Rotta-Host": "", "X-Rotta-Session": "   ", "X-Rotta-Model": " openai/gpt " },
           "actors: blank headers",
         )
       ).created_by,
@@ -126,7 +126,7 @@ describe("an MCP write's actor", () => {
         method: "initialize",
         params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: pi },
       },
-      { "X-Things-Host": "at-initialize", "X-Things-Session": "session-0" },
+      { "X-Rotta-Host": "at-initialize", "X-Rotta-Session": "session-0" },
     );
     expect(initialized.status).toBe(200);
     await initialized.text();
@@ -143,7 +143,7 @@ describe("an MCP write's actor", () => {
         method: "tools/call",
         params: { name: "create", arguments: { title: "actors: legacy session" } },
       },
-      { ...headers, "X-Things-Host": "on-call" },
+      { ...headers, "X-Rotta-Host": "on-call" },
     );
     expect(called.status).toBe(200);
     const call = (await called.json()) as { result: { content: { text: string }[] } };
@@ -173,7 +173,7 @@ describe("a Codex write's actor", () => {
     const send = (body: unknown, headers: Record<string, string> = {}) =>
       post(server.url, body, {
         ...projectHeaders(server.project),
-        "X-Things-Host": "laptop",
+        "X-Rotta-Host": "laptop",
         ...headers,
       });
     const initialized = await send({
@@ -217,7 +217,7 @@ describe("a Codex write's actor", () => {
     });
     // A session or model header still comes first.
     expect(
-      (await create(3, "actors: codex with headers", { "X-Things-Session": "from-header" }))
+      (await create(3, "actors: codex with headers", { "X-Rotta-Session": "from-header" }))
         .created_by,
     ).toEqual({
       user: testOwner,

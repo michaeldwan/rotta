@@ -40,7 +40,7 @@ export default defineConfig({
         serviceBindings: { AI: "ai-stub" },
         r2Buckets: ["BACKUPS"],
         bindings: {
-          THINGS_CONFIG: worker.env.THINGS_CONFIG.value,
+          ROTTA_CONFIG: worker.env.ROTTA_CONFIG.value,
           SUMMARY_MODEL: summaryModel,
         },
       },
