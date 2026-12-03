@@ -605,6 +605,8 @@ case that edits a project's or the directory's storage directly in
 frontier are in `@rotta/core/testing`. The MCP fixture builds the Worker once
 and starts an isolated test server per file from the same build.
 
-`mise run test` runs every suite. `mise run ci` first runs the deployment dry
-run and smoke test against `examples/cloudflare` installed outside the
-workspace, then runs lint, the test suites and the format check.
+`mise run test` runs every suite. `mise run ci` first packs the worker and CLI
+and installs `examples/cloudflare` and the CLI outside the workspace from the
+tarballs that would be published. It dry-runs the example's deploy and runs the
+deployment smoke test and the push and pull tests against it through the packed
+CLI, then runs lint, the test suites and the format check.

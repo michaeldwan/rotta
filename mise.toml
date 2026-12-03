@@ -83,10 +83,17 @@ depends = ["web-build"]
 run = "pnpm --filter @michaeldwan/rotta-worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
-description = "Install the linked Cloudflare example outside the workspace, dry-run its deploy and smoke-test it locally"
-# The example's config builds its dependencies, including the dashboard and
-# embedded prime. Keep this ahead of any task that generates them in CI.
-run = "ROTTA_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
+description = "Pack the worker and CLI, install the Cloudflare example and the CLI outside the workspace from the tarballs, dry-run the example's deploy, and smoke-test it locally, push and pull through the packed CLI"
+# Packing builds the dashboard and embedded prime. Keep this ahead of any task
+# that generates them in CI, so packing is checked from a fresh checkout.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+packed="$(mktemp -d)"
+trap 'rm -rf "$packed"' EXIT
+node scripts/pack.ts "$packed" >/dev/null
+ROTTA_TEST_HOST=example-cloudflare ROTTA_TEST_PACKED="$packed" pnpm --dir tests/mcp test
+"""
 
 [tasks."worker-dev"]
 description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the ROTTA_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. ROTTA_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."

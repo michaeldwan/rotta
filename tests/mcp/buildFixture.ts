@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { TestProject } from "vitest/node";
 import { exampleHost } from "./example.js";
 import { hostedUser, inheritedEnv } from "./hosted.js";
-import { installExample } from "./installExample.js";
+import { installCli, installExample, packedTarballs } from "./installExample.js";
 
 const exec = promisify(execFile);
 const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
@@ -18,13 +18,22 @@ const devProject = fileURLToPath(
 declare module "vitest" {
   interface ProvidedContext {
     workerBuild: string;
+    /** The packed CLI's bin, installed outside the workspace, when testing the example. */
+    installedCli: string;
   }
 }
 
-/** Build once, then let each test file run the output with isolated storage. */
+/**
+ * Build once, then let each test file run the output with isolated storage.
+ * The example is built from the packed worker tarball, and the packed CLI is
+ * installed beside it.
+ */
 export default async function buildFixture(project: TestProject) {
   const dir = await mkdtemp(join(tmpdir(), "rotta-mcp-worker-"));
-  const cleanup = () => rm(dir, { recursive: true, force: true });
+  const cliDir = await mkdtemp(join(tmpdir(), "rotta-mcp-cli-"));
+  const cleanup = async () => {
+    await Promise.all([dir, cliDir].map((d) => rm(d, { recursive: true, force: true })));
+  };
   const env = {
     ...inheritedEnv(),
     WRANGLER_LOG_PATH: join(dir, "wrangler.log"),
@@ -32,7 +41,12 @@ export default async function buildFixture(project: TestProject) {
   };
   try {
     if (exampleHost) {
-      await installExample(dir, env);
+      const tarballs = await packedTarballs();
+      const [, cli] = await Promise.all([
+        installExample(dir, env, tarballs.worker),
+        installCli(cliDir, env, tarballs.cli),
+      ]);
+      project.provide("installedCli", cli);
     } else {
       await exec(process.execPath, [devProject, dir], { env });
     }

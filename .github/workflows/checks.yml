@@ -23,8 +23,8 @@ jobs:
         with:
           install: true
 
-      # The linked Worker must build the dashboard and embedded prime itself.
-      - name: Smoke-test the linked Cloudflare example
+      # Packing must build the dashboard and embedded prime itself.
+      - name: Smoke-test the Cloudflare example and the CLI from packed tarballs
         run: mise run test:mcp:example:cloudflare
 
       - name: Lint and typecheck

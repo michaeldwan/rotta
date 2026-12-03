@@ -2,12 +2,17 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { inject } from "vitest";
 import { createClient, type Actor } from "./client.js";
+import { exampleHost } from "./example.js";
 import { hostedUser, inheritedEnv, seedProjects, testRuntime } from "./hosted.js";
 
-const cli = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
+const source = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
 
-/** Runs the CLI without inheriting the caller's store or server settings. */
+/**
+ * Runs the CLI without inheriting the caller's store or server settings: the
+ * packed CLI against the example, else the checkout's source.
+ */
 export function rotta(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
+  const cli = exampleHost ? inject("installedCli") : source;
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
     execFile(
       process.execPath,

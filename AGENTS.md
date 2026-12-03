@@ -16,10 +16,14 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run test` runs package, workerd, Worker and dashboard tests, and the
   black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
-- `mise run ci` smoke-tests the linked Cloudflare example, then
-  lint, test and fmt-check, as CI does. The example is installed outside the
-  workspace in a temporary directory, and runs first so it builds its own
-  assets and embedded prime from a fresh checkout.
+- `mise run ci` runs `test:mcp:example:cloudflare`, then lint, test and
+  fmt-check, as CI does. That task packs the worker and CLI, installs the
+  Cloudflare example and the CLI from the tarballs outside the workspace in
+  temporary directories, dry-runs the example's deploy, and runs the
+  deployment smoke test and the push and pull tests against it through the
+  packed CLI. It runs first so packing builds the dashboard and embedded
+  prime from a fresh checkout. The example depends on the worker at its
+  release version; the task fails when the two differ.
 - `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
