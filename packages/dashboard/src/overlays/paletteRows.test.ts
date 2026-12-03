@@ -58,7 +58,7 @@ describe("paletteList", () => {
     assert.deepStrictEqual(
       list.groups.map((group) => [group.heading, group.rows.map(rowKey)]),
       [
-        ["Under T1", ["t2", "t3"]],
+        ["Under R1", ["t2", "t3"]],
         ["Everywhere else", ["t9"]],
       ],
     );
@@ -98,9 +98,10 @@ describe("paletteScope", () => {
 });
 
 describe("searchText", () => {
-  it("sends an id written T12 as 12, and anything else as typed", () => {
-    assert.strictEqual(searchText(" T12 "), "12");
-    assert.strictEqual(searchText("t7"), "7");
+  it("sends an id written R12 as 12, and anything else as typed", () => {
+    assert.strictEqual(searchText(" R12 "), "12");
+    assert.strictEqual(searchText("r7"), "7");
+    assert.strictEqual(searchText("T7"), "T7");
     assert.strictEqual(searchText("Tests"), "Tests");
   });
 });

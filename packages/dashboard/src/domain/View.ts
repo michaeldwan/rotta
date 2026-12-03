@@ -46,7 +46,7 @@ export const viewInfo: Readonly<Record<ViewName, ViewInfo>> = {
   },
   ready: {
     label: "Ready",
-    blurb: "Nothing blocks these. Hand one to an agent with /things:execute.",
+    blurb: "Nothing blocks these. Hand one to an agent with /rotta:execute.",
     icon: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 0 1 0-11z",
     section: "Queues",
   },

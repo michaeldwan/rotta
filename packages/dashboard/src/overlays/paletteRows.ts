@@ -52,12 +52,12 @@ export const queryWords = (query: string): ReadonlyArray<string> =>
     .filter((word) => word !== "");
 
 /**
- * The query the server is sent. The dashboard writes ids as `T12`, which the
- * search doesn't read, so `T12` goes as `12`.
+ * The query the server is sent. The dashboard writes ids as `R12`, which the
+ * search doesn't read, so `R12` goes as `12`.
  */
 export const searchText = (query: string): string => {
   const text = query.trim();
-  return /^t\d+$/iu.test(text) ? text.slice(1) : text;
+  return /^r\d+$/iu.test(text) ? text.slice(1) : text;
 };
 
 /**
@@ -120,7 +120,7 @@ export const paletteList = (options: {
   else if (scope === null) groups.push({ heading: "Things", rows: thingRows(items) });
   else {
     groups.push({
-      heading: `Under T${scope.id}`,
+      heading: `Under R${scope.id}`,
       rows: thingRows(items.filter((thing) => scope.ids.has(thing.id))),
     });
     groups.push({

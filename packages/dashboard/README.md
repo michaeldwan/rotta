@@ -1,6 +1,6 @@
-# @things/dashboard
+# @rotta/dashboard
 
-The things dashboard on [Effect UI](https://github.com/Effect-TS/ui). The
+The rotta dashboard on [Effect UI](https://github.com/Effect-TS/ui). The
 Worker serves its build.
 
 ## Layout
@@ -42,7 +42,7 @@ Worker serves its build.
 ## Commands
 
 - `mise run web-build` builds it into `dist/assets.js`, the
-  `@things/dashboard/assets` module: each built file's bytes by its path.
+  `@rotta/dashboard/assets` module: each built file's bytes by its path.
   The Worker serves it, and the Worker's build makes its own
   (`packages/worker/scripts/buildHost.ts`).
 - `mise run web-dev` runs Vite on port 5173 in front of this worktree's

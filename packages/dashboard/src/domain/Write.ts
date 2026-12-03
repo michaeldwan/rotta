@@ -112,9 +112,9 @@ export const closePlanMessage = "Closed after review in the dashboard.";
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-/** The things a write names, as a toast says them: `T12`, or `3 notes`. */
+/** The things a write names, as a toast says them: `R12`, or `3 notes`. */
 const whatOf = (ids: ReadonlyArray<number>, noun = "notes"): string =>
-  ids.length === 1 ? `T${ids[0]}` : `${ids.length} ${noun}`;
+  ids.length === 1 ? `R${ids[0]}` : `${ids.length} ${noun}`;
 
 /** What to call several written things: notes, tasks or plans when they share a type. */
 const nounOf = (things: ReadonlyArray<WrittenThing>): string => {
@@ -148,10 +148,10 @@ export const doneText = (request: WriteRequest, done: WriteDone): string => {
     case "Move":
       return request.parent === null
         ? `Moved ${whatOf(ids)} to the inbox`
-        : `Moved ${whatOf(ids)} under T${request.parent}`;
+        : `Moved ${whatOf(ids)} under R${request.parent}`;
     case "MakeTask": {
       const what = whatOf(ids);
-      const under = request.parent === null ? "" : ` under T${request.parent}`;
+      const under = request.parent === null ? "" : ` under R${request.parent}`;
       return ids.length === 1 ? `${what} is a task now${under}` : `${what} are tasks now${under}`;
     }
     case "Close": {
@@ -171,24 +171,24 @@ export const doneText = (request: WriteRequest, done: WriteDone): string => {
       return `Reopened ${whatOf(ids, nounOf(done.things))}`;
     case "Approve": {
       if (request.goals !== null)
-        return `Approved goal ${request.goals.join(", ")} of T${request.id}`;
+        return `Approved goal ${request.goals.join(", ")} of R${request.id}`;
       return done.skipped > 0
-        ? `Approved the goals of T${request.id}; ${done.skipped} left as they were`
-        : `Approved the goals of T${request.id}`;
+        ? `Approved the goals of R${request.id}; ${done.skipped} left as they were`
+        : `Approved the goals of R${request.id}`;
     }
     case "Comment":
-      return `Comment added to T${request.id}`;
+      return `Comment added to R${request.id}`;
     case "Release":
-      return `Released the claim on T${request.id}`;
+      return `Released the claim on R${request.id}`;
     case "Create": {
       const id = done.things[0]?.id;
-      const where = request.parent === null ? " in the inbox" : ` under T${request.parent}`;
-      return `Saved ${id === undefined ? "it" : `T${id}`}${request.type === "note" || request.parent !== null ? where : ""}`;
+      const where = request.parent === null ? " in the inbox" : ` under R${request.parent}`;
+      return `Saved ${id === undefined ? "it" : `R${id}`}${request.type === "note" || request.parent !== null ? where : ""}`;
     }
   }
 };
 
-/** What a write would have done, as a refusal says it: "Couldn't cancel T12". */
+/** What a write would have done, as a refusal says it: "Couldn't cancel R12". */
 const tried = (request: WriteRequest): string => {
   const ids = writeIds(request);
   switch (request._tag) {
@@ -201,11 +201,11 @@ const tried = (request: WriteRequest): string => {
     case "Reopen":
       return `reopen ${whatOf(ids, "things")}`;
     case "Approve":
-      return `approve the goals of T${request.id}`;
+      return `approve the goals of R${request.id}`;
     case "Comment":
-      return `comment on T${request.id}`;
+      return `comment on R${request.id}`;
     case "Release":
-      return `release the claim on T${request.id}`;
+      return `release the claim on R${request.id}`;
     case "Create":
       return `save the ${request.type}`;
   }
@@ -221,7 +221,7 @@ export const refusedText = (request: WriteRequest, refused: WriteRefused): strin
   if (refused.conflict !== undefined) {
     const ids = writeIds(request);
     const id = refused.conflict.thing_id ?? (ids.length === 1 ? ids[0] : undefined);
-    const which = id === undefined ? "A thing" : `T${id}`;
+    const which = id === undefined ? "A thing" : `R${id}`;
     return `${which} changed underneath this page: it is ${statusWord[refused.conflict.current]} now, not ${statusWord[refused.conflict.expected]}. Nothing was written.`;
   }
   return `Couldn't ${tried(request)}: ${refused.message}`;

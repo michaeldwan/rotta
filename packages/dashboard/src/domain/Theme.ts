@@ -10,7 +10,7 @@ export const ThemeChoice = Schema.Literals(["system", "light", "dark"]);
 export type ThemeChoice = typeof ThemeChoice.Type;
 
 /** The localStorage key a choice is kept under; index.html reads the same key. */
-export const themeStorageKey = "things-theme";
+export const themeStorageKey = "rotta-theme";
 
 /** The choice after this one, as the footer's Theme button cycles: system, light, dark. */
 export const nextTheme = (choice: ThemeChoice): ThemeChoice =>

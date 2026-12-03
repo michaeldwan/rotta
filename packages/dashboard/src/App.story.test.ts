@@ -205,7 +205,7 @@ describe("App", () => {
         act(
           ShellAction.RequestedToast({
             toast: {
-              text: "Canceled T12",
+              text: "Canceled R12",
               tone: "done",
               undo: { write: reopen, after: "" },
               ids: [12],

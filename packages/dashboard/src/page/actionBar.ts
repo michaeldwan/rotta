@@ -32,9 +32,9 @@ export type ActionBar =
     }
   /** A plan with goals not approved: Approve. Its reasons say what else blocks it. */
   | { readonly _tag: "Approve"; readonly count: number; readonly reasons: ReadonlyArray<Reason> }
-  /** A plan with no goals: the /things:plan command. */
+  /** A plan with no goals: the /rotta:plan command. */
   | { readonly _tag: "NoGoals"; readonly reasons: ReadonlyArray<Reason> }
-  /** Ready: the /things:execute command. `built` when everything under it is closed and its goals are left to check. */
+  /** Ready: the /rotta:execute command. `built` when everything under it is closed and its goals are left to check. */
   | { readonly _tag: "Ready"; readonly built: boolean; readonly goals: number }
   /** A note: Move under a plan, Make it a task, Cancel. */
   | {

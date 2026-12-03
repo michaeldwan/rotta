@@ -100,7 +100,7 @@ export const workStates = (
 // The filter
 // ---------------------------------------------------------------------------
 
-/** What a filter query looks for: an id prefix (`12`, `T12`), or words that must all be in the title. */
+/** What a filter query looks for: an id prefix (`12`, `R12`), or words that must all be in the title. */
 export type OutlineQuery =
   | { readonly _tag: "Id"; readonly prefix: string }
   | { readonly _tag: "Words"; readonly words: ReadonlyArray<string> };
@@ -108,7 +108,7 @@ export type OutlineQuery =
 export const parseQuery = (query: string): OutlineQuery | undefined => {
   const text = query.trim();
   if (text === "") return undefined;
-  const id = /^[Tt#]?(\d+)$/.exec(text);
+  const id = /^[Rr#]?(\d+)$/.exec(text);
   if (id !== null) return { _tag: "Id", prefix: id[1]! };
   return { _tag: "Words", words: text.toLowerCase().split(/\s+/) };
 };
