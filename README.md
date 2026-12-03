@@ -177,11 +177,13 @@ It asks you before each change to your account. To do it by hand, follow the
 [Cloudflare guide](docs/cloudflare.md), which also covers updating, adding
 people, backups and restore, and moving projects between servers.
 
-### Try it locally
+### Or try it locally first
 
-The same deployment repo runs on your machine under `cf dev`, before or after
-you deploy. It starts with no projects, and needs an email to sign every local
-request in as:
+To try rotta before you deploy, run the deployment repo on your machine under
+`cf dev` instead. Create it as in
+[step 1 of the Cloudflare guide](docs/cloudflare.md#1-create-the-deployment-repo),
+then skip Access and the deploy. It starts with no projects, and needs an
+email to sign every local request in as:
 
 ```sh
 echo 'ROTTA_DEV_EMAIL=you@example.com' > .dev.vars
