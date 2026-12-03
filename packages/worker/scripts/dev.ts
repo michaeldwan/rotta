@@ -456,7 +456,7 @@ const resetCommand = async () => {
 
 const banner = (base: string) => {
   say(`Worker on ${base} (cf dev), state in ${state}`);
-  say(`dashboard: ${base}/things/   MCP: ${base}/mcp`);
+  say(`dashboard: ${base}/rotta/   MCP: ${base}/mcp`);
   say(`Claude Code: ROTTA_MCP_URL=${base}/mcp claude --plugin-dir harness/claude-code`);
 };
 

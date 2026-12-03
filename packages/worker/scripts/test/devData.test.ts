@@ -18,7 +18,7 @@ it("generates every dev project with goals in each state and a live claim", asyn
     for (const project of projects) {
       expect((await tool(origin, project, "list", all)).items.length, project).toBeGreaterThan(0);
     }
-    const things = await tool(origin, "things", "list", {
+    const things = await tool(origin, "rotta", "list", {
       ...all,
       fields: ["id", "title", "frontier", "claim"],
     });
@@ -27,9 +27,8 @@ it("generates every dev project with goals in each state and a live claim", asyn
     );
     expect(things.items.filter((thing) => thing["claim"] !== undefined)).toHaveLength(1);
     const review = things.items.find((thing) => thing["title"] === "Rework goal review")!;
-    const [plan] = (
-      await tool(origin, "things", "show", { ids: [review["id"]], fields: ["goals"] })
-    ).items;
+    const [plan] = (await tool(origin, "rotta", "show", { ids: [review["id"]], fields: ["goals"] }))
+      .items;
     const goals = plan!["goals"] as Array<{ state: string; verdict?: string }>;
     // An approved goal edited since reads declared again.
     expect(goals.map((goal) => [goal.verdict ?? "none", goal.state])).toEqual([
@@ -41,11 +40,11 @@ it("generates every dev project with goals in each state and a live claim", asyn
       ["approved", "declared"],
     ]);
     const claimed = things.items.find((thing) => thing["claim"] !== undefined)!;
-    expect(generated.claims).toEqual([{ project: "things", token: expect.any(String) }]);
+    expect(generated.claims).toEqual([{ project: "rotta", token: expect.any(String) }]);
     await delay(5);
     await renewClaims(origin, generated.claims);
     const [renewed] = (
-      await tool(origin, "things", "show", { ids: [claimed["id"]], fields: ["claim"] })
+      await tool(origin, "rotta", "show", { ids: [claimed["id"]], fields: ["claim"] })
     ).items;
     const before = claimed["claim"] as { expires_at: string };
     const after = renewed!["claim"] as { expires_at: string };
@@ -53,10 +52,10 @@ it("generates every dev project with goals in each state and a live claim", asyn
 
     // Releasing the lease leaves the same thing ID in place. The saved
     // token must not create a new claim for it on restart.
-    await tool(origin, "things", "release", { ids: [claimed["id"]] });
+    await tool(origin, "rotta", "release", { ids: [claimed["id"]] });
     await renewClaims(origin, generated.claims);
     const [released] = (
-      await tool(origin, "things", "show", { ids: [claimed["id"]], fields: ["claim"] })
+      await tool(origin, "rotta", "show", { ids: [claimed["id"]], fields: ["claim"] })
     ).items;
     expect(released!["claim"]).toBeUndefined();
 
@@ -64,7 +63,7 @@ it("generates every dev project with goals in each state and a live claim", asyn
       (thing) => thing["title"] === "Push changes over a WebSocket",
     )!;
     const [linked] = (
-      await tool(origin, "things", "show", { ids: [webSocket["id"]], fields: ["edges"] })
+      await tool(origin, "rotta", "show", { ids: [webSocket["id"]], fields: ["edges"] })
     ).items;
     expect(linked!["edges"]).toMatchObject({
       outgoing: { relates_to: [{ title: "Ship offline mode" }] },
@@ -72,7 +71,7 @@ it("generates every dev project with goals in each state and a live claim", asyn
 
     // Large adds filler plans and notes, with request shapes small never sends.
     await generate(origin, { size: "large", seed: 2 });
-    const large = await tool(origin, "things", "list", all);
+    const large = await tool(origin, "rotta", "list", all);
     expect(large.items.length).toBeGreaterThan(things.items.length + 300);
   });
 });

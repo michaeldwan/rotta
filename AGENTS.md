@@ -39,7 +39,7 @@ Node with no DOM, by `mise run web-test` rather than `test:packages`. `tests/wor
 ## Stores and safety
 
 **Spec from live, behavior verified against a dev or scratch store.** This
-project's backlog is the `things` project on the hosted server. Read task specs
+project's backlog is the `rotta` project on the hosted server. Read task specs
 with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
@@ -106,7 +106,7 @@ doesn't fire under `cf dev`.
 
 Both generate dev data through a temporary Worker before opening the serving
 port on first run. `mise run data:seed` uses the same generator for the
-projects `things`, `acme/web` and `inbox`, written through MCP by
+projects `rotta`, `acme/web` and `inbox`, written through MCP by
 `packages/worker/scripts/devData.ts`. They cover deep nesting, long titles and
 bodies, goals in every state, comments from several agents, every edge type,
 tags, and a claim whose lease each start of the loop extends. `data:seed` leaves
@@ -123,14 +123,14 @@ scratch store:
 
 ```sh
 scratch="$(mktemp -d)"
-bin/rotta-dev pull things https://<hosted rotta server> --dir "$scratch"
+bin/rotta-dev pull rotta https://<hosted rotta server> --dir "$scratch"
 ```
 
 Then, with `worker-dev` or `web-dev` running, push it over the generated
-`things`:
+`rotta`:
 
 ```sh
-bin/rotta-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace
+bin/rotta-dev push rotta http://127.0.0.1:8787 --dir "$scratch" --replace
 ```
 
 A push is refused when the branch has migrations the copy lacks.
@@ -138,13 +138,13 @@ A push is refused when the branch has migrations the copy lacks.
 
 ## MCP and harnesses
 
-The repo carries no MCP config. `mise.toml` sets `ROTTA_PROJECT=things`; the
-Claude Code plugin and pi extension send it as `X-Rotta-Project` to
-`ROTTA_MCP_URL`, which has no default: without it Claude Code reports the
+The repo carries no MCP config. The Claude Code plugin and pi extension send
+the project as `X-Rotta-Project` to `ROTTA_MCP_URL`, which has no default: without it Claude Code reports the
 server's missing variable, pi registers nothing, and `scripts/install-codex`
-refuses. Without `ROTTA_PROJECT`, they and the Codex helper fall back to the repo's `rotta.project` git config, then the
-`origin` repository name (`docs/connect-agents.md`, "Choose a project"). This
-repo sets the project explicitly because its backlog keeps the name `things`.
+refuses. The project is `ROTTA_PROJECT`, else the repo's `rotta.project` git
+config, else the `origin` repository name (`docs/connect-agents.md`, "Choose a
+project"). This repo sets neither, so its project is its repository name,
+`rotta`.
 No header means only `prime`; a pi session without a project registers no
 rotta integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
@@ -161,9 +161,9 @@ A test session must explicitly use a dev MCP URL, such as `worker-dev`'s. From
 this worktree:
 
 ```sh
-ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   claude --plugin-dir harness/claude-code
-ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   pi -e ./harness/pi
 codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
 ```

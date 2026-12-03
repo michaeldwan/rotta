@@ -2,13 +2,6 @@
 node = "24"
 pnpm = "11.17.0"
 
-# The project this repo's backlog lives in. Its name, `things`, is the
-# existing backlog project on the hosted server. The Claude Code plugin and the
-# pi extension send it to the rotta server as the X-Rotta-Project header; a
-# shell with mise active passes it to both.
-[env]
-ROTTA_PROJECT = "things"
-
 [settings]
 
 # mise deps auto-installs package dependencies before tasks run. One provider
