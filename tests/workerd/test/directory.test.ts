@@ -2,7 +2,7 @@
 // @effect/sql-sqlite-do: each step returns or refuses what it does on
 // node:sqlite.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { exerciseDirectory, expectedDirectory } from "@things/core/testing";
+import { exerciseDirectory, expectedDirectory } from "@rotta/core/testing";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";

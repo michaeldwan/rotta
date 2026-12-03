@@ -2,14 +2,14 @@
 // @effect/sql-sqlite-do: it reads, loads and refuses as on node:sqlite, and a
 // snapshot read in one object loads into another.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { IdCounter, loadSnapshot, migrate, readSnapshot, snapshotState } from "@things/core";
+import { IdCounter, loadSnapshot, migrate, readSnapshot, snapshotState } from "@rotta/core";
 import {
   exerciseSnapshot,
   expectedNextCommentId,
   expectedSnapshot,
   nextCommentId,
   seedSnapshotFixture,
-} from "@things/core/testing";
+} from "@rotta/core/testing";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect, Layer } from "effect";

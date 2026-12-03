@@ -1,4 +1,4 @@
-import { projectNameError } from "@things/core";
+import { projectNameError } from "@rotta/core";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect } from "effect";
 import { directory, hostedDirectory, refused, type Refused } from "./Directory.ts";

@@ -1,5 +1,5 @@
 {
-  "name": "@things/server",
+  "name": "@rotta/server",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,7 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@things/core": "workspace:*",
+    "@rotta/core": "workspace:*",
     "effect": "catalog:",
     "mustache": "4.2.0"
   },

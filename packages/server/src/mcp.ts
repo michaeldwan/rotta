@@ -13,7 +13,7 @@ import {
   toRefusal,
   ValidationError,
   type ToolName,
-} from "@things/core";
+} from "@rotta/core";
 import {
   type Headers,
   HttpBody,
@@ -46,7 +46,7 @@ export type ToolRefusal = typeof ToolRefusal.Type;
  * client that finds `structuredContent` hands the model that instead of the
  * text, which would turn a procedure into one JSON-escaped string.
  */
-export const TextResult = Context.Reference<boolean>("@things/server/TextResult", {
+export const TextResult = Context.Reference<boolean>("@rotta/server/TextResult", {
   defaultValue: () => false,
 });
 

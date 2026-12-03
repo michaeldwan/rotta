@@ -2,7 +2,7 @@
 // listed by their names; the directory that registers them; and the store
 // each environment defaults to.
 import { assert, describe, it } from "@effect/vitest";
-import { Directory } from "@things/core";
+import { Directory } from "@rotta/core";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {

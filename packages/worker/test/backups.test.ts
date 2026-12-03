@@ -1,4 +1,4 @@
-import { Directory, makeMigrate, migrations, type Snapshot } from "@things/core";
+import { Directory, makeMigrate, migrations, type Snapshot } from "@rotta/core";
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { createScheduledController, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";

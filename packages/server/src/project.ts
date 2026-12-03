@@ -1,4 +1,4 @@
-import { projectNameError } from "@things/core";
+import { projectNameError } from "@rotta/core";
 import { Effect } from "effect";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { errorResponse } from "./guard.ts";

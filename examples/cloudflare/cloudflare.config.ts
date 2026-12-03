@@ -1,4 +1,4 @@
-import { thingsWorker } from "@things/worker/config";
+import { thingsWorker } from "@rotta/worker/config";
 import { defineConfig } from "cf/config";
 import { options } from "./things.ts";
 

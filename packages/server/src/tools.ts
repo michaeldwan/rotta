@@ -15,7 +15,7 @@ import {
   type OperationName,
   type ToolDefinition,
   type ToolName,
-} from "@things/core";
+} from "@rotta/core";
 import { Effect, Layer, Schema } from "effect";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import type { SqlClient } from "effect/sql/SqlClient";

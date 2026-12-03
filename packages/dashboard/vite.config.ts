@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 import { writeAssetsModule } from "./scripts/assetsModule.ts";
 
 // The build goes to dist/site, then into dist/assets.js, the module that
-// `@things/dashboard/assets` names: each built file's bytes by its path.
+// `@rotta/dashboard/assets` names: each built file's bytes by its path.
 // The Worker serves it: index.html for every page, and the assets under
 // /_/assets/, in the `_` segment the server keeps for itself.
 //

@@ -13,4 +13,4 @@ export class Identity extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<string | undefined>;
   }
->()("@things/server/Identity") {}
+>()("@rotta/server/Identity") {}

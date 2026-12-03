@@ -40,5 +40,5 @@ export type ConfigFile = typeof ConfigFile.Type;
  * and provided to the core.
  */
 export class ThingsConfig extends Context.Service<ThingsConfig, ConfigFile>()(
-  "@things/core/ThingsConfig",
+  "@rotta/core/ThingsConfig",
 ) {}

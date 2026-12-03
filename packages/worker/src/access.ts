@@ -1,4 +1,4 @@
-import type { AuthMiddleware } from "@things/server";
+import type { AuthMiddleware } from "@rotta/server";
 import { Effect } from "effect";
 import { HttpServerResponse } from "effect/http";
 

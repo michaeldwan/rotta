@@ -7,7 +7,7 @@ import type { ListThing, Thing } from "#domain/Api";
 import { doneToast, infoToast, WriteRequest } from "#domain/Write";
 import { SendWrite } from "#queries/SendWrite";
 import { Overlay, Shell, ShellAction, shellValue } from "#shell/Shell";
-import type { Goal } from "@things/core/dashboard/schema";
+import type { Goal } from "@rotta/core/dashboard/schema";
 import { at, detail, row } from "./fixtures.ts";
 import { CopyText, ThingArticle, ThingArticleMessage, ThingPageNoDeps } from "./ThingPage.ts";
 

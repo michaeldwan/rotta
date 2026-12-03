@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Snapshot } from "@things/core";
+import type { Snapshot } from "@rotta/core";
 import { Effect } from "effect";
 
 const prefix = "backups/";

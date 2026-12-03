@@ -1,7 +1,7 @@
 // Prime rendered from the install's config: the models and hooks a topic
 // fills in, the harness fragments, and the config the execution topics refuse.
 import { assert, describe, it } from "@effect/vitest";
-import type { ConfigFile } from "@things/core";
+import type { ConfigFile } from "@rotta/core";
 import { Result } from "effect";
 import Mustache from "mustache";
 import { harnessFor, renderTopic, topics, type Harness } from "../src/index.ts";

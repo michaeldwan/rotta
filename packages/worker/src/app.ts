@@ -1,7 +1,7 @@
-// What the Worker's two Durable Objects share to serve @things/server's app:
+// What the Worker's two Durable Objects share to serve @rotta/server's app:
 // each project's object for its project, and the Directory object for what
 // isn't one project's.
-import { ConfigFile } from "@things/core";
+import { ConfigFile } from "@rotta/core";
 import {
   type AppOptions,
   Identity,
@@ -10,8 +10,8 @@ import {
   PrimeText,
   type Store,
   StoreError,
-} from "@things/server";
-import { files } from "@things/dashboard/assets";
+} from "@rotta/server";
+import { files } from "@rotta/dashboard/assets";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import type { WorkerEnv } from "./env.ts";

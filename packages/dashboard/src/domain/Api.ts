@@ -24,7 +24,7 @@ export {
   ThingList,
   VersionResponse,
   WriteResult,
-} from "@things/core/dashboard/schema";
+} from "@rotta/core/dashboard/schema";
 
 /**
  * A request to the dashboard API that failed: the server's `{error}`, or what

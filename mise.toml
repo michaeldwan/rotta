@@ -50,10 +50,10 @@ run = "pnpm install"
 auto = true
 
 [tasks.web-build]
-description = "Build the dashboard (@things/dashboard, vite) into the assets module the Worker serves it from"
+description = "Build the dashboard (@rotta/dashboard, vite) into the assets module the Worker serves it from"
 # Builds packages/dashboard into packages/dashboard/dist/assets.js, the
-# @things/dashboard/assets module: each built file's bytes by its path.
-run = "pnpm --filter @things/dashboard run build"
+# @rotta/dashboard/assets module: each built file's bytes by its path.
+run = "pnpm --filter @rotta/dashboard run build"
 
 [tasks.web-dev]
 description = "The dashboard iteration loop: the Worker under cf dev on port 8787 (worker-dev), generating dev data first into fresh state, with vite in front on port 5173 (HMR on packages/dashboard/src). Ctrl-C stops both. Pass --port <port> after -- for another Worker port. Use this for any work on packages/dashboard/src."
@@ -67,7 +67,7 @@ run = "echo 'worktree ready — mise run web-dev serves the Worker with dev data
 
 [tasks.web-test]
 description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard, vitest with @effect/vitest)"
-run = "pnpm --filter @things/dashboard run test"
+run = "pnpm --filter @rotta/dashboard run test"
 
 [tasks."test:mcp"]
 description = "Typecheck and run the black-box MCP suite against the Worker under cf dev on fresh local state"
@@ -76,7 +76,7 @@ run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
 description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
-run = "pnpm --filter './packages/*' --filter '!@things/dashboard' --filter '!@things/worker' run test"
+run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@rotta/worker' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -85,7 +85,7 @@ run = "pnpm --dir tests/workerd test"
 [tasks."test:worker"]
 description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on its own vitest 4): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
 depends = ["web-build"]
-run = "pnpm --filter @things/worker run test"
+run = "pnpm --filter @rotta/worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
 description = "Install the linked Cloudflare example outside the workspace and run the MCP suite under cf dev"

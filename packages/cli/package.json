@@ -1,9 +1,9 @@
 {
-  "name": "@michaeldwan/things",
+  "name": "@rotta/cli",
   "version": "2026.10.1",
   "private": true,
   "bin": {
-    "things": "./src/main.ts"
+    "rotta": "./src/main.ts"
   },
   "type": "module",
   "scripts": {
@@ -14,8 +14,8 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@modelcontextprotocol/sdk": "1.32.1",
-    "@things/core": "workspace:*",
-    "@things/server": "workspace:*",
+    "@rotta/core": "workspace:*",
+    "@rotta/server": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

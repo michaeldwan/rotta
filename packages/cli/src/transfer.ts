@@ -1,6 +1,6 @@
 // `things push` and `things pull`: copy a whole project between this store and
 // a hosted things (the Worker in packages/worker), in either direction. Every
-// project row moves as it is, ids kept (a `Snapshot` in @things/core), and the
+// project row moves as it is, ids kept (a `Snapshot` in @rotta/core), and the
 // destination's rows become the source's: nothing is merged. Aliases live in
 // the directory, not the project, so they stay behind.
 //
@@ -38,8 +38,8 @@ import {
   type Snapshot,
   type SnapshotRefused,
   snapshotState,
-} from "@things/core";
-import { isLoopbackHost } from "@things/server";
+} from "@rotta/core";
+import { isLoopbackHost } from "@rotta/server";
 import { Data, Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";

@@ -3,7 +3,7 @@
 // reference names every frontier reason, and nothing teaches a retired status
 // or command-line input syntax.
 import { assert, describe, it } from "@effect/vitest";
-import { frontierReasonTypes, type ConfigFile } from "@things/core";
+import { frontierReasonTypes, type ConfigFile } from "@rotta/core";
 import { Result } from "effect";
 import {
   renderInstructions,

@@ -1,5 +1,5 @@
-import { ConfigFile, Directory, projectNameError } from "@things/core";
-import { StoreError } from "@things/server";
+import { ConfigFile, Directory, projectNameError } from "@rotta/core";
+import { StoreError } from "@rotta/server";
 import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";

@@ -16,7 +16,7 @@ import {
 } from "#components/Thing";
 import { actorLongName, actorName, actorTitle } from "#domain/Actor";
 import type { Thing } from "#domain/Api";
-import type { Comment, Goal } from "@things/core/dashboard/schema";
+import type { Comment, Goal } from "@rotta/core/dashboard/schema";
 import { heldFor, timeAgo } from "#domain/Time";
 import {
   indexThings,

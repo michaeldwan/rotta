@@ -1,5 +1,5 @@
 {
-  "name": "@things/core",
+  "name": "@rotta/core",
   "private": true,
   "type": "module",
   "exports": {

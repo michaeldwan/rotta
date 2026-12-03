@@ -28,7 +28,7 @@ export const buildHost = async (): Promise<void> => {
   try {
     await run("pnpm", [
       "--filter",
-      "@things/dashboard",
+      "@rotta/dashboard",
       "run",
       "build",
       "--outDir",

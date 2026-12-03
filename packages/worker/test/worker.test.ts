@@ -1,7 +1,7 @@
 // The Worker in workerd: who a request is from, how a project comes to exist
 // and which project a name reaches. Requests go through the Worker's own
 // fetch handler with the identity Cloudflare Access would supply.
-import { Directory } from "@things/core";
+import { Directory } from "@rotta/core";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";

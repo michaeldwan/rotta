@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
-import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
+import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@rotta/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";

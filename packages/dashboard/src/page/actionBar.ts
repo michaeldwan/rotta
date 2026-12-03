@@ -1,5 +1,5 @@
 import type { ThingClaim } from "#domain/Api";
-import type { Goal } from "@things/core/dashboard/schema";
+import type { Goal } from "@rotta/core/dashboard/schema";
 import {
   isClosed,
   progressOf,

@@ -12,7 +12,7 @@ export class IdCounter extends Context.Service<
   {
     readonly nextThingId: Effect.Effect<ThingId, SqlError>;
   }
->()("@things/core/IdCounter") {
+>()("@rotta/core/IdCounter") {
   /**
    * The counter kept in the project's database: the `things` row of the
    * `counters` table. Run it inside the transaction that inserts the thing, so

@@ -2,7 +2,7 @@
 // serves. A project's database is created by its first write, never by
 // connecting or reading: until then the server holds no database, reads run on
 // an empty one, and the first write creates the project's.
-import type { Directory, IdCounter } from "@things/core";
+import type { Directory, IdCounter } from "@rotta/core";
 import { Context, Effect, Layer, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { Store } from "./Store.ts";
@@ -41,7 +41,7 @@ export class ProjectDatabase extends Context.Service<
       E | Directory.NameTakenError
     >;
   }
->()("@things/server/ProjectDatabase") {}
+>()("@rotta/server/ProjectDatabase") {}
 
 /**
  * The project's database, open for the layer's life from when it's opened:

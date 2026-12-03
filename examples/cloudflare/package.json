@@ -1,9 +1,9 @@
 {
-  "name": "things-cloudflare-example",
+  "name": "rotta-cloudflare-example",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@things/worker": "link:../../packages/worker"
+    "@rotta/worker": "link:../../packages/worker"
   },
   "devDependencies": {
     "cf": "1.0.0-beta.12",

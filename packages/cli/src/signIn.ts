@@ -14,7 +14,7 @@ import {
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isLoopbackHost } from "@things/server";
+import { isLoopbackHost } from "@rotta/server";
 import { openCommand } from "./openCommand.ts";
 
 export interface SignInOptions {

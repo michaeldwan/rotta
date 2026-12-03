@@ -5,8 +5,8 @@
 // migrations. GET /_/export answers a project's rows and their state, and an
 // import that names that state replaces the project's rows while they are
 // still in it.
-import { Directory, makeMigrate, migrations, type Snapshot } from "@things/core";
-import { migrationKeys } from "@things/core/testing";
+import { Directory, makeMigrate, migrations, type Snapshot } from "@rotta/core";
+import { migrationKeys } from "@rotta/core/testing";
 import { SqliteClient } from "@effect/sql-sqlite-do";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { Effect } from "effect";

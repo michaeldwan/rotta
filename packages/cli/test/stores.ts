@@ -1,8 +1,8 @@
 // Scratch stores for tests, and the projects in them: made and read through
 // the store's own paths and database layers, with the core's snapshot fixture
 // as their rows.
-import { type IdCounter, readSnapshot, type Snapshot } from "@things/core";
-import { seedSnapshotFixture } from "@things/core/testing";
+import { type IdCounter, readSnapshot, type Snapshot } from "@rotta/core";
+import { seedSnapshotFixture } from "@rotta/core/testing";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { mkdir, writeFile } from "node:fs/promises";

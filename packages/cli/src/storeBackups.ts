@@ -1,7 +1,7 @@
 // A project's backups in a store directory: `backups/<project>/`, `<project>`
 // its file name (`projectFileName`).
-import { projectNameError } from "@things/core";
-import { StoreError } from "@things/server";
+import { projectNameError } from "@rotta/core";
+import { StoreError } from "@rotta/server";
 import { Effect } from "effect";
 import { existsSync } from "node:fs";
 import { type BackupError, type BackupFile, create, prune } from "./backup.ts";

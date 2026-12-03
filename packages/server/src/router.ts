@@ -12,7 +12,7 @@ import {
   type Meta,
   type ProjectActivity,
   ServerStatus,
-} from "@things/core/dashboard";
+} from "@rotta/core/dashboard";
 import { Cause, Duration, Effect, Layer, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";

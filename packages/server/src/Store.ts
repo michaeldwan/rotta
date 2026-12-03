@@ -1,4 +1,4 @@
-import { type ConfigFile, Directory, type IdCounter } from "@things/core";
+import { type ConfigFile, Directory, type IdCounter } from "@rotta/core";
 import { Context, Data, Effect, type Layer, type Scope } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
@@ -72,7 +72,7 @@ export class Store extends Context.Service<
      */
     readonly config: Effect.Effect<ConfigFile, StoreError>;
   }
->()("@things/server/Store") {}
+>()("@rotta/server/Store") {}
 
 /**
  * The directory operations the server runs, each the core's `Directory`

@@ -11,7 +11,7 @@ import {
   readSnapshot,
   type Snapshot,
   snapshotState,
-} from "@things/core";
+} from "@rotta/core";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, rmSync } from "node:fs";

@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { Directory, migrations, type Snapshot, snapshotState } from "@things/core";
+import { Directory, migrations, type Snapshot, snapshotState } from "@rotta/core";
 import { Effect, Fiber } from "effect";
 import { assert, describe, it } from "vitest";
 import { openDirectory, paths } from "../src/StoreDirectory.ts";

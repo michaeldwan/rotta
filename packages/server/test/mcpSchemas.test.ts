@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
-import { IdCounter, layerMigrate, tools, type ToolName } from "@things/core";
+import { IdCounter, layerMigrate, tools, type ToolName } from "@rotta/core";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
