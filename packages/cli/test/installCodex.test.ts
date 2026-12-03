@@ -33,16 +33,18 @@ case "$*" in
     fi ;;
   "plugin marketplace add "*) printf '%s\\n' "$4" >"$STUB_STATE/marketplace" ;;
   "plugin marketplace remove rotta") rm "$STUB_STATE/marketplace" ;;
+  "plugin add rotta@rotta")
+    if [ -f "$STUB_STATE/add-fails" ]; then echo "network error" >&2; exit 1; fi ;;
 esac
 `;
 
 /**
  * A temporary CODEX_HOME holding `config` if given, and a stub codex whose
  * `rotta` marketplace is at `marketplace` if given, and which fails to load
- * the config if `unloadable`.
+ * the config if `unloadable`, or to add the plugin if `addFails`.
  */
 const setup = async (
-  options: { config?: string; marketplace?: string; unloadable?: boolean } = {},
+  options: { config?: string; marketplace?: string; unloadable?: boolean; addFails?: boolean } = {},
 ) => {
   const dir = await tempDir();
   const state = join(dir, "state");
@@ -57,6 +59,7 @@ const setup = async (
     await writeFile(join(state, "marketplace"), `${options.marketplace}\n`);
   }
   if (options.unloadable) await writeFile(join(state, "unloadable"), "");
+  if (options.addFails) await writeFile(join(state, "add-fails"), "");
   if (options.config !== undefined) {
     await mkdir(codexHome);
     await writeFile(join(codexHome, "config.toml"), options.config);
@@ -262,6 +265,21 @@ describe("scripts/install-codex", () => {
     assert.match(result.stderr, /left as it was[\s\S]*duplicate key/);
     assert.deepStrictEqual(calls, ["mcp get rotta"]);
     assert.strictEqual(await codex.read(), config);
+  });
+
+  it("puts back the config when adding the plugin fails, since the helper lives in the plugin", async () => {
+    const config =
+      '[mcp_servers.rotta]\nurl = "http://old.example/mcp"\nhttp_headers_helper = "/old/project-header"\n';
+    const codex = await setup({ config, marketplace: "/elsewhere/rotta", addFails: true });
+    const { result, calls } = await codex.run();
+    assert.strictEqual(result.status, 1);
+    assert.match(result.stderr, /installing the plugin failed/);
+    assert.strictEqual(calls.at(-1), "plugin add rotta@rotta");
+    assert.strictEqual(await codex.read(), config);
+
+    const fresh = await setup({ addFails: true });
+    assert.strictEqual((await fresh.run()).result.status, 1);
+    assert.isFalse(existsSync(fresh.config));
   });
 
   it("refuses a directory that isn't a rotta checkout before running codex", async () => {

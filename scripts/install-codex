@@ -52,6 +52,9 @@ backup="$(mktemp)"
 trap 'rm -f "$backup"' EXIT
 existed=false
 if [ -f "$config" ]; then cp "$config" "$backup" && existed=true; fi
+restore() {
+  if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
+}
 node - "$config" "$url" "$home" "$default_home" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
@@ -115,13 +118,16 @@ kept.splice(
 fs.writeFileSync(config, kept.join("\n") + "\n", { mode: 0o600 });
 JS
 if ! error="$(codex mcp get rotta 2>&1 >/dev/null)"; then
-  if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
+  restore
   echo "install-codex: codex can't load $config with the rotta server written, so it's left as it was. If it defines the rotta server another way, such as an inline table under [mcp_servers], remove that and run this again. codex said:" >&2
   printf '%s\n' "$error" >&2
   exit 1
 fi
 
 # The plugin: re-point the `rotta` marketplace at this checkout, then install.
+# The helper just written lives in the installed plugin, so if a step fails the
+# config is put back as it was.
+trap 'restore; echo "install-codex: installing the plugin failed, so $config is left as it was" >&2' ERR
 # `codex plugin marketplace list` prints a header line, then each marketplace's
 # name and root.
 root="$(codex plugin marketplace list |
@@ -134,3 +140,4 @@ if [ "$root" != "$repo" ]; then
   codex plugin marketplace add "$repo"
 fi
 codex plugin add rotta@rotta
+trap - ERR

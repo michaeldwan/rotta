@@ -1,0 +1,62 @@
+// The checks scripts/pack.ts and scripts/publish.ts make before publishing:
+// which packed manifests can be published, the dist-tag a version goes under,
+// and the npm version provenance needs.
+import { assert, describe, it } from "vitest";
+import { manifestProblems } from "../../../scripts/pack.ts";
+import { atLeast, distTag } from "../../../scripts/publish.ts";
+
+const fit = {
+  name: "@michaeldwan/rotta",
+  version: "2026.12.1",
+  bin: { rotta: "./dist/main.js" },
+  exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } },
+  dependencies: { effect: "4.1.6" },
+  peerDependencies: { cf: "1.0.0-beta.12" },
+};
+const files = ["dist/main.js", "dist/index.js", "dist/index.d.ts", "package.json"];
+
+describe("manifestProblems", () => {
+  it("passes a manifest with registry versions whose targets are packed", () => {
+    assert.deepStrictEqual(manifestProblems(fit, files), []);
+  });
+
+  it("refuses specifiers that only resolve in the workspace or outside npm", () => {
+    for (const spec of [
+      "workspace:*",
+      "catalog:",
+      "link:../worker",
+      "file:../x.tgz",
+      "portal:../x",
+      "https://pkg.pr.new/effect@abc",
+    ]) {
+      const problems = manifestProblems({ ...fit, dependencies: { effect: spec } }, files);
+      assert.lengthOf(problems, 1, spec);
+    }
+  });
+
+  it("refuses a private package, a private workspace dependency and an unpacked target", () => {
+    assert.lengthOf(manifestProblems({ ...fit, private: true }, files), 1);
+    assert.lengthOf(
+      manifestProblems({ ...fit, devDependencies: { "@rotta/core": "0.0.0" } }, files),
+      1,
+    );
+    assert.lengthOf(manifestProblems(fit, ["dist/main.js", "package.json"]), 2);
+  });
+});
+
+describe("distTag", () => {
+  it("publishes a suffixed version under next and any other under latest", () => {
+    assert.strictEqual(distTag("2026.12.1"), "latest");
+    assert.strictEqual(distTag("2026.12.2-rc.1"), "next");
+  });
+});
+
+describe("atLeast", () => {
+  it("compares each part as a number", () => {
+    assert.isTrue(atLeast("11.10.0", "11.5.1"));
+    assert.isTrue(atLeast("11.5.1", "11.5.1"));
+    assert.isTrue(atLeast("12.0.0", "11.5.1"));
+    assert.isFalse(atLeast("11.4.9", "11.5.1"));
+    assert.isFalse(atLeast("10.99.99", "11.5.1"));
+  });
+});
