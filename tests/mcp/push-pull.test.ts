@@ -208,4 +208,14 @@ describe("push and pull", { timeout: 60_000 }, () => {
       }
     },
   );
+
+  // A server off loopback loads the sign-in module, which the build emits as
+  // its own file. Sign-in reaches the server before opening a browser, so a
+  // host that never resolves stops it there.
+  test.runIf(exampleHost)("the packed CLI loads sign-in for a hosted server", async () => {
+    const store = await scratchStore();
+    const result = await rotta(["pull", "fixture", "https://rotta.invalid", "--dir", store], store);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("sign in to https://rotta.invalid: the server didn't answer");
+  });
 });

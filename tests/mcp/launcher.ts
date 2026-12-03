@@ -12,14 +12,13 @@ const source = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.me
  * packed CLI against the example, else the checkout's source.
  */
 export function rotta(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
-  const cli = exampleHost ? inject("installedCli") : source;
+  // The installed command, as a user runs it, or the source under this Node.
+  const [command, args] = exampleHost
+    ? [inject("installedCli"), cliArgs]
+    : [process.execPath, [source, ...cliArgs]];
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
-    execFile(
-      process.execPath,
-      [cli, ...cliArgs],
-      { cwd, env: { ...inheritedEnv(), ...env } },
-      (error, stdout, stderr) =>
-        resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
+    execFile(command, args, { cwd, env: { ...inheritedEnv(), ...env } }, (error, stdout, stderr) =>
+      resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
     ),
   );
 }

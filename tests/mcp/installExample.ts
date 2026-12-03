@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { copyFile, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -97,7 +97,10 @@ export async function installExample(
   }
 }
 
-/** Installs the packed CLI in `dir`, returning its bin's JS file. */
+/**
+ * Installs the packed CLI in `dir`, returning the `rotta` command pnpm
+ * linked into node_modules/.bin, which runs the bin through its shebang.
+ */
 export async function installCli(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -110,7 +113,8 @@ export async function installCli(
   await pnpmInstall(dir, env, "the packed CLI");
   const installed = join(dir, "node_modules", cliPackage);
   const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8")) as Manifest;
-  const bin = manifest.bin?.["rotta"];
-  if (bin === undefined) throw new Error(`The packed ${cliPackage} has no rotta bin`);
-  return resolve(installed, bin);
+  if (manifest.bin?.["rotta"] === undefined) {
+    throw new Error(`The packed ${cliPackage} has no rotta bin`);
+  }
+  return join(dir, "node_modules", ".bin", "rotta");
 }
