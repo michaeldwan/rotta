@@ -221,7 +221,12 @@ describe("scripts/install-codex", () => {
   it("refuses a directory that isn't a things checkout before running codex", async () => {
     const elsewhere = await tempDir();
     const result = spawnSync(script, [elsewhere], {
-      env: { ...process.env, CODEX_HOME: join(elsewhere, "codex-home"), PATH: "/usr/bin:/bin" },
+      env: {
+        ...process.env,
+        THINGS_MCP_URL: serverUrl,
+        CODEX_HOME: join(elsewhere, "codex-home"),
+        PATH: "/usr/bin:/bin",
+      },
       encoding: "utf8",
     });
     assert.strictEqual(result.status, 1);
