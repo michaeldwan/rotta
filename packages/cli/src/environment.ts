@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 /**
  * Which store this CLI defaults to:
  *
- * - `development`: the CLI run from a checkout, as bin/things-dev does. It
+ * - `development`: the CLI run from a checkout, as bin/rotta-dev does. It
  *   defaults to that checkout's development store.
  * - `test`: the CLI run from source under vitest, or by a process vitest
  *   started, which inherits `VITEST`. It has no default store.

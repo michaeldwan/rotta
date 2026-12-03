@@ -15,7 +15,7 @@ import {
 } from "../src/ProjectDatabase.ts";
 
 const tempDir = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-db-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true })),
 );
 

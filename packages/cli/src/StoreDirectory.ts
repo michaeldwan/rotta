@@ -24,7 +24,7 @@ import { developmentStore, environment, type Environment } from "./environment.t
  *     backups/<project>/       the project's backups
  *     backups/@directory/      the directory's backups
  *     backups/@hosted/<project>/
- *                              a hosted project's rows, saved by `things push
+ *                              a hosted project's rows, saved by `rotta push
  *                              --replace` before it replaced them
  *
  * `<project>` is the project's file name, `projectFileName`: its name with
@@ -78,7 +78,7 @@ export const resolveDirectory = (
     ? Effect.succeed(developmentStore)
     : Effect.fail(
         new StoreError({
-          message: "this things runs under test, so it has no default store: pass --dir",
+          message: "this rotta runs under test, so it has no default store: pass --dir",
         }),
       );
 };
@@ -143,7 +143,7 @@ export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, 
 export type Warn = (message: string) => Effect.Effect<void>;
 
 const warnOnStderr: Warn = (message) =>
-  Effect.sync(() => process.stderr.write(`things: ${message}\n`));
+  Effect.sync(() => process.stderr.write(`rotta: ${message}\n`));
 
 /**
  * Opens the store's directory, `directory.db`, for as long as the scope lasts,
@@ -159,7 +159,7 @@ const warnOnStderr: Warn = (message) =>
  * directory refuses, and, of several databases whose names differ only in
  * case, each but the one `Directory.projectDatabases` keeps.
  *
- * Another process may open the same directory at once (two `things`
+ * Another process may open the same directory at once (two `rotta`
  * commands): its database is in WAL mode with a busy timeout,
  * like a project's, and nothing read from it is cached, so each operation sees
  * the other process's committed writes.
@@ -189,7 +189,7 @@ export const openDirectory = (dir: string, warn: Warn = warnOnStderr) =>
 
 /**
  * The project `name` names, by the rule the server resolves the
- * `X-Things-Project` header by (`resolveProjectName` in the server): for a
+ * `X-Rotta-Project` header by (`resolveProjectName` in the server): for a
  * project's name or one of its aliases in `directory.db`, ignoring case, the
  * project's own name as registered; otherwise `name` as given. A name that
  * isn't a usable project name is given back for the caller to refuse. Opens

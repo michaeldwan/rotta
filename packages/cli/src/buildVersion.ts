@@ -47,6 +47,6 @@ export const describeBuild = (
   return { release: releases[0], commit, time };
 };
 
-/** The version `things --version` prints after `things `: the release's, or `dev <commit> <time>`. */
+/** The version `rotta --version` prints after `rotta `: the release's, or `dev <commit> <time>`. */
 export const formatVersion = (build: BuildVersion): string =>
   build.release ?? `dev ${build.commit} ${build.time}`;

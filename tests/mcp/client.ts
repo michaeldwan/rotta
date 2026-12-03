@@ -53,7 +53,7 @@ export class RPCError extends Error {
 // The header naming the project a request works in. A request without it
 // reaches the server a session gets when it names no project.
 export function projectHeaders(project: string | undefined): Record<string, string> {
-  return project === undefined ? {} : { "X-Things-Project": project };
+  return project === undefined ? {} : { "X-Rotta-Project": project };
 }
 
 // Transport tests can override headers without duplicating the normal request.
@@ -101,7 +101,7 @@ export const thingFields = [
 export const readyFields = [...thingFields, "unblocks"];
 
 // A client of the server at `url` working in `project`, or in none, sending
-// `headers` too on every request, as a harness sends its X-Things-* headers.
+// `headers` too on every request, as a harness sends its X-Rotta-* headers.
 export function createClient(
   url: string,
   project: string | undefined,

@@ -14,7 +14,7 @@ import {
   Refusal,
   refusalOf,
   TaskParentError,
-  ThingsError,
+  RottaError,
   UnachievedGoalsError,
   ValidationError,
 } from "../src/errors.ts";
@@ -417,7 +417,7 @@ describe("tool results", () => {
 });
 
 /** One refusal of each kind, and of each detail shape a kind has. */
-const refusals: ReadonlyArray<ThingsError> = [
+const refusals: ReadonlyArray<RottaError> = [
   new ValidationError({ reason: "a rule" }),
   new ValidationError({ field: "title", reason: "required" }),
   new NotFoundError({ kind: "goal", id: 3 }),
@@ -443,7 +443,7 @@ describe("the refusal schema", () => {
   it("decodes every refusal as the member its code names, wherever it happened", () => {
     const covered = new Set(refusals.map((error) => error.constructor));
     assert.isTrue(
-      ThingsError.members.every((member) => covered.has(member)),
+      RottaError.members.every((member) => covered.has(member)),
       "every refusal kind has a sample",
     );
     const decode = Schema.decodeUnknownSync(Refusal);

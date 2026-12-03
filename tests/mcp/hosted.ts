@@ -19,12 +19,12 @@ const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url))
 export const hostedUser = "suite@example.com";
 
 /**
- * This process's environment without its THINGS_ variables, for a server or
+ * This process's environment without its ROTTA_ variables, for a server or
  * CLI a test starts: none of the caller's settings reach it.
  */
 export function inheritedEnv(): Record<string, string | undefined> {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("ROTTA_")),
   );
 }
 
@@ -63,7 +63,7 @@ export async function startHosted(
   register: (stop: () => Promise<void>) => void,
   operator?: DevPorts,
 ): Promise<HostedServer> {
-  const store = await mkdtemp(join(tmpdir(), "things-hosted-store-"));
+  const store = await mkdtemp(join(tmpdir(), "rotta-hosted-store-"));
   const running: Array<() => Promise<void>> = [];
   let stopping: Promise<void> | undefined;
   const stop = () =>
@@ -73,15 +73,15 @@ export async function startHosted(
     })());
   register(stop);
 
-  // No THINGS_ variable reaches cf dev, THINGS_DEV_AI included, so it binds
+  // No ROTTA_ variable reaches cf dev, ROTTA_DEV_AI included, so it binds
   // no Workers AI and touches no Cloudflare account.
   if (linked) {
     await copyExample(store);
-    await writeFile(join(store, ".dev.vars"), `THINGS_DEV_EMAIL=${hostedUser}\n`);
+    await writeFile(join(store, ".dev.vars"), `ROTTA_DEV_EMAIL=${hostedUser}\n`);
     await writeWranglerConfig(store, inspectorPort);
     await appendFile(
-      join(store, "things.ts"),
-      `\nObject.assign(options, { domain: "things.example.test", config: ${JSON.stringify(config)} });\n`,
+      join(store, "rotta.ts"),
+      `\nObject.assign(options, { domain: "rotta.example.test", config: ${JSON.stringify(config)} });\n`,
     );
   } else {
     await promisify(execFile)(process.execPath, [
@@ -89,8 +89,8 @@ export async function startHosted(
       store,
       "--inspector-port",
       String(inspectorPort),
-      `THINGS_DEV_EMAIL=${hostedUser}`,
-      `THINGS_CONFIG=${JSON.stringify(config)}`,
+      `ROTTA_DEV_EMAIL=${hostedUser}`,
+      `ROTTA_CONFIG=${JSON.stringify(config)}`,
     ]);
   }
 
@@ -145,7 +145,7 @@ export default defineConfig({
     name: "backup-operator",
     entrypoint: "./worker.js",
     compatibilityDate: "2026-08-15",
-    env: { ADMIN: bindings.worker({ worker: "things", exportName: "BackupAdmin" }) },
+    env: { ADMIN: bindings.worker({ worker: "rotta", exportName: "BackupAdmin" }) },
   }),
 });`,
     ),

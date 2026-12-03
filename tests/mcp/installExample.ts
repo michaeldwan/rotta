@@ -11,7 +11,7 @@ import { exampleHost } from "./example.js";
 export default async function installExample(project: TestProject) {
   if (!exampleHost) return;
   const source = fileURLToPath(new URL("../../examples/cloudflare/", import.meta.url));
-  const dir = await mkdtemp(join(tmpdir(), "things-mcp-example-"));
+  const dir = await mkdtemp(join(tmpdir(), "rotta-mcp-example-"));
   const cleanup = () => rm(dir, { recursive: true, force: true });
   try {
     for (const entry of await readdir(source, { withFileTypes: true })) {

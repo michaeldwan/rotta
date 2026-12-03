@@ -11,7 +11,7 @@ describe("actorOf", () => {
       actorOf({
         user: " ",
         clientInfo: { name: "", version: "1.0" },
-        headers: Headers.fromInput({ "X-Things-Host": "", "X-Things-Session": "  " }),
+        headers: Headers.fromInput({ "X-Rotta-Host": "", "X-Rotta-Session": "  " }),
       }),
       {},
     );
@@ -33,10 +33,10 @@ describe("actorOf", () => {
         user: "md",
         clientInfo: { name: "pi", version: "1" },
         headers: Headers.fromInput({
-          "X-Things-Host": " laptop ",
-          "X-Things-Session": "s-1",
-          "X-Things-Model": "anthropic/claude-opus",
-          "X-Things-Project": "things",
+          "X-Rotta-Host": " laptop ",
+          "X-Rotta-Session": "s-1",
+          "X-Rotta-Model": "anthropic/claude-opus",
+          "X-Rotta-Project": "things",
         }),
       }),
       {
@@ -48,7 +48,7 @@ describe("actorOf", () => {
       },
     );
     assert.deepStrictEqual(
-      actorOf({ ...none, user: "md", headers: Headers.fromInput({ "x-things-session": "s-2" }) }),
+      actorOf({ ...none, user: "md", headers: Headers.fromInput({ "x-rotta-session": "s-2" }) }),
       { user: "md", session: "s-2" },
     );
   });
@@ -74,7 +74,7 @@ describe("actorOf", () => {
       actorOf({
         ...none,
         clientInfo: codex,
-        headers: Headers.fromInput({ "X-Things-Session": "s-1", "X-Things-Model": " " }),
+        headers: Headers.fromInput({ "X-Rotta-Session": "s-1", "X-Rotta-Model": " " }),
         requestMetadata,
       }),
       { agent: "codex", model: "gpt-5.5", session: "s-1" },

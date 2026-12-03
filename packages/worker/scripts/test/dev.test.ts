@@ -1,5 +1,5 @@
 // dev.ts as its mise tasks run it, against a scratch cf project
-// (THINGS_DEV_WORKER_DIR) on free ports: first-run .dev.vars, the state it
+// (ROTTA_DEV_WORKER_DIR) on free ports: first-run .dev.vars, the state it
 // will and won't touch, one run at a time, and recovery from a killed run.
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,8 +20,8 @@ let env: Record<string, string | undefined>;
 const started: number[] = [];
 
 beforeEach(async () => {
-  scratch = await mkdtemp(join(tmpdir(), "things-dev-loop-"));
-  env = { PATH: process.env["PATH"], HOME: scratch, THINGS_DEV_WORKER_DIR: scratch };
+  scratch = await mkdtemp(join(tmpdir(), "rotta-dev-loop-"));
+  env = { PATH: process.env["PATH"], HOME: scratch, ROTTA_DEV_WORKER_DIR: scratch };
   await promisify(execFile)(
     process.execPath,
     [join(worker, "scripts/devProject.ts"), scratch, "--inspector-port", String(await freePort())],
@@ -33,7 +33,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   // Stop whatever a test left: launchers, and the Worker groups they started.
-  const record = join(scratch, ".wrangler/things-dev-server.json");
+  const record = join(scratch, ".wrangler/rotta-dev-server.json");
   const pids = [...started];
   try {
     const { worker: cfPid } = JSON.parse(readFileSync(record, "utf8")) as { worker?: number };
@@ -87,12 +87,12 @@ const answers = async (port: number) => {
   }
 };
 
-const marker = () => join(scratch, ".wrangler/state/things-dev-data.json");
+const marker = () => join(scratch, ".wrangler/state/rotta-dev-data.json");
 
 it("writes .dev.vars, generates once, and leaves generated data alone", async () => {
   const first = await run("seed");
   expect(first.code, first.stderr).toBe(0);
-  expect(await readFile(join(scratch, ".dev.vars"), "utf8")).toMatch(/^THINGS_DEV_EMAIL=\S/m);
+  expect(await readFile(join(scratch, ".dev.vars"), "utf8")).toMatch(/^ROTTA_DEV_EMAIL=\S/m);
   expect(JSON.parse(await readFile(marker(), "utf8"))).toMatchObject({ status: "generated" });
 
   const second = await run("seed");
@@ -106,7 +106,7 @@ it("writes .dev.vars, generates once, and leaves generated data alone", async ()
   expect(await readFile(marker(), "utf8")).toBe(generatedMarker);
 });
 
-it("refuses a .dev.vars without THINGS_DEV_EMAIL", async () => {
+it("refuses a .dev.vars without ROTTA_DEV_EMAIL", async () => {
   await writeFile(join(scratch, ".dev.vars"), "OTHER=1\n");
   const result = await run("seed");
   expect(result.code).toBe(1);
@@ -141,7 +141,7 @@ it("serves one run at a time, replaces a killed run's Worker, and stops on Ctrl-
 
   // Killed outright, the first run leaves its Worker serving; the next run
   // stops it before starting its own.
-  const record = join(scratch, ".wrangler/things-dev-server.json");
+  const record = join(scratch, ".wrangler/rotta-dev-server.json");
   const { worker: orphan } = JSON.parse(await readFile(record, "utf8")) as { worker: number };
   first.child.kill("SIGKILL");
   await first.exited;
@@ -157,7 +157,7 @@ it("serves one run at a time, replaces a killed run's Worker, and stops on Ctrl-
       .poll(
         () =>
           started.length === 2 &&
-          existsSync(join(scratch, ".wrangler", `things-dev-starting-${started[1]}`)),
+          existsSync(join(scratch, ".wrangler", `rotta-dev-starting-${started[1]}`)),
       )
       .toBe(true);
     const racing = await run("reset");

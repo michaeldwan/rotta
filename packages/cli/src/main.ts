@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The `things` CLI: copies whole projects between local SQLite files and a
-// things Worker with push and pull.
+// The `rotta` CLI: copies whole projects between local SQLite files and a
+// rotta Worker with push and pull.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Cause, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
@@ -28,7 +28,7 @@ const withDirectory = <A, E, R>(
 
 const serverArgument = Argument.String("server").pipe(
   Argument.withDescription(
-    "The hosted server's URL, such as https://things.example.com; only its origin is used. https, or http on loopback for a Worker under cf dev.",
+    "The hosted server's URL, such as https://rotta.example.com; only its origin is used. https, or http on loopback for a Worker under cf dev.",
   ),
 );
 
@@ -89,7 +89,7 @@ const pushCommand = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Copy a whole project from this store to a hosted things, creating the hosted project if missing. Every row moves as it is, ids kept: things, edges, comments, goals, history, claims, summaries and the id counter. Nothing is merged, and aliases stay behind. The hosted project takes the local project's own name, whichever alias or case names it here, unless --as names it. Sends a fresh backup of the project, taken into backups/<project>/, retention included. A hosted project that already has things is refused, unchanged, unless --replace: that downloads its rows into backups/@hosted/<hosted project>/ first, by the hosted project's own name, then replaces them only if they haven't changed since. Pushing that file with --snapshot and --replace puts them back. Nothing prunes it: it stays until you delete it. Refused too when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the hosted project by its own name; server; from, the local project (not with --snapshot); snapshot, the file sent; rows, the count per table; and saved, the file holding the rows a replace replaced.",
+    "Copy a whole project from this store to a hosted rotta server, creating the hosted project if missing. Every row moves as it is, ids kept: things, edges, comments, goals, history, claims, summaries and the id counter. Nothing is merged, and aliases stay behind. The hosted project takes the local project's own name, whichever alias or case names it here, unless --as names it. Sends a fresh backup of the project, taken into backups/<project>/, retention included. A hosted project that already has things is refused, unchanged, unless --replace: that downloads its rows into backups/@hosted/<hosted project>/ first, by the hosted project's own name, then replaces them only if they haven't changed since. Pushing that file with --snapshot and --replace puts them back. Nothing prunes it: it stays until you delete it. Refused too when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the hosted project by its own name; server; from, the local project (not with --snapshot); snapshot, the file sent; rows, the count per table; and saved, the file holding the rows a replace replaced.",
   ),
 );
 
@@ -125,11 +125,11 @@ const pullCommand = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Copy a whole project from a hosted things into this store, creating and registering the local project if missing. Every row moves as it is, ids kept, and nothing is merged; aliases stay behind. The local project takes the hosted project's own name, whichever alias or case names it on the server, unless --as names it; either way a name or alias this store already has, in any case, is that project. A local project that already has things is refused, unchanged, unless --replace: that backs it up first into the local project's backups/<project>/, then replaces its rows in one transaction only if they haven't changed since the backup. Retention never deletes that prepull backup: it stays until you delete it. Refused too when the hosted project doesn't exist, and when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the local project by its own name; server; from, the hosted project by its own name; database; created; rows, the count per table; and saved, the backup holding the rows a replace replaced.",
+    "Copy a whole project from a hosted rotta server into this store, creating and registering the local project if missing. Every row moves as it is, ids kept, and nothing is merged; aliases stay behind. The local project takes the hosted project's own name, whichever alias or case names it on the server, unless --as names it; either way a name or alias this store already has, in any case, is that project. A local project that already has things is refused, unchanged, unless --replace: that backs it up first into the local project's backups/<project>/, then replaces its rows in one transaction only if they haven't changed since the backup. Retention never deletes that prepull backup: it stays until you delete it. Refused too when the hosted project doesn't exist, and when the two ends have run different migrations; the message says which is behind. A server that isn't on loopback signs you in through the browser on every run, and no token is kept. A request the server doesn't answer within 10 minutes is given up on. Prints one JSON line: project, the local project by its own name; server; from, the hosted project by its own name; database; created; rows, the count per table; and saved, the backup holding the rows a replace replaced.",
   ),
 );
 
-const things = Command.make("things").pipe(Command.withSubcommands([pushCommand, pullCommand]));
+const rotta = Command.make("rotta").pipe(Command.withSubcommands([pushCommand, pullCommand]));
 
 // A failure the CLI expects (a refused store, a refused transfer) prints its message;
 // anything else prints its whole cause.
@@ -148,12 +148,12 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "ProjectNotFoundError") ||
     Predicate.isTagged(error, "AliasNotFoundError");
   process.stderr.write(
-    `things: ${expected ? (error as unknown as Error).message : Cause.pretty(cause)}\n`,
+    `rotta: ${expected ? (error as unknown as Error).message : Cause.pretty(cause)}\n`,
   );
 };
 
-Command.run(things, { version }).pipe(
-  // `things --version` prints `things <version>`, without the default's `v`
+Command.run(rotta, { version }).pipe(
+  // `rotta --version` prints `rotta <version>`, without the default's `v`
   // before a version that may be `dev <commit> <time>`.
   Effect.provide(
     CliOutput.layer({

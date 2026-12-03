@@ -192,7 +192,7 @@ describe("the dashboard", () => {
         "create",
         { title: "provenance" },
         {
-          "x-things-user": robin,
+          "x-rotta-user": robin,
         },
       ),
     );
@@ -208,7 +208,7 @@ describe("the dashboard", () => {
       "/things/-/api/close",
       alex,
       { things: [{ id: thing.id, from: "open" }], status: "canceled", message: "forged" },
-      { "x-things-user": robin },
+      { "x-rotta-user": robin },
     );
     expect(await response.json()).toMatchObject({ items: [{ updated_by: { user: alex } }] });
   });

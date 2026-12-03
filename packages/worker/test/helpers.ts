@@ -11,7 +11,7 @@ import { expect } from "vitest";
 
 import worker from "../src/worker.ts";
 
-export const origin = "https://things.example";
+export const origin = "https://rotta.example";
 
 export const accessContext = (
   getIdentity?: CloudflareAccessContext["getIdentity"],
@@ -74,7 +74,7 @@ export const mcp = (
     },
     {
       accept: "application/json, text/event-stream",
-      "x-things-project": project,
+      "x-rotta-project": project,
       "mcp-protocol-version": "2026-07-28",
       "mcp-method": method,
       ...headers,

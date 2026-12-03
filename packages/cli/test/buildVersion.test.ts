@@ -24,7 +24,7 @@ const git = (dir: string, ...args: ReadonlyArray<string>) =>
 
 /** A checkout with one commit, and that commit's short sha. */
 const checkout = async () => {
-  const dir = await tempDir("things-version-");
+  const dir = await tempDir("rotta-version-");
   git(dir, "init", "--quiet");
   await writeFile(join(dir, "file"), "one");
   git(dir, "add", "file");
@@ -89,7 +89,7 @@ describe("describeBuild", () => {
   });
 
   it("names no commit outside a git checkout", async () => {
-    const dir = await tempDir("things-version-");
+    const dir = await tempDir("rotta-version-");
     const build = describeBuild(dir, { release: true });
     assert.strictEqual(build.release, undefined);
     assert.strictEqual(formatVersion(build), `dev unknown ${build.time}`);

@@ -10,7 +10,7 @@
 //   POST /_/import                 {project, snapshot, replace?}: makes a
 //                                  project's rows a snapshot's, creating the
 //                                  project when it's new
-//   /mcp                           the project X-Things-Project names, or with
+//   /mcp                           the project X-Rotta-Project names, or with
 //                                  none, the server that offers only `prime`
 //   /<project>/…                   that project's dashboard and API, with
 //                                  /<project>/-/api/changes the WebSocket
@@ -67,11 +67,7 @@
 //                          is over `importBodyLimit`, and it isn't read
 // Nothing is written when an import is refused.
 import { projectNameError, type Snapshot } from "@rotta/core";
-import {
-  parseDashboardPath,
-  projectHeader,
-  refuseWrite as refuseServerWrite,
-} from "@rotta/server";
+import { parseDashboardPath, projectHeader, refuseWrite as refuseServerWrite } from "@rotta/server";
 import { Effect } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { directory, hostedDirectory, isRefused, refused, type Refused } from "./Directory.ts";

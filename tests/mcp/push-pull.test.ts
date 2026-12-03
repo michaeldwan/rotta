@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
-import { startServer, things, type TestServer } from "./launcher.js";
+import { startServer, rotta, type TestServer } from "./launcher.js";
 import { tableRows } from "./rows.js";
 
 interface Thing {
@@ -29,9 +29,9 @@ describe("push and pull", { timeout: 60_000 }, () => {
         fields: ["id", "title"],
       })
     ).items.map((thing) => thing.title);
-  const run = (args: string[]) => things(args, local);
+  const run = (args: string[]) => rotta(args, local);
   const scratchStore = async () => {
-    const dir = await mkdtemp(join(tmpdir(), "things-transfer-store-"));
+    const dir = await mkdtemp(join(tmpdir(), "rotta-transfer-store-"));
     scratch.push(dir);
     return dir;
   };
@@ -44,10 +44,10 @@ describe("push and pull", { timeout: 60_000 }, () => {
 
     // Things, an edge, comments, a goal with its history, a claim and a
     // deleted comment, written by more than one actor.
-    const claude = createClient(remote.url, "fixture", { "X-Things-Session": "session-1" });
+    const claude = createClient(remote.url, "fixture", { "X-Rotta-Session": "session-1" });
     const pi = createClient(remote.url, "fixture", {
-      "X-Things-Host": "laptop",
-      "X-Things-Model": "anthropic/claude-opus-5",
+      "X-Rotta-Host": "laptop",
+      "X-Rotta-Model": "anthropic/claude-opus-5",
     });
     const piInfo = { name: "pi", version: "push-pull" };
     const plan = await claude.tool<Thing>("create", {

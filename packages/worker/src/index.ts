@@ -19,7 +19,7 @@ const createFetch =
       const publicResponse = health(request);
       if (publicResponse !== undefined) return publicResponse;
 
-      const local = env.THINGS_DEV_EMAIL?.trim().toLowerCase();
+      const local = env.ROTTA_DEV_EMAIL?.trim().toLowerCase();
       if (local && isLoopbackHost(new URL(request.url).host)) {
         return route(request, { user: local });
       }

@@ -2,6 +2,6 @@
 import { access } from "./access.ts";
 import { createWorker } from "./index.ts";
 
-const things = createWorker({ name: "things", auth: access() });
-export const { Project, Directory, BackupAdmin } = things;
-export default things.worker;
+const rotta = createWorker({ name: "rotta", auth: access() });
+export const { Project, Directory, BackupAdmin } = rotta;
+export default rotta.worker;

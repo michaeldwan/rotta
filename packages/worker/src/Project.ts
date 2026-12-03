@@ -3,7 +3,7 @@
 // storage. Its project is the name the Worker reaches it by (`getByName`),
 // always the project's own name, which the Worker resolves through the
 // Directory object first. The Worker sends it only requests it has
-// authenticated, naming the user in `X-Things-User`.
+// authenticated, naming the user in `X-Rotta-User`.
 //
 // The dashboard learns of a write from the object itself rather than by
 // polling: `/<project>/-/api/changes` is a WebSocket the object accepts with
@@ -507,10 +507,10 @@ export class Project extends DurableObject<WorkerEnv> {
       version,
       dataVersion: () => Effect.sync(() => this.#dataVersion),
       changes: "socket",
-      // THINGS_DEV_EMAIL is set only for local development (config.ts
+      // ROTTA_DEV_EMAIL is set only for local development (config.ts
       // refuses it in a deployment), so the dev dashboard's pill doesn't
       // call generated data real.
-      store: { path: project, live: !this.env.THINGS_DEV_EMAIL?.trim() },
+      store: { path: project, live: !this.env.ROTTA_DEV_EMAIL?.trim() },
     });
   }
 }
