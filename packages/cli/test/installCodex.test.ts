@@ -12,7 +12,9 @@ import { tempDir as makeTempDir } from "./processes.ts";
 
 const script = fileURLToPath(new URL("../../../scripts/install-codex", import.meta.url));
 const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
-const helper = join(checkout, "harness", "codex", "scripts", "project-header");
+/** The headers helper written for a CODEX_HOME other than ~/.codex. */
+const cacheHelper = (codexHome: string) =>
+  `${codexHome}/plugins/cache/rotta/rotta/*/scripts/project-header`;
 /** The ROTTA_MCP_URL each run gets unless it passes its own. */
 const serverUrl = "https://rotta.example.com/mcp";
 
@@ -61,7 +63,7 @@ const setup = async (
   }
   const config = join(codexHome, "config.toml");
   /** Runs the script, returning its result and the codex commands it ran. */
-  const run = async (env: Record<string, string> = {}) => {
+  const run = async (env: Record<string, string | undefined> = {}) => {
     await writeFile(join(state, "calls"), "");
     const { ROTTA_MCP_URL: _url, ...inherited } = process.env;
     const result = spawnSync(script, [checkout], {
@@ -81,19 +83,20 @@ const setup = async (
   };
   return {
     config,
+    home,
     run,
     /** Runs the script, which must succeed, returning the codex commands it ran. */
-    install: async (env: Record<string, string> = {}) => {
+    install: async (env: Record<string, string | undefined> = {}) => {
       const { result, calls } = await run(env);
       assert.strictEqual(result.status, 0, result.stderr);
       return calls;
     },
     read: () => readFile(config, "utf8"),
+    /** The rotta server's table as the script writes it into this CODEX_HOME. */
+    rottaTable: (url = serverUrl) =>
+      `[mcp_servers.rotta]\nurl = "${url}"\nhttp_headers_helper = '${cacheHelper(codexHome)}'\n`,
   };
 };
-
-const rottaTable = (url = serverUrl) =>
-  `[mcp_servers.rotta]\nurl = "${url}"\nhttp_headers_helper = "${helper}"\n`;
 
 describe("scripts/install-codex", () => {
   it("installs into a fresh CODEX_HOME", async () => {
@@ -105,7 +108,50 @@ describe("scripts/install-codex", () => {
       `plugin marketplace add ${checkout}`,
       "plugin add rotta@rotta",
     ]);
-    assert.strictEqual(await codex.read(), rottaTable());
+    assert.strictEqual(await codex.read(), codex.rottaTable());
+  });
+
+  it("points the headers helper at ~/.codex's plugin cache when CODEX_HOME is ~/.codex or unset", async () => {
+    const helper = `'"\${CODEX_HOME:-$HOME/.codex}"/plugins/cache/rotta/rotta/*/scripts/project-header'`;
+    for (const codexHome of [undefined, ".codex"]) {
+      const codex = await setup();
+      const config = join(codex.home, ".codex", "config.toml");
+      await codex.install({
+        CODEX_HOME: codexHome === undefined ? undefined : join(codex.home, codexHome),
+      });
+      assert.strictEqual(
+        await readFile(config, "utf8"),
+        `[mcp_servers.rotta]\nurl = "${serverUrl}"\nhttp_headers_helper = ${helper}\n`,
+      );
+    }
+  });
+
+  it("runs the helper from the plugin cache with HOME but not CODEX_HOME, as codex does", async () => {
+    // Each CODEX_HOME's helper finds the project-header in its own cache,
+    // through a shell, without the checkout. The other CODEX_HOME goes first,
+    // so ~/.codex has no cache for its helper to find by mistake.
+    const codex = await setup();
+    const odd = join(codex.home, "it's $odd");
+    for (const [env, cache] of [
+      [{ CODEX_HOME: odd }, odd],
+      [{ CODEX_HOME: undefined }, join(codex.home, ".codex")],
+    ] as const) {
+      await codex.install(env);
+      const scripts = join(cache, "plugins/cache/rotta/rotta/2026.1.1/scripts");
+      await mkdir(scripts, { recursive: true });
+      await writeFile(join(scripts, "project-header"), '#!/bin/sh\necho "{}"\n', { mode: 0o755 });
+      const config = await readFile(join(cache, "config.toml"), "utf8");
+      const line = config.split("\n").find((l) => l.startsWith("http_headers_helper = "));
+      assert.isDefined(line);
+      const value = line!.slice("http_headers_helper = ".length);
+      const helper = value.startsWith("'") ? value.slice(1, -1) : (JSON.parse(value) as string);
+      const result = spawnSync("/bin/sh", ["-c", helper], {
+        env: { HOME: codex.home, PATH: "/usr/bin:/bin" },
+        encoding: "utf8",
+      });
+      assert.strictEqual(result.status, 0, result.stderr);
+      assert.strictEqual(result.stdout, "{}\n");
+    }
   });
 
   it("refuses without ROTTA_MCP_URL, leaving the config as it was", async () => {
@@ -127,7 +173,7 @@ describe("scripts/install-codex", () => {
     assert.strictEqual(
       await codex.read(),
       'model = "gpt-5.5"\n\n[plugins."rotta@rotta"]\nenabled = true\n\n' +
-        rottaTable("http://127.0.0.1:7719/mcp"),
+        codex.rottaTable("http://127.0.0.1:7719/mcp"),
     );
   });
 
@@ -171,7 +217,7 @@ describe("scripts/install-codex", () => {
       "plugin marketplace list",
       "plugin add rotta@rotta",
     ]);
-    assert.strictEqual(await codex.read(), before(rottaTable()));
+    assert.strictEqual(await codex.read(), before(codex.rottaTable()));
   });
 
   it("re-points a rotta marketplace registered from elsewhere at the checkout", async () => {
@@ -185,7 +231,7 @@ describe("scripts/install-codex", () => {
       `plugin marketplace add ${checkout}`,
       "plugin add rotta@rotta",
     ]);
-    assert.strictEqual(await codex.read(), rottaTable());
+    assert.strictEqual(await codex.read(), codex.rottaTable());
   });
 
   it("changes nothing on a second run but reinstalling the plugin", async () => {
@@ -204,7 +250,7 @@ describe("scripts/install-codex", () => {
     assert.strictEqual(
       first,
       '[marketplaces.rotta]\nsource_type = "local"\n\n[profiles.fast]\nmodel = "o4"\n\n' +
-        rottaTable(),
+        codex.rottaTable(),
     );
   });
 
