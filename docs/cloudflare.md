@@ -70,32 +70,16 @@ git init -b main
 
 Add these six files.
 
-`package.json` depends on the worker package and pins the `cf` and `wrangler`
-CLIs it's built and deployed with, and the TypeScript and Workers types that
-check your files against the package:
+`package.json` names the deployment. Step 1 ends by adding the worker package
+and the tools that build and deploy it, each at an exact version:
 
 ```json
 {
   "name": "rotta-deployment",
   "private": true,
-  "type": "module",
-  "dependencies": {
-    "@michaeldwan/rotta-worker": "2026.10.1"
-  },
-  "devDependencies": {
-    "@cloudflare/workers-types": "5.20260930.2",
-    "cf": "1.0.0-rc.7",
-    "typescript": "7.0.2",
-    "wrangler": "4.171.0"
-  }
+  "type": "module"
 }
 ```
-
-Use the latest release, which `npm view @michaeldwan/rotta-worker version`
-prints. Keep it exact, with no `^`, so what you deploy only changes when you
-change it. The development dependencies each release is tested with are in
-`examples/cloudflare/package.json` at its tag:
-`https://github.com/michaeldwan/rotta/blob/v<version>/examples/cloudflare/package.json`.
 
 `pnpm-workspace.yaml` lets pnpm run the build scripts `esbuild` and `workerd`
 need:
@@ -170,14 +154,14 @@ Add a `.gitignore`, install, and commit:
 
 ```sh
 printf '%s\n' node_modules/ .cloudflare/ .wrangler/ '.env*' '.dev.vars*' > .gitignore
-pnpm install
+pnpm add --save-exact @michaeldwan/rotta-worker
+pnpm add --save-dev --save-exact cf wrangler typescript @cloudflare/workers-types
 git add -A
 git commit -m "Set up rotta deployment"
 ```
 
-Commit `pnpm-lock.yaml` with the rest. If pnpm adds the worker to
-`minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, the release is newer than
-pnpm's minimum release age and pnpm let it through; commit that too. Push the
+`--save-exact` writes each version with no `^`, so what you deploy only
+changes when you change it. Commit `pnpm-lock.yaml` with the rest. Push the
 repo to a private remote if you want one.
 
 ### 2. Do a dry run
@@ -401,19 +385,17 @@ line.
 
 ## Update a deployment
 
-Set the new version in the deployment repo, then build and deploy:
+Move the deployment repo to the latest releases, then build and deploy:
 
 ```sh
 cd ~/rotta-deployment
-pnpm add --save-exact @michaeldwan/rotta-worker@<version>
+pnpm update --latest
 pnpm exec cf deploy --mode deploy --dry-run
 pnpm exec cf deploy --mode deploy
 ```
 
-`pnpm add` changes the version in `package.json` and the lockfile together.
-Before deploying, compare your development dependencies with
-`examples/cloudflare/package.json` at the new release's tag. If they moved,
-change yours to match and run `pnpm install`. After the deploy, run the
+`pnpm update --latest` keeps the versions exact and updates the lockfile with
+them. After the deploy, run the
 [checks](#6-check-it) again, check that `/_/health` reports the new version,
 and open a project you already had to see its data. Commit the change.
 
@@ -442,10 +424,10 @@ name. Adding the package alone leaves those imports, and the link, in place,
 so the next deploy still builds from the clone. Move it over once:
 
 1. Remove the linked dependency with `pnpm remove <its name>`, and add the
-   package with `pnpm add --save-exact @michaeldwan/rotta-worker@<version>`.
+   package with `pnpm add --save-exact @michaeldwan/rotta-worker`.
 2. Replace `worker.ts` and `cloudflare.config.ts` with the ones in
-   [step 1](#1-create-the-deployment-repo), and add its `tsconfig.json` and
-   development dependencies.
+   [step 1](#1-create-the-deployment-repo), add its `tsconfig.json`, and add
+   its development dependencies with the `pnpm add --save-dev` line there.
 3. In your settings file, import `access` from
    `@michaeldwan/rotta-worker/access`, and name the file `rotta.ts`, which
    `worker.ts` and `cloudflare.config.ts` import. Keep its `name` as it was.
@@ -613,7 +595,7 @@ A destination that already has things is refused unless you add `--replace`.
 file with `--snapshot` and `--replace` puts them back. Both ends have to be at
 the same database version, and the error says which one to update. The CLI at
 the same release as your deployment always matches it, so name the version
-when they differ: `npx rotta@2026.10.1 pull ...`.
+when they differ: `npx rotta@<version> pull ...`.
 
 Each run signs in through Access in a browser on the machine running the
 command. The sign-in URL is also printed, and it waits up to 5 minutes. A

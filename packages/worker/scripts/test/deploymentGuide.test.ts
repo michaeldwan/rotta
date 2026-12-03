@@ -1,7 +1,8 @@
 // docs/cloudflare.md gives a deployment repo's files inline. CI installs and
 // runs examples/cloudflare, so the guide's copies must match it: the same
-// files, except for what a deployment sets for itself -- its package name,
-// the worker version, and the Worker name and hostname in `rotta.ts`.
+// files, except for what a deployment sets for itself -- its package name and
+// the Worker name and hostname in `rotta.ts` -- and the guide adds the
+// dependencies with `pnpm add` instead of writing their versions.
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
@@ -23,17 +24,28 @@ for (const file of ["pnpm-workspace.yaml", "tsconfig.json", "worker.ts", "cloudf
   });
 }
 
-it("gives examples/cloudflare's package.json, but for its name and worker version", () => {
-  type Manifest = { name?: string; dependencies?: Record<string, string> };
-  // The fields a deployment sets for itself.
-  const shared = ({ dependencies = {}, ...rest }: Manifest) => {
-    const fields: Manifest = { ...rest };
-    delete fields.name;
-    return { ...fields, dependencies: Object.keys(dependencies) };
+it("adds examples/cloudflare's dependencies to the package.json it gives", () => {
+  type Manifest = {
+    name?: string;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
   };
   const given = JSON.parse(block("package.json")) as Manifest;
-  const example = JSON.parse(read("examples/cloudflare/package.json")) as Manifest;
-  expect(shared(given)).toEqual(shared(example));
+  const {
+    dependencies = {},
+    devDependencies = {},
+    ...example
+  } = JSON.parse(read("examples/cloudflare/package.json")) as Manifest;
+  // The guide gives the same fields, under a name of its own.
+  expect(given).toEqual({ ...example, name: given.name });
+  // The guide adds the dependencies with `pnpm add` rather than giving versions.
+  const added = (flags: string) =>
+    guide
+      .match(new RegExp(`^pnpm add ${flags} (.+)$`, "m"))?.[1]
+      ?.split(" ")
+      .sort();
+  expect(added("--save-exact")).toEqual(Object.keys(dependencies).sort());
+  expect(added("--save-dev --save-exact")).toEqual(Object.keys(devDependencies).sort());
 });
 
 it("gives examples/cloudflare's settings, but for the deployment's name and hostname", () => {
