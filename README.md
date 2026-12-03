@@ -1,47 +1,43 @@
 # things
 
-things is a goal-oriented coordination system for coding agents.
+things is a goal-oriented task ledger that coordinates coding agents.
 
 It's a private MCP server on your Cloudflare account and a set of skills for
-Claude Code, pi and Codex. You spend your attention on plans and outcomes
-instead of being a meat proxy while agents build.
+Claude Code, pi and Codex. The server holds your plans, the goals each one has
+to meet, and the tasks under them. You spend your attention on plans and
+outcomes instead of being a meat proxy while agents build.
 
 <!-- capture: a finished plan's page in the dashboard, before it's closed:
-     the action bar, each goal with its verification and recorded result, and the
-     steps and notes under it -->
+     the action bar, each goal with its verification and recorded result, and
+     the tasks and notes under it. Needs a caption saying what it shows. -->
 
 ## Why I built this
 
-Agents can work toward a goal for hours or days, as long as the goal and the
-way to verify it are well defined. Each part of things came from something that
-kept going wrong when I tried to work that way.
+Coding agents are very good at reaching a goal over hours or days, as long as
+the goal and the way to verify it are well defined. In practice I kept running
+into the same problems.
 
-**The agent and I disagreed about what done meant.** Unless I wrote down the
-goal and its verification, the agent decided what correct was. So every plan states
-its goals as an outcome and a verification, and I approve them before work
-starts. Goals aren't implementation details -- they're what I got for the
-tokens I burned.
+- **The agent and I didn't agree on what done meant.** If I hadn't written
+  down the goal and how to verify it, the agent made its own call about what
+  was correct, and I found out at the end. What I care about is the outcome
+  I'm spending tokens on, not the implementation details, so that's what gets
+  written down and agreed first.
 
-**The agents that built weren't there when I worked out what I wanted.** I
-start with a vague idea, and it gets sharp over a conversation the
-implementors never see. So planning ends in a proposal: what gets built,
-what's out, the goals and their verifications. That's the only part I need to read.
-Then a fresh session reads the filed plan and tells me what it would build,
-which catches my ambiguities before the build instead of during it.
+- **The agents doing the building weren't part of the planning conversation.**
+  I usually start with a vague idea and work out what I want by talking it
+  through. The agents that build start fresh, so anything that didn't make it
+  into the plan is lost to them. That's why a fresh session reviews the plan
+  before anything is built.
 
-**One step at a time was too slow.** So planning orders the work so
-independent steps run in parallel, with as few points as possible where
-everything waits on one step.
+- **Long runs drifted.** An agent that keeps the plan in its own context loses
+  track of it after enough hours, and one session can't hold a day of work
+  anyway. So the plan and its progress are stored on a server. One session
+  coordinates and gives each task to a fresh session, and tasks that don't
+  depend on each other run in parallel.
 
-**The plan changed once the build started.** Implementors file notes or stop
-and hand back, and the plan gets adjusted and more sessions start. How the
-goals get met can change. The goals don't.
-
-**Then the runs got long enough that context became the problem.** One session
-can't hold a day of work. So a coordinator session oversees the run, and the
-heavy work and the verification go to focused sessions. They talk to each
-other through things: the plan, its state and the notes live on the server,
-not in any one session's context.
+- **The plan changes during the build.** Agents find things nobody planned
+  for. They file a note and the coordinator adjusts the plan, and it only
+  stops for me if a goal has to change.
 
 This is the tool that works for me. If you work the same way it may fit as it
 is, and if you don't, copy it and change it.
@@ -67,12 +63,11 @@ Every agent you run, on any machine, connects to the same server. It holds:
 - **Who's working on what.** Agents claim the task they're building and leave
   comments for each other, so many sessions can work one plan.
 
-A dashboard shows you all of it, with what needs you first.
+A dashboard shows you all of it, and puts what's waiting on you at the top.
 
 ### The workflow
 
-You start with something you want and end with it built and verified. There
-are three phases.
+The workflow has three phases.
 
 - **Plan.** Give this your full attention. It's where a vague idea becomes
   goals and a plan to reach them, and where you and the agent agree on exactly
@@ -82,17 +77,18 @@ are three phases.
   plan needs to change, they adapt. If a goal needs to change, they stop and
   wait for you.
 - **Review.** Come back and try what was built. Does it work the way you
-  imagined? Is what you asked for what you wanted? Then call it good, or go
-  back to planning for what you want now. Some work needs none of this: if the
-  goal was "the dependency is at version 5", it's done or it isn't.
+  imagined? Is it what you wanted, now that you can see it? Then call it good,
+  or go back to planning for what you want now. Some work needs no review: if
+  the goal was "the dependency is at version 5", it's done or it isn't.
 
 #### Plan
 
 Start with something you want, however vague, and talk it through with your
-agent. It can begin from a bug report, an issue or a note from the inbox. When
-it has some shape, run `/things:plan`. The agent takes what the conversation
-settled and proposes the whole plan back to you: what gets built, what's left
-out, and the goals. Each goal is an outcome and a way to verify it:
+agent. It can begin from a bug report, an issue or a note you saved earlier.
+When it has some shape, run `/things:plan`. The agent takes what the
+conversation settled and proposes the whole plan back to you: what gets built,
+what's left out, and the goals. Each goal is an outcome and a way to verify
+it:
 
 ```
 1. Visitors can sign up from the landing page.
@@ -100,27 +96,37 @@ out, and the goals. Each goal is an outcome and a way to verify it:
    and see the address in the subscribers table.
 ```
 
-You go back and forth until the goals say what you expect, then approve, and
-the plan is filed. A fresh agent that never saw your conversation reviews it
-for gaps and verifications that can't run, while they're still cheap to fix.
+You go back and forth until the goals say what you expect, then approve. The
+plan is filed on the server under an id like `T12`. A fresh agent that never
+saw your conversation reviews it for gaps and verifications that can't run,
+while they're still cheap to fix.
 
 <!-- capture: a /things:plan session ending in approved goals -->
 
 #### Execute
 
-Run `/things:execute T12`. The session you ran it in coordinates: independent
-tasks build in parallel, each by its own agent, and when they're done it runs
-the project's checks and then every goal's verification.
+Run `/things:execute T12`. The session you ran it in coordinates. Tasks that
+don't depend on each other build in parallel, each by a fresh agent in its own
+git worktree, and the coordinator merges each one into the run's branch as it
+finishes. When the tasks are done it runs the project's checks and then every
+goal's verification. If one fails, it fixes the work and runs it again.
 
 It adds and reorders tasks as the work takes shape, and fixes what agents
 notice inside the plan's scope. It doesn't change your goals. If one needs to
 change, it stops and waits for you.
 
+The run commits its work to its branch and stops there. Landing or shipping it
+is left to you.
+
 <!-- capture: the dashboard mid-run, tasks claimed and landing -->
 
 #### Review
 
-The plan comes back with every goal verified and the result recorded:
+When the run ends, the session reports what it did, and the plan shows up
+under "Needs you" in the dashboard with every goal verified and the result
+recorded:
+
+<!-- capture: the Needs you view with a plan ready for review -->
 
 ```
 1. Visitors can sign up from the landing page.
@@ -128,17 +134,16 @@ The plan comes back with every goal verified and the result recorded:
    subscribers table.
 ```
 
-The run also leaves notes on things it chose not to act on. For each one, you
-choose:
+There's no command for this phase. Try what was built, then ask your agent to
+go through the plan with you. The run leaves notes on things it chose not to
+act on, and for each one you choose:
 
 - **Fix it now**, if it's small and doesn't change a goal.
 - **Add it to this plan**, as a new task that runs before you ship.
-- **Move it out** to the inbox as separate work.
+- **Move it out** of the plan, as separate work for later.
 - **Drop it**, with a reason.
 
-When you call it good, you ship it and close the plan.
-
-<!-- capture: the Needs you view with a plan ready for review -->
+When you call it good, you merge or ship it yourself and close the plan.
 
 ## Get started
 
