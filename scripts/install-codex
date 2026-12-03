@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# Installs the Codex integration from a things checkout, in CODEX_HOME (default
+# Installs the Codex integration from a rotta checkout, in CODEX_HOME (default
 # ~/.codex):
 #
-# - the `things` MCP server at THINGS_MCP_URL, which has to be set, with
+# - the `rotta` MCP server at ROTTA_MCP_URL, which has to be set, with
 #   harness/codex/scripts/project-header from the checkout as its headers
 #   helper, which names the session's project.
-# - the `things` plugin, with the things:plan, things:execute and things:triage
-#   skills, from the checkout as the `things` marketplace. Codex installs a
+# - the `rotta` plugin, with the rotta:plan, rotta:execute and rotta:triage
+#   skills, from the checkout as the `rotta` marketplace. Codex installs a
 #   plugin by copying it, so this adds it again to pick up changes.
 #
-# A `things` marketplace registered from anywhere else is removed first, which
+# A `rotta` marketplace registered from anywhere else is removed first, which
 # uninstalls its plugin. Running it again changes nothing.
 # Usage: scripts/install-codex [<checkout>]
 set -euo pipefail
 
 repo="$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd -P)"
-url="${THINGS_MCP_URL:-}"
+url="${ROTTA_MCP_URL:-}"
 helper="$repo/harness/codex/scripts/project-header"
 home="${CODEX_HOME:-$HOME/.codex}"
 
 if [ -z "$url" ]; then
-  echo "install-codex: THINGS_MCP_URL isn't set. Set it to your things server's MCP URL, such as https://things.example.com/mcp, and run this again." >&2
+  echo "install-codex: ROTTA_MCP_URL isn't set. Set it to your rotta server's MCP URL, such as https://rotta.example.com/mcp, and run this again." >&2
   exit 1
 fi
 if [ ! -x "$helper" ]; then
-  echo "install-codex: $repo isn't a things checkout: no $helper" >&2
+  echo "install-codex: $repo isn't a rotta checkout: no $helper" >&2
   exit 1
 fi
 if [ ! -x "$(command -v codex)" ]; then
@@ -35,10 +35,10 @@ fi
 # The server, first, since codex won't run with an invalid server in its
 # config. `codex mcp add` can't set a headers helper, and `codex mcp remove`
 # drops every comment in the file, so edit it here, by line. The table takes
-# the place of the first `[mcp_servers.things]` table, and every other table
-# under it, such as `[mcp_servers.things.env]`, goes; the rest of the file stays
+# the place of the first `[mcp_servers.rotta]` table, and every other table
+# under it, such as `[mcp_servers.rotta.env]`, goes; the rest of the file stays
 # as it was. Codex then has to load the result, or the file is put back: that
-# catches a things server defined another way, and a line inside a multi-line
+# catches a rotta server defined another way, and a line inside a multi-line
 # value that starts with `[` and so reads as a table header.
 config="$home/config.toml"
 mkdir -p "$home"
@@ -50,18 +50,18 @@ node - "$config" "$url" "$helper" <<'JS'
 const fs = require("node:fs");
 const [config, url, helper] = process.argv.slice(2);
 
-// A table header line, `[a.b]` or `[[a.b]]`; and one of the things server's
+// A table header line, `[a.b]` or `[[a.b]]`; and one of the rotta server's
 // tables, its keys bare or quoted.
 const header = /^\s*\[/;
-const thingsHeader = /^\s*\[\s*(["']?)mcp_servers\1\s*\.\s*(["']?)things\2\s*[.\]]/;
+const rottaHeader = /^\s*\[\s*(["']?)mcp_servers\1\s*\.\s*(["']?)rotta\2\s*[.\]]/;
 const blankOrComment = (line) => /^\s*(#.*)?$/.test(line);
 
 const lines = fs.existsSync(config) ? fs.readFileSync(config, "utf8").split("\n") : [];
 if (lines.at(-1) === "") lines.pop();
 
-// Keep every line outside the things tables, and the blank and comment lines
-// ending a run of things tables, which usually go with the table after it.
-// `at` is where the first things table was.
+// Keep every line outside the rotta tables, and the blank and comment lines
+// ending a run of rotta tables, which usually go with the table after it.
+// `at` is where the first rotta table was.
 const kept = [];
 let at = -1;
 let dropping = null;
@@ -73,7 +73,7 @@ const endDropping = () => {
   dropping = null;
 };
 for (const line of lines) {
-  if (thingsHeader.test(line)) {
+  if (rottaHeader.test(line)) {
     if (at === -1) at = kept.length;
     dropping ??= [];
   } else if (header.test(line)) {
@@ -91,29 +91,29 @@ if (at === -1) {
 kept.splice(
   at,
   0,
-  "[mcp_servers.things]",
+  "[mcp_servers.rotta]",
   `url = ${JSON.stringify(url)}`,
   `http_headers_helper = ${JSON.stringify(helper)}`,
 );
 fs.writeFileSync(config, kept.join("\n") + "\n", { mode: 0o600 });
 JS
-if ! error="$(codex mcp get things 2>&1 >/dev/null)"; then
+if ! error="$(codex mcp get rotta 2>&1 >/dev/null)"; then
   if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
-  echo "install-codex: codex can't load $config with the things server written, so it's left as it was. If it defines the things server another way, such as an inline table under [mcp_servers], remove that and run this again. codex said:" >&2
+  echo "install-codex: codex can't load $config with the rotta server written, so it's left as it was. If it defines the rotta server another way, such as an inline table under [mcp_servers], remove that and run this again. codex said:" >&2
   printf '%s\n' "$error" >&2
   exit 1
 fi
 
-# The plugin: re-point the `things` marketplace at this checkout, then install.
+# The plugin: re-point the `rotta` marketplace at this checkout, then install.
 # `codex plugin marketplace list` prints a header line, then each marketplace's
 # name and root.
 root="$(codex plugin marketplace list |
-  awk '$1 == "things" { sub(/^things[ \t]+/, ""); print }')"
+  awk '$1 == "rotta" { sub(/^rotta[ \t]+/, ""); print }')"
 if [ -n "$root" ] && [ "$root" != "$repo" ]; then
-  codex plugin remove things@things
-  codex plugin marketplace remove things
+  codex plugin remove rotta@rotta
+  codex plugin marketplace remove rotta
 fi
 if [ "$root" != "$repo" ]; then
   codex plugin marketplace add "$repo"
 fi
-codex plugin add things@things
+codex plugin add rotta@rotta

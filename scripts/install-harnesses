@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Install the things integrations for harnesses on PATH (mise run dogfood).
+# Install the rotta integrations for harnesses on PATH (mise run dogfood).
 # Each availability check precedes that harness's commands and file changes.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # scripts/install-codex refuses without a server URL. Check before the other
 # harnesses change, so a missing URL leaves every integration as it was.
-if [ -x "$(command -v codex)" ] && [ -z "${THINGS_MCP_URL:-}" ]; then
-  echo "install-harnesses: THINGS_MCP_URL isn't set, and the Codex integration needs it. Set it to your things server's MCP URL, such as https://things.example.com/mcp, and run this again." >&2
+if [ -x "$(command -v codex)" ] && [ -z "${ROTTA_MCP_URL:-}" ]; then
+  echo "install-harnesses: ROTTA_MCP_URL isn't set, and the Codex integration needs it. Set it to your rotta server's MCP URL, such as https://rotta.example.com/mcp, and run this again." >&2
   exit 1
 fi
 
@@ -19,12 +19,12 @@ if [ -x "$(command -v claude)" ]; then
     if (!Array.isArray(all) || all.some((m) => !m || typeof m.name !== "string" || (m.path != null && typeof m.path !== "string"))) {
       throw new Error("Invalid Claude Code marketplace listing");
     }
-    const things = all.find((m) => m.name === "things");
-    console.log(things ? (things.path ?? "") : "none");
+    const rotta = all.find((m) => m.name === "rotta");
+    console.log(rotta ? (rotta.path ?? "") : "none");
   ')"
   if [ "$marketplace" != "$repo" ]; then
     if [ "$marketplace" != "none" ]; then
-      claude plugin marketplace remove things
+      claude plugin marketplace remove rotta
     fi
     claude plugin marketplace add "$repo"
   fi
@@ -34,10 +34,10 @@ if [ -x "$(command -v claude)" ]; then
     if (!Array.isArray(all) || all.some((p) => !p || typeof p.id !== "string" || typeof p.scope !== "string")) {
       throw new Error("Invalid Claude Code plugin listing");
     }
-    console.log(all.some((p) => p.id === "things@things" && p.scope === "user") ? "yes" : "no");
+    console.log(all.some((p) => p.id === "rotta@rotta" && p.scope === "user") ? "yes" : "no");
   ')"
   if [ "$installed" = "no" ]; then
-    claude plugin install things@things
+    claude plugin install rotta@rotta
   fi
 else
   echo "Skipping Claude Code integration: no executable claude on PATH"
@@ -47,7 +47,7 @@ if [ -x "$(command -v pi)" ]; then
   # pi loads a local path without copying. Remove the auto-discovered copy
   # only after a successful probe, to avoid loading the extension twice.
   installed="$(pi list)"
-  rm -rf "$HOME/.pi/agent/extensions/things"
+  rm -rf "$HOME/.pi/agent/extensions/rotta"
   if ! grep -qxF "  $repo/harness/pi" <<<"$installed"; then
     pi install "$repo/harness/pi"
   fi

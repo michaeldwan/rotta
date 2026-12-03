@@ -1,20 +1,20 @@
 /**
- * pi things extension
+ * pi rotta extension
  *
- * A session's project is `THINGS_PROJECT` when set; else, in the session's
- * directory, the `things.project` git config, else the repository name from
- * the `origin` remote's URL. With a project and `THINGS_MCP_URL` set, the
- * extension registers the `things` MCP server at that URL, with the project
- * in the `X-Things-Project` header, and adds the things procedures: the `things-plan`, `things-execute`
- * and `things-triage` skills, and the `/things-plan`, `/things-execute` and
- * `/things-triage` commands (prompt templates). Each tells the model to load
+ * A session's project is `ROTTA_PROJECT` when set; else, in the session's
+ * directory, the `rotta.project` git config, else the repository name from
+ * the `origin` remote's URL. With a project and `ROTTA_MCP_URL` set, the
+ * extension registers the `rotta` MCP server at that URL, with the project
+ * in the `X-Rotta-Project` header, and adds the rotta procedures: the `rotta-plan`, `rotta-execute`
+ * and `rotta-triage` skills, and the `/rotta-plan`, `/rotta-execute` and
+ * `/rotta-triage` commands (prompt templates). Each tells the model to load
  * its procedure from the server's `prime` tool. Without a project it registers
- * nothing. With a project and no `THINGS_MCP_URL` it registers nothing and says
+ * nothing. With a project and no `ROTTA_MCP_URL` it registers nothing and says
  * so once, since there's no server to find without it.
  *
- * The server records who made each write from `X-Things-Host`, the machine
- * (`THINGS_HOST`, else the hostname up to its first dot), `X-Things-Session`,
- * pi's session id, and `X-Things-Model`, the current model as `provider/id`.
+ * The server records who made each write from `X-Rotta-Host`, the machine
+ * (`ROTTA_HOST`, else the hostname up to its first dot), `X-Rotta-Session`,
+ * pi's session id, and `X-Rotta-Model`, the current model as `provider/id`.
  * pi resolves header values when it connects, so the server is registered on
  * `session_start`, once the session and model are known, and registered again
  * whenever either changes, which reconnects it.
@@ -38,9 +38,9 @@ import { projectFor } from "./project.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The things server's MCP URL, `THINGS_MCP_URL`, or undefined when unset or blank. */
+/** The rotta server's MCP URL, `ROTTA_MCP_URL`, or undefined when unset or blank. */
 function serverUrl(): string | undefined {
-  return process.env.THINGS_MCP_URL?.trim() || undefined;
+  return process.env.ROTTA_MCP_URL?.trim() || undefined;
 }
 
 /** Each `skills/<name>/SKILL.md` next to this file. */
@@ -76,9 +76,9 @@ function headerValue(value: string | undefined): string | undefined {
   return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-/** This machine: `THINGS_HOST`, else the hostname without its domain, which can change with the network. */
+/** This machine: `ROTTA_HOST`, else the hostname without its domain, which can change with the network. */
 function host(): string | undefined {
-  return headerValue(process.env.THINGS_HOST || hostname().split(".")[0]);
+  return headerValue(process.env.ROTTA_HOST || hostname().split(".")[0]);
 }
 
 type ModelRef = { provider: string; id: string } | undefined;
@@ -88,7 +88,7 @@ type ModelRef = { provider: string; id: string } | undefined;
  * loads. Holding the path rather than a flag lets the same copy claim it again
  * on `/reload`.
  */
-const owner = Symbol.for("things.pi.extension");
+const owner = Symbol.for("rotta.pi.extension");
 
 export default function (pi: ExtensionAPI) {
   const shared = globalThis as { [owner]?: string };
@@ -106,23 +106,23 @@ export default function (pi: ExtensionAPI) {
       if (!warned) {
         warned = true;
         ctx.ui.notify(
-          "things: THINGS_MCP_URL isn't set, so this session has no things server or commands. Set it to your server's MCP URL and start a new session.",
+          "rotta: ROTTA_MCP_URL isn't set, so this session has no rotta server or commands. Set it to your server's MCP URL and start a new session.",
           "warning",
         );
       }
       return;
     }
-    const headers: Record<string, string> = { "X-Things-Project": project };
+    const headers: Record<string, string> = { "X-Rotta-Project": project };
     const parts = {
-      "X-Things-Host": host(),
-      "X-Things-Session": headerValue(ctx.sessionManager.getSessionId()),
-      "X-Things-Model": headerValue(model && `${model.provider}/${model.id}`),
+      "X-Rotta-Host": host(),
+      "X-Rotta-Session": headerValue(ctx.sessionManager.getSessionId()),
+      "X-Rotta-Model": headerValue(model && `${model.provider}/${model.id}`),
     };
     for (const [name, value] of Object.entries(parts)) if (value) headers[name] = value;
     const key = JSON.stringify(headers);
     if (key === registered) return;
     registered = key;
-    pi.registerMcpServer("things", {
+    pi.registerMcpServer("rotta", {
       type: "http",
       url,
       // pi lists the server in its system prompt with this sentence, and tool

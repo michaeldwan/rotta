@@ -1,9 +1,9 @@
 {
-  "name": "things",
+  "name": "rotta",
   "version": "2026.10.1",
-  "description": "things task tracker integration for Claude Code: the things MCP server, with the project from THINGS_PROJECT, else the repo's things.project git config or origin name, and /things:plan, /things:execute and /things:triage",
+  "description": "rotta task tracker integration for Claude Code: the rotta MCP server, with the project from ROTTA_PROJECT, else the repo's rotta.project git config or origin name, and /rotta:plan, /rotta:execute and /rotta:triage",
   "author": { "name": "Michael Dwan" },
-  "repository": "https://github.com/michaeldwan/things",
+  "repository": "https://github.com/michaeldwan/rotta",
   "license": "MIT",
   "keywords": ["tasks", "project-management", "agents"]
 }

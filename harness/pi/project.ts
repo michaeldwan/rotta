@@ -15,14 +15,14 @@ function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * A session's project: `THINGS_PROJECT`, else the directory's `things.project`
+ * A session's project: `ROTTA_PROJECT`, else the directory's `rotta.project`
  * git config, else the last path segment of its `origin` URL without `.git`, as
- * in git@github.com:me/things.git or https://github.com/me/things. Undefined
+ * in git@github.com:me/rotta.git or https://github.com/me/rotta. Undefined
  * outside a repository or with neither, and for a name the server would refuse,
  * so the session gets the no-project path rather than a failed connection.
  */
 export function projectFor(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const name = env["THINGS_PROJECT"] || repoProject(cwd, env);
+  const name = env["ROTTA_PROJECT"] || repoProject(cwd, env);
   return usableProject(name) ? name : undefined;
 }
 
@@ -40,7 +40,7 @@ function usableProject(name: string): boolean {
 }
 
 function repoProject(cwd: string, env: NodeJS.ProcessEnv): string {
-  const configured = git(cwd, ["config", "--get", "things.project"], env);
+  const configured = git(cwd, ["config", "--get", "rotta.project"], env);
   if (configured) return configured;
   const url = git(cwd, ["remote", "get-url", "origin"], env)
     .replace(/\/+$/, "")

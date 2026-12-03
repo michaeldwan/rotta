@@ -34,15 +34,15 @@ if (name === 'claude') {
     if (process.env.STUB_INVALID === command) {
       console.log(process.env.STUB_JSON);
     } else if (command === 'plugin marketplace list --json') {
-      console.log(JSON.stringify(current.marketplace ? [{name: 'things', path: current.marketplace}] : []));
+      console.log(JSON.stringify(current.marketplace ? [{name: 'rotta', path: current.marketplace}] : []));
     } else {
-      console.log(JSON.stringify(current.installed ? [{id: 'things@things', scope: 'user'}] : []));
+      console.log(JSON.stringify(current.installed ? [{id: 'rotta@rotta', scope: 'user'}] : []));
     }
-  } else if (command === 'plugin marketplace remove things') {
+  } else if (command === 'plugin marketplace remove rotta') {
     write({marketplace: null, installed: false});
   } else if (args.slice(0, 3).join(' ') === 'plugin marketplace add') {
     write({...current, marketplace: args[3]});
-  } else if (command === 'plugin install things@things') {
+  } else if (command === 'plugin install rotta@rotta') {
     write({...current, installed: true});
   } else { throw new Error('unexpected Claude command: ' + command); }
 } else if (name === 'pi') {
@@ -53,31 +53,31 @@ if (name === 'claude') {
   } else { throw new Error('unexpected pi command: ' + command); }
 } else if (name === 'codex') {
   const current = read();
-  if (command === 'mcp get things') {
-    if (!fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8').includes('[mcp_servers.things]')) {
+  if (command === 'mcp get rotta') {
+    if (!fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8').includes('[mcp_servers.rotta]')) {
       throw new Error('missing server config');
     }
   } else if (command === 'plugin marketplace list') {
-    console.log(current.marketplace ? 'MARKETPLACE ROOT\nthings ' + current.marketplace : 'No plugin marketplaces in scope.');
-  } else if (command === 'plugin remove things@things') {
+    console.log(current.marketplace ? 'MARKETPLACE ROOT\nrotta ' + current.marketplace : 'No plugin marketplaces in scope.');
+  } else if (command === 'plugin remove rotta@rotta') {
     write({...current, installed: false});
-  } else if (command === 'plugin marketplace remove things') {
+  } else if (command === 'plugin marketplace remove rotta') {
     write({marketplace: null, installed: false});
   } else if (args.slice(0, 3).join(' ') === 'plugin marketplace add') {
     write({...current, marketplace: args[3]});
-  } else if (command === 'plugin add things@things') {
+  } else if (command === 'plugin add rotta@rotta') {
     write({...current, installed: true});
   } else { throw new Error('unexpected Codex command: ' + command); }
 }
 `;
 
 const setup = async (available: readonly string[], existing = true, executable = true) => {
-  const dir = await tempDir("things-dogfood-");
+  const dir = await tempDir("rotta-dogfood-");
   const bin = join(dir, "bin");
   const home = join(dir, "home");
   const state = join(dir, "state");
   const codexHome = join(dir, "codex-home");
-  const extension = join(home, ".pi/agent/extensions/things");
+  const extension = join(home, ".pi/agent/extensions/rotta");
   for (const directory of [bin, state, codexHome, extension]) {
     await mkdir(directory, { recursive: true });
   }
@@ -110,7 +110,7 @@ const setup = async (available: readonly string[], existing = true, executable =
         HOME: home,
         CODEX_HOME: codexHome,
         // scripts/install-codex refuses without a server URL.
-        THINGS_MCP_URL: "https://things.example.com/mcp",
+        ROTTA_MCP_URL: "https://rotta.example.com/mcp",
         CLAUDE_CONFIG_DIR: state,
         PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
         XDG_CONFIG_HOME: join(home, ".config"),
@@ -181,7 +181,7 @@ describe("dogfood harness installation", () => {
         const config = await readFile(flow.config, "utf8");
         if (available.includes("codex")) {
           assert.include(config, flow.originalConfig);
-          assert.include(config, "[mcp_servers.things]");
+          assert.include(config, "[mcp_servers.rotta]");
           assert.include(config, join(checkout, "harness/codex/scripts/project-header"));
         } else assert.strictEqual(config, flow.originalConfig);
         if (run === 0) configAfterFirst = config;
@@ -213,11 +213,11 @@ describe("dogfood harness installation", () => {
     });
   }
 
-  it("changes nothing without THINGS_MCP_URL when codex is available", async () => {
+  it("changes nothing without ROTTA_MCP_URL when codex is available", async () => {
     const flow = await setup(harnesses, false);
-    const result = flow.run({ THINGS_MCP_URL: "" });
+    const result = flow.run({ ROTTA_MCP_URL: "" });
     assert.notStrictEqual(result.status, 0);
-    assert.include(result.stderr, "THINGS_MCP_URL");
+    assert.include(result.stderr, "ROTTA_MCP_URL");
     assert.deepStrictEqual(await flow.calls(), []);
     assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
   });
@@ -227,25 +227,25 @@ describe("dogfood harness installation", () => {
     const result = flow.run();
     assert.strictEqual(result.status, 0, result.stderr);
     const calls = await flow.calls();
-    assert.deepInclude(calls, ["claude", "plugin", "install", "things@things"]);
+    assert.deepInclude(calls, ["claude", "plugin", "install", "rotta@rotta"]);
     assert.deepInclude(calls, ["pi", "install", join(checkout, "harness/pi")]);
-    assert.deepInclude(calls, ["codex", "plugin", "add", "things@things"]);
+    assert.deepInclude(calls, ["codex", "plugin", "add", "rotta@rotta"]);
   });
 
   const failures = [
     "claude plugin marketplace list --json",
     "claude plugin list --json",
-    "claude plugin marketplace remove things",
+    "claude plugin marketplace remove rotta",
     `claude plugin marketplace add ${checkout}`,
-    "claude plugin install things@things",
+    "claude plugin install rotta@rotta",
     "pi list",
     `pi install ${checkout}/harness/pi`,
-    "codex mcp get things",
+    "codex mcp get rotta",
     "codex plugin marketplace list",
-    "codex plugin remove things@things",
-    "codex plugin marketplace remove things",
+    "codex plugin remove rotta@rotta",
+    "codex plugin marketplace remove rotta",
     `codex plugin marketplace add ${checkout}`,
-    "codex plugin add things@things",
+    "codex plugin add rotta@rotta",
   ];
   for (const command of failures) {
     it(`fails visibly on ${command}`, async () => {
@@ -260,7 +260,7 @@ describe("dogfood harness installation", () => {
         `Skipping ${labels[name as keyof typeof labels]} integration`,
       );
       if (command === "pi list") assert.isTrue(existsSync(flow.extension));
-      if (command === "codex mcp get things") {
+      if (command === "codex mcp get rotta") {
         assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
       }
     });

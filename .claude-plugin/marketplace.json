@@ -1,13 +1,13 @@
 {
-  "name": "things",
+  "name": "rotta",
   "owner": { "name": "Michael Dwan" },
   "metadata": {
-    "description": "things task tracker plugins",
+    "description": "rotta task tracker plugins",
     "version": "0.1.0"
   },
   "plugins": [
     {
-      "name": "things",
+      "name": "rotta",
       "source": "./harness/claude-code"
     }
   ]
