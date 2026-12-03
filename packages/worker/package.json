@@ -1,30 +1,65 @@
 {
-  "name": "@rotta/worker",
-  "private": true,
+  "name": "@michaeldwan/rotta-worker",
+  "version": "2026.10.1",
+  "description": "The rotta server as a Cloudflare Worker, for a deployment repo to build and deploy with cf",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/michaeldwan/rotta.git",
+    "directory": "packages/worker"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./access": "./src/access.ts",
-    "./config": "./src/config.ts"
+    "./config": "./src/linkedConfig.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./access": {
+        "types": "./dist/access.d.ts",
+        "default": "./dist/access.js"
+      },
+      "./config": {
+        "types": "./dist/config.d.ts",
+        "default": "./dist/config.js"
+      }
+    }
   },
   "scripts": {
+    "build": "pnpm --filter @rotta/dashboard run build && tsdown",
     "typecheck": "node scripts/primeModule.ts && tsc --noEmit && tsc --noEmit -p scripts",
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
   },
   "dependencies": {
     "@effect/sql-sqlite-do": "catalog:",
-    "@rotta/core": "workspace:*",
-    "@rotta/dashboard": "workspace:*",
-    "@rotta/server": "workspace:*",
-    "cf": "1.0.0-rc.7",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "mustache": "4.2.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.22.0",
     "@cloudflare/workers-types": "^5.20260930.2",
+    "@rotta/core": "workspace:*",
+    "@rotta/dashboard": "workspace:*",
+    "@rotta/server": "workspace:*",
     "@types/node": "^26.6.3",
+    "cf": "1.0.0-rc.7",
+    "tsdown": "0.23.7",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
     "wrangler": "4.171.0"
+  },
+  "peerDependencies": {
+    "cf": "1.0.0-rc.7"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

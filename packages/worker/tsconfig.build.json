@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Resolve the bundled workspace packages as local sources, so the
+    // declaration build emits their types too: TypeScript doesn't emit
+    // files it reaches through node_modules.
+    "paths": {
+      "@rotta/core": ["../core/src/index.ts"],
+      "@rotta/core/dashboard": ["../core/src/dashboard/index.ts"],
+      "@rotta/core/dashboard/schema": ["../core/src/dashboard/schema.ts"],
+      "@rotta/server": ["../server/src/index.ts"]
+    },
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": ["src"]
+}

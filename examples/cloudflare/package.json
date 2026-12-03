@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@rotta/worker": "link:../../packages/worker"
+    "@michaeldwan/rotta-worker": "link:../../packages/worker"
   },
   "devDependencies": {
     "cf": "1.0.0-rc.7",

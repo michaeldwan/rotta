@@ -18,6 +18,7 @@ pnpm = "11.17.0"
 [deps.js]
 sources = [
   "pnpm-workspace.yaml",
+  ".pnpmfile.mjs",
   "pnpm-lock.yaml",
   "package.json",
   "harness/pi/package.json",
@@ -70,7 +71,7 @@ run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
 description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
-run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@rotta/worker' run test"
+run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@michaeldwan/rotta-worker' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -79,7 +80,7 @@ run = "pnpm --dir tests/workerd test"
 [tasks."test:worker"]
 description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on its own vitest 4): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
 depends = ["web-build"]
-run = "pnpm --filter @rotta/worker run test"
+run = "pnpm --filter @michaeldwan/rotta-worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
 description = "Install the linked Cloudflare example outside the workspace, dry-run its deploy and smoke-test it locally"
@@ -125,6 +126,12 @@ mise run lint
 mise run --jobs 1 test
 mise run fmt-check
 """
+
+[tasks.pack]
+description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker. Pass an output directory after --; the default is dist/. Prints each tarball's path."
+# Each package's build script runs its own prerequisites, such as the
+# dashboard's build for the Worker.
+run = "node scripts/pack.ts"
 
 [tasks.release]
 description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in packages/cli/package.json, the Claude Code plugin and the pi extension, commit, tag v<version> and push both. The tag publishes the release (.github/workflows/release.yml)."

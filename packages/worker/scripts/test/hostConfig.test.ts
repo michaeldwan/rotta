@@ -1,7 +1,8 @@
 import { bindings } from "cf/config";
 import { afterEach, expect, it, vi } from "vitest";
 import { access } from "../../src/access.ts";
-import { summaryModel, rottaRouting, rottaWorker } from "../../src/config.ts";
+import { summaryModel, rottaRouting, rottaWorker } from "../../src/linkedConfig.ts";
+import { rottaWorker as publishedRottaWorker } from "../../src/config.ts";
 import type { WorkerOptions } from "../../src/options.ts";
 import { buildHost } from "../buildHost.ts";
 
@@ -46,6 +47,13 @@ it("builds the linked checkout before declaring a Worker with the existing data 
     },
     triggers: [{ type: "scheduled", schedule: "0 3 * * *" }],
   });
+});
+
+it("declares the same Worker from the published config without building anything", async () => {
+  const context = { mode: "deploy", isPreview: false };
+  const published = await publishedRottaWorker(options, "./worker.ts")(context);
+  expect(buildHost).not.toHaveBeenCalled();
+  expect(published).toEqual(await rottaWorker(options, "./worker.ts")(context));
 });
 
 it.each(["deploy", "dev-ai"])("binds the configured summary model in %s mode", async (mode) => {
