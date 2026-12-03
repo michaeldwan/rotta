@@ -245,7 +245,7 @@ const reasonOrder: ReadonlyArray<FrontierReasonType> = [
 /** How many references a reason names before it says "and N more". */
 const shown = 3;
 
-/** `T1, T2 and T3`, or `T1, T2, T3 and 4 more`. */
+/** `R1, R2 and R3`, or `R1, R2, R3 and 4 more`. */
 const refList = (ids: ReadonlyArray<number>): ReadonlyArray<ReasonPart> => {
   const named = ids.slice(0, shown);
   const parts: Array<ReasonPart> = [];
@@ -261,8 +261,8 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
 
 /**
  * What a thing's `frontier_reasons` say, one reason per type, in the order
- * people act on them: "it has no goals", "2 goals are not approved", "T802
- * above it has unapproved goals", "T12 must finish first". The index, when
+ * people act on them: "it has no goals", "2 goals are not approved", "R802
+ * above it has unapproved goals", "R12 must finish first". The index, when
  * given, tells an ancestor with no goals from one whose goals aren't approved.
  * A closed thing or a note has none.
  */
@@ -346,11 +346,11 @@ export const reasonsOf = (thing: ListThing, index?: ThingIndex): ReadonlyArray<R
   return reasons;
 };
 
-/** A reason as plain text, each reference as `T<id>`. */
+/** A reason as plain text, each reference as `R<id>`. */
 export const reasonText = (reason: Reason): string =>
-  reason.parts.map((part) => (typeof part === "string" ? part : `T${part.ref}`)).join("");
+  reason.parts.map((part) => (typeof part === "string" ? part : `R${part.ref}`)).join("");
 
-/** A thing's reasons as one sentence: "It has no goals; T12 must finish first." Empty when there are none. */
+/** A thing's reasons as one sentence: "It has no goals; R12 must finish first." Empty when there are none. */
 export const reasonSentence = (reasons: ReadonlyArray<Reason>): string => {
   if (reasons.length === 0) return "";
   const text = reasons.map(reasonText).join("; ");

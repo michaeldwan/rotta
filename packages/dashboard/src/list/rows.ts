@@ -153,7 +153,7 @@ export const ThingRow = <M>(
           ? h.button
               .class("car")
               .attr("aria-expanded", tree.expanded ? "true" : "false")
-              .attr("aria-label", `${tree.expanded ? "Collapse" : "Expand"} T${thing.id}`)
+              .attr("aria-label", `${tree.expanded ? "Collapse" : "Expand"} R${thing.id}`)
               .attr("title", `${tree.openChildren} open under it`)
               .on("click", messages.toggledCaret(thing.id))
               .children(Chevron(h, tree.expanded))
@@ -162,7 +162,7 @@ export const ThingRow = <M>(
         h.input
           .class("pk")
           .attr("type", "checkbox")
-          .attr("aria-label", `Select T${thing.id}`)
+          .attr("aria-label", `Select R${thing.id}`)
           .checked(picked)
           .on("change", ({ checked }) => messages.toggledPick(thing.id, checked)),
       h.a
@@ -176,7 +176,7 @@ export const ThingRow = <M>(
             .children(
               h.span.class("t").children(thing.title),
               parent !== undefined &&
-                h.span.class("ctx").children(`in T${parent.id} ${parent.title}`),
+                h.span.class("ctx").children(`in R${parent.id} ${parent.title}`),
               Meta(h, index, thing, look, now),
               cue.length > 0 && h.span.class("m").children(...cue),
             ),

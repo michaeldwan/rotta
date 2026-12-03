@@ -219,29 +219,29 @@ it.layer(at_("/things/-/12?view=inbox", triage), { buildPerTest: true })(
         const play = yield* HtmlPlay.make(App, props);
         yield* play.expect(heading("Middle note")).toExist();
         yield* play.press("x");
-        yield* play.expect(toast("Canceled T12")).toExist();
+        yield* play.expect(toast("Canceled R12")).toExist();
         assert.strictEqual(thingOf(triage, 12).status, "canceled");
         // The next note in the list, below the one canceled.
         yield* play.expect(heading("Oldest note")).toExist();
 
         // Undo reopens it.
         yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
-        yield* play.expect(toast("Undone. Reopened T12.")).toExist();
+        yield* play.expect(toast("Undone. Reopened R12.")).toExist();
         assert.strictEqual(thingOf(triage, 12).status, "open");
 
         // A note in the inbox becomes a task under a plan chosen in the picker.
         yield* play.press("t");
-        const picker = HtmlLocator.role("dialog", { name: "Make T11 a task under a plan" });
+        const picker = HtmlLocator.role("dialog", { name: "Make R11 a task under a plan" });
         yield* play.expect(picker).toExist();
-        yield* play.click(HtmlLocator.role("option", { name: /^T1 Ship the writes/ }));
-        yield* play.expect(toast("T11 is a task now under T1")).toExist();
+        yield* play.click(HtmlLocator.role("option", { name: /^R1 Ship the writes/ }));
+        yield* play.expect(toast("R11 is a task now under R1")).toExist();
         yield* play.expect(picker).toBeAbsent();
         assert.deepStrictEqual(
           [thingOf(triage, 11).type, thingOf(triage, 11).parent_ids],
           ["task", [1]],
         );
         // The last note left, so the selection goes back up the list, to the
-        // note above it: the reopen made T12 the newest change, at the top.
+        // note above it: the reopen made R12 the newest change, at the top.
         yield* play.expect(heading("Newest note")).toExist();
       }),
     );
@@ -257,9 +257,9 @@ it.layer(at_("/things/-/13?view=inbox", refused), { buildPerTest: true })(
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(App, props);
         yield* play.expect(heading("Newest note")).toExist();
-        yield* play.change(HtmlLocator.role("checkbox", { name: "Select T12" }), { checked: true });
-        yield* play.change(HtmlLocator.role("checkbox", { name: "Select T13" }), { checked: true });
-        // Someone closes T12 behind the page.
+        yield* play.change(HtmlLocator.role("checkbox", { name: "Select R12" }), { checked: true });
+        yield* play.change(HtmlLocator.role("checkbox", { name: "Select R13" }), { checked: true });
+        // Someone closes R12 behind the page.
         thingOf(refused, 12).status = "done";
         yield* play.click(
           Locator.inside(
@@ -270,7 +270,7 @@ it.layer(at_("/things/-/13?view=inbox", refused), { buildPerTest: true })(
         yield* play
           .expect(
             toast(
-              "T12 changed underneath this page: it is done now, not open. Nothing was written.",
+              "R12 changed underneath this page: it is done now, not open. Nothing was written.",
             ),
           )
           .toExist();
@@ -301,7 +301,7 @@ it.layer(at_("/things/-/1?view=needs-you", closing), { buildPerTest: true })(
         yield* play
           .expect(
             toast(
-              "T1 changed underneath this page: it is canceled now, not open. Nothing was written.",
+              "R1 changed underneath this page: it is canceled now, not open. Nothing was written.",
             ),
           )
           .toExist();
@@ -325,12 +325,12 @@ it.layer(at_("/things/-/1?view=needs-you", closed), { buildPerTest: true })(
         yield* play.expect(heading("Ship the writes")).toExist();
         yield* play.click(HtmlLocator.role("button", { name: "Close plan…" }));
         yield* play.click(HtmlLocator.role("button", { name: /^Close plan$/ }));
-        yield* play.expect(toast("Closed T1. 1 open note moved to the inbox")).toExist();
+        yield* play.expect(toast("Closed R1. 1 open note moved to the inbox")).toExist();
         assert.strictEqual(thingOf(closed, 1).status, "done");
         assert.strictEqual(thingOf(closed, 2).parent_ids, undefined);
         yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
         yield* play
-          .expect(toast("Undone. Reopened T1. Its open note stays in the inbox."))
+          .expect(toast("Undone. Reopened R1. Its open note stays in the inbox."))
           .toExist();
         assert.strictEqual(thingOf(closed, 1).status, "open");
         assert.strictEqual(thingOf(closed, 2).parent_ids, undefined);

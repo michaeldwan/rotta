@@ -71,7 +71,7 @@ export const pickerLimit = 12;
 
 /**
  * The plans that match a query: open plans by title words or by id (`12`
- * or `T12` matches ids starting 12), most recently changed first, at most
+ * or `R12` matches ids starting 12), most recently changed first, at most
  * `pickerLimit`.
  */
 export const matchPlans = (
@@ -79,7 +79,7 @@ export const matchPlans = (
   query: string,
 ): ReadonlyArray<ListThing> => {
   const words = queryWords(query);
-  const id = /^t?(\d+)$/iu.exec(query.trim())?.[1];
+  const id = /^r?(\d+)$/iu.exec(query.trim())?.[1];
   return capturePlans(things)
     .filter(
       (plan) =>
@@ -91,7 +91,7 @@ export const matchPlans = (
 
 /** The notes being moved, as the input's placeholder says them. */
 export const movingWhat = (ids: ReadonlyArray<number>): string =>
-  ids.length === 1 ? `T${ids[0]}` : `${ids.length} notes`;
+  ids.length === 1 ? `R${ids[0]}` : `${ids.length} notes`;
 
 /** What the picker asks: where the notes move, or where they become tasks. */
 const idsOf = (props: MovePickerProps): Array<number> => props.things.map(({ id }) => id);
@@ -152,7 +152,7 @@ export const MovePickerNoDeps = MovePickerDef.make({
       const undo = $.props.makeTask || notes.length !== ids.length ? null : moveUndo(notes, ids);
       return $.evolve({
         writing: true,
-        notice: $.props.makeTask ? `Making tasks under T${id}…` : `Moving under T${id}…`,
+        notice: $.props.makeTask ? `Making tasks under R${id}…` : `Moving under R${id}…`,
       }).run(
         SendWrite.make({ project: $.props.project, request }).pipe(
           Command.match({
@@ -248,13 +248,13 @@ export const MovePickerNoDeps = MovePickerDef.make({
                           .attr(
                             "aria-label",
                             index === undefined
-                              ? `T${plan.id} ${plan.title}`
-                              : `T${plan.id} ${plan.title}, ${index.children(plan.id).length} under it`,
+                              ? `R${plan.id} ${plan.title}`
+                              : `R${plan.id} ${plan.title}, ${index.children(plan.id).length} under it`,
                           )
                           .on("click", MovePickerMessage.ChosePlan({ id: plan.id }))
                           .children(
                             h.span.class("pog").children(StatusGlyph(h, thingState(plan))),
-                            h.span.class("poid").children(`T${plan.id}`),
+                            h.span.class("poid").children(`R${plan.id}`),
                             h.span
                               .class("pot")
                               .children(

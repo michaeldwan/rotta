@@ -495,7 +495,7 @@ const Header = (h: H, index: ThingIndex | undefined, focus: number | null) => {
           h.span.key(`s${thing.id}`).attr("aria-hidden", "true").children("/"),
           h.button
             .key(`c${thing.id}`)
-            .attr("title", `T${thing.id} ${thing.title}`)
+            .attr("title", `R${thing.id} ${thing.title}`)
             .attr("aria-current", thing.id === focus ? "page" : undefined)
             .on("click", M.ClickedCrumb({ id: thing.id }))
             .children(shortTitle(thing.title)),
@@ -699,7 +699,7 @@ const World = (
           .children(
             h.div
               .class("mbh")
-              .children(graph.focus === null ? "Outside" : `Outside T${graph.focus}`),
+              .children(graph.focus === null ? "Outside" : `Outside R${graph.focus}`),
           ),
       );
       continue;
@@ -730,7 +730,7 @@ const World = (
             h.div.class("mbh").children(
               h.button
                 .class("car")
-                .attr("aria-label", `collapse T${thing.id}`)
+                .attr("aria-label", `collapse R${thing.id}`)
                 .attr("title", "Collapse")
                 .on("click", M.ClickedExpand({ id: thing.id }))
                 .children(Chevron(h, true)),
@@ -742,7 +742,7 @@ const World = (
                 .on("click", M.ClickedNode({ id: thing.id }))
                 .on("dblclick", M.OpenedNode({ id: thing.id }))
                 .children(thing.title),
-              h.span.class("mono").children(`T${thing.id}`),
+              h.span.class("mono").children(`R${thing.id}`),
               h.span.class("sp"),
               outRelMark,
               Progress(h, index, thing),
@@ -761,7 +761,7 @@ const World = (
         .key("more")
         .class("mx")
         .attr("title", `Show the ${more} things under it`)
-        .attr("aria-label", `expand T${thing.id}: ${more} inside`)
+        .attr("aria-label", `expand R${thing.id}: ${more} inside`)
         .on("click", M.ClickedExpand({ id: thing.id }))
         .children(`+${more}`);
     const kept = graph.kept.has(thing.id);
@@ -783,7 +783,7 @@ const World = (
       .attr("data-mn", String(thing.id))
       .attr(
         "aria-label",
-        `T${thing.id} ${thing.title}, ${stateLabel[state]}${drawn.kind === "ext" ? ", outside" : ""}`,
+        `R${thing.id} ${thing.title}, ${stateLabel[state]}${drawn.kind === "ext" ? ", outside" : ""}`,
       )
       .style(at(r))
       .on("click", M.ClickedNode({ id: thing.id }))
@@ -803,7 +803,7 @@ const World = (
         ? node
             .attr(
               "title",
-              `T${thing.id} ${thing.title} · ${thing.status}${kept ? " · shown because it blocks open work" : ""}`,
+              `R${thing.id} ${thing.title} · ${thing.status}${kept ? " · shown because it blocks open work" : ""}`,
             )
             .children(StatusGlyph(h, state, 12), h.span.class("mt").children(thing.title), moreMark)
         : node.children(
@@ -811,11 +811,11 @@ const World = (
               .class("mm")
               .children(
                 StatusGlyph(h, state, 12),
-                h.span.class("mono").children(`T${thing.id}`),
+                h.span.class("mono").children(`R${thing.id}`),
                 thing.type === "note" && h.span.children(thing.subtype ?? "note"),
                 drawn.kind === "ext" &&
                   thing.parent_ids?.[0] !== undefined &&
-                  h.span.children(`in T${thing.parent_ids[0]}`),
+                  h.span.children(`in R${thing.parent_ids[0]}`),
                 h.span.class("sp"),
                 tone !== undefined && h.span.class("lbl", tone).children(stateLabel[state]),
                 outRelMark,
@@ -863,14 +863,14 @@ const Peek = (h: H, index: ThingIndex, thing: ListThing, focus: number | null) =
   return h.div
     .class("mpeek")
     .attr("role", "region")
-    .attr("aria-label", `T${thing.id} summary`)
+    .attr("aria-label", `R${thing.id} summary`)
     .children(
       h.div.children(
         h.span.class("badge", tone).children(StatusGlyph(h, state, 12), stateLabel[state]),
         " ",
         h.b(thing.title),
         " ",
-        h.span.class("mono", "tid").children(`T${thing.id}`),
+        h.span.class("mono", "tid").children(`R${thing.id}`),
         thing.summary !== undefined && h.p(thing.summary),
         cx !== "" && h.div.class("cx").children(cx),
       ),

@@ -190,10 +190,10 @@ export const PaletteNoDeps = PaletteDef.make({
       const state = thingState(thing);
       const when = isClosed(thing) ? stateLabel[state] : relativeTime(thing.updated_at, now);
       return base
-        .attr("aria-label", `T${thing.id} ${thing.title}, ${when}`)
+        .attr("aria-label", `R${thing.id} ${thing.title}, ${when}`)
         .children(
           h.span.class("pog").children(StatusGlyph(h, state)),
-          h.span.class("poid").children(`T${thing.id}`),
+          h.span.class("poid").children(`R${thing.id}`),
           title(thing.title),
           h.span.class("poa").children(isClosed(thing) ? StateLabel(h, state) : when),
         );
@@ -231,7 +231,7 @@ export const PaletteNoDeps = PaletteDef.make({
                 .children(
                   dialog
                     .initialFocus(h.input)
-                    .attr("placeholder", "Search titles, or type an id like T1225")
+                    .attr("placeholder", "Search titles, or type an id like R1225")
                     .attr("aria-label", "Search titles and ids")
                     .attr("autocomplete", "off")
                     .attr("spellcheck", "false")

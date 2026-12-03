@@ -95,7 +95,7 @@ export const captureProblem = (draft: CaptureModel): string | null => {
 export const captureSummary = (draft: CaptureModel): string => {
   const where =
     draft.parent !== null
-      ? `under T${draft.parent}`
+      ? `under R${draft.parent}`
       : draft.type === "note"
         ? "in the inbox"
         : "with no parent";
@@ -262,12 +262,12 @@ export const CaptureNoDeps = CaptureDef.make({
                               h.option
                                 .key(`p${model.parent}`)
                                 .attr("value", String(model.parent))
-                                .children(`T${model.parent}`),
+                                .children(`R${model.parent}`),
                             plans.map((plan) =>
                               h.option
                                 .key(`p${plan.id}`)
                                 .attr("value", String(plan.id))
-                                .children(`T${plan.id} ${plan.title}`),
+                                .children(`R${plan.id} ${plan.title}`),
                             ),
                           ),
                       ),

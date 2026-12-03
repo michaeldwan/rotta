@@ -445,9 +445,9 @@ export const AppNoDeps = AppDef.make({
   head: ($) => {
     const place = placeOf($.model.route);
     return [
-      Head.titleTemplate((title) => (title === "things" ? title : `${title} · things`)),
+      Head.titleTemplate((title) => (title === "rotta" ? title : `${title} · rotta`)),
       HtmlHead.lang("en"),
-      Head.title(place._tag === "Project" ? place.project : "things"),
+      Head.title(place._tag === "Project" ? place.project : "rotta"),
     ];
   },
   view: (h, model) =>
