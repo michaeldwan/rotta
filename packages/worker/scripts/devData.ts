@@ -253,8 +253,8 @@ const goalsFor = async (call: ReturnType<typeof client>, id: number) => {
   return items[0]!.goals;
 };
 
-/** The project things, the one this repo's harness config names: the hand-built cases, then filler. */
-const thingsProject = async (base: string, project: string, r: Random, size: Size) => {
+/** The project rotta, the one this repo's harness config names: the hand-built cases, then filler. */
+const rottaProject = async (base: string, project: string, r: Random, size: Size) => {
   const as = {
     claude: client(base, project, agents.claude),
     pi: client(base, project, agents.pi),
@@ -643,7 +643,7 @@ const inbox = async (base: string, project: string, r: Random) => {
 
 /** The projects generate writes, in the order it writes them. */
 const writers = {
-  things: thingsProject,
+  rotta: rottaProject,
   "acme/web": acmeWeb,
   inbox,
 };

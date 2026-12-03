@@ -33,7 +33,7 @@ mise run worker-dev
 ```
 
 This serves the Worker at `http://127.0.0.1:8787` with three generated
-projects: `things`, `acme/web` and `inbox`. The dashboard is at
+projects: `rotta`, `acme/web` and `inbox`. The dashboard is at
 `http://127.0.0.1:8787/` and MCP at `http://127.0.0.1:8787/mcp`.
 `mise run worker-dev -- --port 8788` picks another port. Ctrl-C stops it.
 
@@ -96,7 +96,7 @@ bin/rotta-dev push <project> http://127.0.0.1:8787 --dir "$scratch"
 
 The pull signs you in through your browser. Add `--replace` to the push to
 overwrite a project the dev server already has, such as the generated
-`things`. Both ends have to have run the same migrations -- if they haven't,
+`rotta`. Both ends have to have run the same migrations -- if they haven't,
 the command refuses and says which side is behind, so pull from a checkout at
 the version your server runs. `mise run data:reset` puts the generated data
 back.
@@ -112,9 +112,9 @@ server on your deployment, or the session's writes land there.
 Claude Code and pi load the integration straight from the checkout:
 
 ```sh
-ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   claude --plugin-dir harness/claude-code
-ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   pi -e ./harness/pi
 ```
 
