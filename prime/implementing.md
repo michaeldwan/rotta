@@ -1,6 +1,6 @@
 IMPLEMENTING — build one claimed task or plan
 
-You are given one claimed `things` id by an executor. Build it, run its checks{{#afterTask}} and
+You are given one claimed `rotta` id by an executor. Build it, run its checks{{#afterTask}} and
 `after_task`{{/afterTask}}, then report back. Don't close it; the executor closes it.
 
 ## Read

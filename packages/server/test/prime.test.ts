@@ -172,7 +172,7 @@ describe("the executing topic", () => {
     for (const harness of everyHarness) {
       const out = render("executing", harness);
       assert.strictEqual(count(out, handoff), placeholders, harness);
-      assert.notInclude(out, "things prime", harness);
+      assert.notInclude(out, "rotta prime", harness);
     }
   });
 });

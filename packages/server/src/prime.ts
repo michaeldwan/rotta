@@ -62,7 +62,7 @@ const fill = (text: PrimeText["Service"], template: string, view: object): strin
 
 /**
  * The instructions a project's MCP server carries: the header, then a context
- * block naming the project the request's `X-Things-Project` header chose, and
+ * block naming the project the request's `X-Rotta-Project` header chose, and
  * marking it new while it has no database. They don't name the caller, since
  * one server answers every client of the project.
  */

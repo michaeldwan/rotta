@@ -84,13 +84,30 @@ describe("the prime text", () => {
     }
   });
 
+  // The product is rotta; "thing" stays as the name of a record.
+  it("names the product rotta, not things", () => {
+    assert.match(primeText["header.md"]!, /^rotta tracks notes, tasks, and plans\./);
+    const oldNames = [
+      /X-Things-/i,
+      /THINGS_[A-Z]/,
+      /things\.project/,
+      /mcp__(?:plugin_)?things/,
+      /\/things[:-]/,
+      /`things`/,
+      /\bThings MCP\b/,
+    ];
+    for (const [path, content] of Object.entries(primeText)) {
+      for (const name of oldNames) assert.notMatch(content, name, path);
+    }
+  });
+
   it("renders none of the CLI's input syntax", () => {
     const check = (name: string, text: string) => {
       for (const forbidden of ["--body", "@file", "@path", "@-"]) {
         assert.notInclude(text, forbidden, name);
       }
       assert.notMatch(text, /--[a-z]/, `${name} names a CLI flag`);
-      assert.notMatch(text, /`things [a-z]/, `${name} names a CLI command`);
+      assert.notMatch(text, /`(?:rotta|things) [a-z]/, `${name} names a CLI command`);
     };
     check("instructions", renderInstructions(primeText, { project: "things", isNew: false }));
     check("no project", renderNoProject(primeText));
