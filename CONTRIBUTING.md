@@ -1,5 +1,9 @@
 # Contributing
 
+This is for working on rotta itself. Using rotta needs no clone: the
+[README](README.md#get-started) deploys it from npm and installs the agent
+integrations from GitHub and npm.
+
 Everything here runs on your machine: the same Worker you'd deploy, under
 `cf dev`, filled with generated projects. There's no account or sign-in. For
 how the pieces fit together, see [Architecture](docs/architecture.md).
@@ -127,9 +131,23 @@ codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
 ```
 
 Codex copies the plugin when it's installed. To try changes to
-`harness/codex`, run `scripts/install-codex` again. It rewrites the `rotta`
-server in `~/.codex/config.toml` with `ROTTA_MCP_URL`, or in
-`$CODEX_HOME/config.toml` when that's set.
+`harness/codex`, run `scripts/install-codex` with `CODEX_HOME` set to a
+scratch directory. It writes the `rotta` server to
+`$CODEX_HOME/config.toml` with `ROTTA_MCP_URL` -- or to
+`~/.codex/config.toml` when `CODEX_HOME` isn't set -- and installs the plugin
+from the checkout.
+
+### Use your checkout every day
+
+`mise run dogfood`, from a `main` checkout, installs the integrations from
+the checkout instead of from GitHub and npm, for each of Claude Code, pi and
+Codex on your PATH. Claude Code and pi load the checkout in place, so each
+`git pull` is the version you run; Codex copies the plugin, so run dogfood
+again after pulling. It refuses on any other branch, since every session
+would run that branch's integration code.
+
+Codex needs `ROTTA_MCP_URL` set when you run it. If you installed pi's
+`npm:pi-rotta`, remove it first with `pi remove npm:pi-rotta`.
 
 ## Checks and tests
 
@@ -140,10 +158,13 @@ mise run fmt        # format with oxfmt
 mise run ci         # what CI runs
 ```
 
-CI runs on every pull request: the MCP suite against the linked Cloudflare
-example, installed outside the workspace the way a deployment repo links
-rotta, then `lint`, `test` one suite at a time, and `fmt-check`. `mise run ci`
-runs the same sequence.
+CI runs on every pull request. First it packs the worker and the CLI as
+they'd be published, installs `examples/cloudflare` and the CLI from those
+tarballs outside the workspace, and runs the MCP suite against the example
+under `cf dev`, with a push and pull through the packed CLI. Then `lint`,
+`test` one suite at a time, and `fmt-check`. `mise run ci` runs the same
+sequence. `examples/cloudflare` depends on the worker at its release version,
+and the example job fails when the two differ.
 
 | Task            | Runs                                | Covers                                                                      |
 | --------------- | ----------------------------------- | --------------------------------------------------------------------------- |
@@ -237,6 +258,78 @@ when they disagree. `effect` and every `@effect/*` package share one exact
 version, set in the `pnpm-workspace.yaml` catalog, so depend on them as
 `catalog:`. A new package directory goes in `pnpm-workspace.yaml` and in
 `[deps.js]` in `mise.toml`.
+
+## Release
+
+Three packages are published to npm, all at one `YYYY.M.N` version:
+
+| Package                      | From              | What it is                              |
+| ---------------------------- | ----------------- | --------------------------------------- |
+| `@michaeldwan/rotta-worker` | `packages/worker` | The Worker a deployment repo depends on |
+| `@michaeldwan/rotta`        | `packages/cli`    | `rotta push` and `rotta pull`         |
+| `pi-rotta`                  | `harness/pi`      | The pi extension                        |
+
+`@rotta/core`, `@rotta/server` and `@rotta/dashboard` stay private; the
+worker and CLI builds bundle them. The Claude Code and Codex plugins aren't
+published anywhere: they install from this repo on GitHub, and update when
+their manifest's `version` changes.
+
+To cut a release, from a clean `main` that matches `origin/main`:
+
+```sh
+mise run release
+```
+
+It sets the next version -- `2026.12.1`, then `2026.12.2`, starting over each
+month -- in the three packages, both plugin manifests and
+`examples/cloudflare`'s dependency on the worker. Then it commits, tags
+`v<version>` and pushes both.
+
+The tag starts `.github/workflows/release.yml`. It checks the tag against the
+versions, runs the CI checks, then packs the three packages and publishes
+them to npm with provenance, through npm's trusted publishing. A tag with a
+suffix, such as `v2026.12.1-rc.1`, publishes under npm's `next` dist-tag and
+as a GitHub prerelease; any other under `latest`. A package already on npm at
+that version is skipped, so rerunning a release that failed partway is safe.
+Once all three are on npm, it creates the GitHub release with the tarballs
+attached.
+
+To check packing and publishing without npm, publish to a local registry,
+such as [verdaccio](https://verdaccio.org):
+
+```sh
+mise run pack                                        # tarballs in dist/
+mise run publish -- --registry http://127.0.0.1:4873 # pack, then publish
+```
+
+`--provenance` only works in CI, so leave it out locally.
+
+### The first release
+
+npm's trusted publishing can only be set up for a package that already
+exists. So the first time, each package is published by hand, once:
+
+1. Make the GitHub repo public. The plugin marketplaces and
+   `pi install https://github.com/...` need it, and npm provenance links to
+   it.
+2. Run `mise run release`. The workflow's publish step fails, since npm
+   doesn't have the packages yet and has no trusted publisher for them.
+3. Sign in with `npm login`, as an account that can publish under the
+   `@michaeldwan` scope, and publish the tagged commit from a clean checkout:
+
+   ```sh
+   git switch --detach v<version>
+   mise run publish -- --registry https://registry.npmjs.org/
+   ```
+
+4. On npmjs.com, open each package's **Settings** and add a trusted
+   publisher: GitHub Actions, this repository, and the workflow file
+   `release.yml`. Then set its publishing access to require two-factor
+   authentication and disallow tokens, so only the workflow can publish.
+5. Re-run the failed workflow run. It skips the three packages, which npm
+   now has, and creates the GitHub release.
+
+From then on, `mise run release` and the workflow do everything.
 
 ## Open a pull request
 

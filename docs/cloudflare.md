@@ -29,18 +29,18 @@ Everyone your Access policy lets in can read and write every project on the
 deployment. If you need separate groups that can't see each other's work, run a
 separate deployment for each, with its own Worker name and hostname.
 
-Until rotta is published as a package, a deployment lives in its own small
-git repo next to your clone of rotta. That repo's `package.json` links
-`@rotta/worker` from the clone, and every build takes the dashboard and the
-agent instructions from the clone as it is at that moment. The clone's commit
-is the version you deploy.
+A deployment lives in its own small git repo. Its `package.json` depends on
+`@michaeldwan/rotta-worker` at an exact release version, which carries the
+Worker, the built dashboard and the agent instructions. That version is the
+one you deploy, and updating means changing it.
 
 ## Set it up
 
-You can have an agent do this with you instead: open your agent in the clone
-and ask it to set up rotta on Cloudflare following
-`skills/rotta-cloudflare-setup/SKILL.md`. It takes the same steps as below and
-asks you before each change to your account.
+You can have an agent do this with you instead: open your agent in an empty
+directory and ask it to set up rotta on Cloudflare following
+<https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md>.
+It takes the same steps as below and asks you before each change to your
+account.
 
 ### What you need
 
@@ -54,68 +54,59 @@ asks you before each change to your account.
   instead, see [`domain`](#domain).
 - An Access identity provider that everyone you're letting in can sign in
   with. One-time PIN, where Access emails a code, works for any address.
-- [mise](https://mise.jdx.dev) and git.
+- [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) 11 and git. If you
+  use [mise](https://mise.jdx.dev), `mise use node@24 pnpm@11` in the
+  deployment repo pins both for it.
 - A Worker name, such as `rotta`, and the email address of each person who
   should get in.
 
-### 1. Clone and install rotta
+### 1. Create the deployment repo
 
 ```sh
-git clone https://github.com/michaeldwan/rotta ~/src/rotta
-cd ~/src/rotta
-mise settings experimental=true
-mise install
-mise exec -- pnpm install --frozen-lockfile
-```
-
-Deploy from a clean `main`. Keep the clone where it is -- the deployment repo
-links to it and every build reads from it.
-
-### 2. Create the deployment repo
-
-Make a repo next to the clone and copy the example into it:
-
-```sh
-mkdir ~/src/rotta-deployment
-cd ~/src/rotta-deployment
+mkdir ~/rotta-deployment
+cd ~/rotta-deployment
 git init -b main
-cp ~/src/rotta/examples/cloudflare/* .
-mise use node@24 pnpm@11.17.0
 ```
 
-The last line pins the same Node and pnpm the clone uses, in a `mise.toml`
-for this repo. The `pnpm` commands from here on need mise
-[activated in your shell](https://mise.jdx.dev/getting-started.html#activate-mise),
-so that this repo's pnpm is the one on your PATH. If it isn't, put
-`mise exec --` in front of each one. You now have:
+Add these five files.
 
-| File                   | What it does                                                      |
-| ---------------------- | ----------------------------------------------------------------- |
-| `rotta.ts`             | Your deployment's settings                                        |
-| `worker.ts`            | The Worker itself, built from `@rotta/worker`                     |
-| `cloudflare.config.ts` | Tells `cf`, Cloudflare's CLI, how to build and deploy the Worker  |
-| `package.json`         | Links `@rotta/worker` from the clone and pins `cf` and `wrangler` |
-| `pnpm-workspace.yaml`  | Lets pnpm run the build scripts `esbuild` and `workerd` need      |
-
-Edit two lines of `package.json`. Give it your own name, and point
-`@rotta/worker` at the clone's `packages/worker`, relative to this repo:
+`package.json` depends on the worker package and pins the `cf` and `wrangler`
+CLIs it's built and deployed with:
 
 ```json
+{
   "name": "rotta-deployment",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@michaeldwan/rotta-worker": "2026.10.1"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-beta.12",
+    "wrangler": "4.147.0"
+  }
+}
 ```
 
-```json
-    "@rotta/worker": "link:../rotta/packages/worker"
+Use the latest release, which `npm view @michaeldwan/rotta-worker version`
+prints. Keep it exact, with no `^`, so what you deploy only changes when you
+change it. The `cf` and `wrangler` versions each release is tested with are in
+`examples/cloudflare/package.json` at its tag:
+`https://github.com/michaeldwan/rotta/blob/v<version>/examples/cloudflare/package.json`.
+
+`pnpm-workspace.yaml` lets pnpm run the build scripts `esbuild` and `workerd`
+need:
+
+```yaml
+allowBuilds:
+  esbuild: true
+  workerd: true
 ```
 
-It has to be `link:`. A `file:` dependency copies the package without the rest
-of the clone it builds from. Leave the `cf` and `wrangler` versions as the
-example pins them.
-
-Edit `rotta.ts` with your Worker name and hostname:
+`rotta.ts` is your deployment's settings, with your Worker name and hostname:
 
 ```ts
-import { access } from "@rotta/worker/access";
+import { access } from "@michaeldwan/rotta-worker/access";
 
 export const options = {
   name: "rotta",
@@ -127,6 +118,31 @@ export const options = {
 `access()` is what makes the Worker take your identity from Cloudflare Access.
 The rest of the options are under [Configure](#configure).
 
+`worker.ts` is the Worker itself:
+
+```ts
+import { createWorker } from "@michaeldwan/rotta-worker";
+import { options } from "./rotta.ts";
+
+const rotta = createWorker(options);
+export const { Project, Directory, BackupAdmin } = rotta;
+export default rotta.worker;
+```
+
+`cloudflare.config.ts` tells `cf`, Cloudflare's CLI, how to build and deploy
+it:
+
+```ts
+import { rottaWorker } from "@michaeldwan/rotta-worker/config";
+import { defineConfig } from "cf/config";
+import { options } from "./rotta.ts";
+
+export default defineConfig({ worker: rottaWorker(options, "./worker.ts") });
+```
+
+The same files are in
+[`examples/cloudflare`](https://github.com/michaeldwan/rotta/tree/main/examples/cloudflare).
+
 Add a `.gitignore`, install, and commit:
 
 ```sh
@@ -136,20 +152,23 @@ git add -A
 git commit -m "Set up rotta deployment"
 ```
 
-Push it to a private remote if you want one.
+Commit `pnpm-lock.yaml` with the rest. If pnpm adds the worker to
+`minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, the release is newer than
+pnpm's minimum release age and pnpm let it through; commit that too. Push the
+repo to a private remote if you want one.
 
-### 3. Do a dry run
+### 2. Do a dry run
 
 ```sh
 pnpm exec cf deploy --mode deploy --dry-run
 ```
 
-This builds the dashboard and the Worker from the clone and shows what a deploy
-would do, without touching your account. `cf deploy` and `cf dev` always need
+This builds the Worker from the package and shows what a deploy would do,
+without touching your account. `cf deploy` and `cf dev` always need
 `--mode`: `deploy` for the real thing, `dev` or `dev-ai` for
 [running it locally](#run-the-deployment-repo-locally).
 
-### 4. Sign in to Cloudflare
+### 3. Sign in to Cloudflare
 
 ```sh
 pnpm exec cf auth login
@@ -160,7 +179,7 @@ export CLOUDFLARE_ACCOUNT_ID=<your account id>
 Setting `CLOUDFLARE_ACCOUNT_ID` keeps every command on the account you mean,
 if your login can reach more than one.
 
-### 5. Protect the hostname with Access
+### 4. Protect the hostname with Access
 
 Set up Access before the first deploy, so the Worker is never reachable
 without it. There are two parts: a policy that lists who's allowed, and an
@@ -229,7 +248,7 @@ pnpm exec cf zero-trust access policies get <policy id>
 Check the full hostname, the OAuth settings, and the email list. Make sure no
 other Access application or rule on the same hostname lets more people in.
 
-### 6. Deploy
+### 5. Deploy
 
 ```sh
 pnpm exec cf deploy --mode deploy
@@ -240,7 +259,7 @@ Worker and starts the nightly backup at 03:00 UTC. With a custom hostname, the
 Worker's workers.dev address is turned off, and preview URLs are always off,
 so your hostname is the only way in.
 
-### 7. Check it
+### 6. Check it
 
 Signed out first. Without following redirects:
 
@@ -262,10 +281,8 @@ Then sign in at `https://rotta.example.com/` in a browser. The project list
 is empty until an agent writes to a project. Two more pages check the rest:
 
 - `/_/me` shows who the Worker thinks you are: `{"user":"alice@example.com"}`.
-- `/_/health` shows the version, such as
-  `{"ok":true,"version":"2026.10.1 (c130f9d)"}`. The part in parentheses is the
-  clone's commit; compare it with `git -C ~/src/rotta rev-parse --short HEAD`.
-  A `-dirty` suffix means the clone had uncommitted changes when you built.
+- `/_/health` shows the version, such as `{"ok":true,"version":"2026.10.1"}`.
+  It's the `@michaeldwan/rotta-worker` version in your `package.json`.
 
 ## Connect your agents
 
@@ -336,7 +353,7 @@ For example, Claude Code subagents on Haiku, Sonnet or Opus by tier, a review
 after every task and over the whole run, and no per-task review on pi:
 
 ```ts
-import { access } from "@rotta/worker/access";
+import { access } from "@michaeldwan/rotta-worker/access";
 
 export const options = {
   name: "rotta",
@@ -361,28 +378,24 @@ line.
 
 ## Update a deployment
 
-Move the clone to the new commit, then build and deploy from the deployment
-repo:
+Set the new version in the deployment repo, then build and deploy:
 
 ```sh
-cd ~/src/rotta
-git switch main
-git pull --ff-only
-mise install
-mise exec -- pnpm install --frozen-lockfile
-
-cd ~/src/rotta-deployment
-git diff --no-index ~/src/rotta/examples/cloudflare/package.json package.json
-pnpm install
+cd ~/rotta-deployment
+pnpm add --save-exact @michaeldwan/rotta-worker@<version>
 pnpm exec cf deploy --mode deploy --dry-run
 pnpm exec cf deploy --mode deploy
 ```
 
-Besides your name and link path, the `git diff` shows whether the example's
-`cf` or `wrangler` versions moved. If they did, copy them into your
-`package.json` before `pnpm install`. After
-the deploy, run the [checks](#7-check-it) again, compare `/_/health` with the
-clone's new commit, and open a project you already had to see its data.
+`pnpm add` changes the version in `package.json` and the lockfile together.
+Before deploying, compare your `cf` and `wrangler` versions with
+`examples/cloudflare/package.json` at the new release's tag. If they moved,
+change yours to match and run `pnpm install`. After the deploy, run the
+[checks](#6-check-it) again, check that `/_/health` reports the new version,
+and open a project you already had to see its data. Commit the change.
+
+The [GitHub releases](https://github.com/michaeldwan/rotta/releases) list
+every version.
 
 Your projects, people and backups carry across updates. They belong to the
 Worker's name, its `Project` and `Directory` Durable Objects and its backup
@@ -481,7 +494,7 @@ Run it from the deployment repo, so it uses the Wrangler pinned there, signed
 in to the same account and listening only on your machine:
 
 ```sh
-cd ~/src/rotta-deployment
+cd ~/rotta-deployment
 pnpm exec wrangler dev -c ~/rotta-restore/wrangler.jsonc --ip 127.0.0.1 --port 8788
 ```
 
@@ -529,21 +542,24 @@ Object's storage. rotta has no command that uses it.
 
 `rotta pull` copies a project from a server into a SQLite file on your
 machine, and `rotta push` copies one up. Use them to move a project between
-deployments, or to keep a copy you can look at. Until there's a package, run
-them from the clone with `bin/rotta-dev`, and give `--dir` a scratch
-directory of your own.
+deployments, or to keep a copy you can look at. They're the
+`@michaeldwan/rotta` package, which needs Node 24. Run it with `npx`, and
+give `--dir` a directory of your own to keep the copies in:
 
 ```sh
-cd ~/src/rotta
-bin/rotta-dev pull acme/web https://rotta.example.com --dir ~/rotta-scratch
+npx @michaeldwan/rotta pull acme/web https://rotta.example.com --dir ~/rotta-scratch
 ```
 
 That writes `~/rotta-scratch/projects/acme+web.db` -- a `/` in the name
 becomes `+`. To send it to another server:
 
 ```sh
-bin/rotta-dev push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
+npx @michaeldwan/rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 ```
+
+`--dir` is required: the copies live there and nowhere else.
+`npx @michaeldwan/rotta --help` lists every option, and `--version` prints
+the CLI's version.
 
 The whole project moves with its ids: plans, tasks, notes, goals, comments,
 history and summaries. Other names it was reachable by stay behind. The copy
@@ -553,7 +569,9 @@ A destination that already has things is refused unless you add `--replace`.
 `push --replace` saves the server's current rows under
 `~/rotta-scratch/backups/@hosted/` first and prints the path; pushing that
 file with `--snapshot` and `--replace` puts them back. Both ends have to be at
-the same database version, and the error says which one to update.
+the same database version, and the error says which one to update. The CLI at
+the same release as your deployment always matches it, so name the version
+when they differ: `npx @michaeldwan/rotta@2026.10.1 pull ...`.
 
 Each run signs in through Access in a browser on the machine running the
 command. The sign-in URL is also printed, and it waits up to 5 minutes. A
@@ -562,11 +580,12 @@ against a [deployment repo run locally](#run-the-deployment-repo-locally).
 
 ## Run the deployment repo locally
 
-You can run your deployment's exact build on your machine. It needs an email
-to sign every local request in as, in `.dev.vars`:
+You can run your deployment's exact build on your machine. It starts with no
+projects. It needs an email to sign every local request
+in as, in `.dev.vars`:
 
 ```sh
-cd ~/src/rotta-deployment
+cd ~/rotta-deployment
 echo 'ROTTA_DEV_EMAIL=alice@example.com' > .dev.vars
 pnpm exec cf dev --mode dev
 ```

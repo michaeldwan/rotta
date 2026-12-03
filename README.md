@@ -148,22 +148,11 @@ When you call it good, you merge or ship it yourself and close the plan.
 ## Get started
 
 rotta runs on your own Cloudflare account, and it's free. Setting it up is
-three things: clone this repo, deploy the server, and connect your agents.
+two things: deploy the server from the `@michaeldwan/rotta-worker` package,
+and connect your agents. Neither needs a copy of this repo.
 
-You need [mise](https://mise.jdx.dev), git, a Cloudflare account, and one of
-Claude Code, pi or Codex.
-
-### Clone rotta
-
-```sh
-git clone https://github.com/michaeldwan/rotta ~/src/rotta
-cd ~/src/rotta
-mise settings experimental=true   # mise installs dependencies for each task, which it still calls experimental
-mise install
-```
-
-Put the clone somewhere it can stay. Your deployment builds from it and the
-agent integrations load from it.
+You need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) 11, git, a
+Cloudflare account, and one of Claude Code, pi or Codex.
 
 ### Deploy the server
 
@@ -179,13 +168,29 @@ the account, or a free workers.dev address.
 Turning on Zero Trust and R2 takes you through a checkout, and you aren't
 charged for either.
 
-**How to set it up.** The quickest way is to open your agent in the clone and
+**How to set it up.** Your deployment is a small repo of your own: five short
+files that depend on `@michaeldwan/rotta-worker` at a release version. The
+quickest way is to have your agent do it. Open it in an empty directory and
 ask it to set up rotta on Cloudflare following
-`skills/rotta-cloudflare-setup/SKILL.md`. It asks you before each change to
-your account. To do it by hand, follow the
+<https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md>.
+It asks you before each change to your account. To do it by hand, follow the
 [Cloudflare guide](docs/cloudflare.md), which also covers updating, adding
-people, and backups and restore. Either way you end up with a small repo of
-your own, next to the clone, that holds your deployment's settings.
+people, backups and restore, and moving projects between servers.
+
+### Try it locally
+
+The same deployment repo runs on your machine under `cf dev`, before or after
+you deploy. It starts with no projects, and needs an email to sign every local
+request in as:
+
+```sh
+echo 'ROTTA_DEV_EMAIL=you@example.com' > .dev.vars
+pnpm exec cf dev --mode dev
+```
+
+The dashboard is at `http://127.0.0.1:8787/` and agents connect to
+`http://127.0.0.1:8787/mcp`, with no sign-in. To point your agents at it, use
+that URL as `ROTTA_MCP_URL` below.
 
 ### Connect your agents
 
@@ -202,7 +207,7 @@ Install the integration for your agent.
 <summary><strong>Claude Code</strong></summary>
 
 ```sh
-claude plugin marketplace add ~/src/rotta
+claude plugin marketplace add michaeldwan/rotta
 claude plugin install rotta@rotta
 ```
 
@@ -214,7 +219,7 @@ Start Claude Code, run `/mcp`, choose `rotta` and sign in.
 <summary><strong>pi</strong></summary>
 
 ```sh
-pi install ~/src/rotta/harness/pi
+pi install npm:pi-rotta
 ```
 
 Start pi in a repo, run `/mcp`, choose `rotta` and sign in.
@@ -225,13 +230,28 @@ Start pi in a repo, run `/mcp`, choose `rotta` and sign in.
 <summary><strong>Codex</strong></summary>
 
 ```sh
-cd ~/src/rotta
-scripts/install-codex
+codex plugin marketplace add michaeldwan/rotta
+codex plugin add rotta@rotta
+```
+
+Codex doesn't read `ROTTA_MCP_URL`. Add the server to `~/.codex/config.toml`
+with your hostname:
+
+```toml
+[mcp_servers.rotta]
+url = "https://rotta.example.com/mcp"
+http_headers_helper = '"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/rotta/rotta/*/scripts/project-header'
+```
+
+Then sign in:
+
+```sh
 codex mcp login rotta
 ```
 
-Codex saves the URL when the script runs. To point it at another server, run
-the script again with the new `ROTTA_MCP_URL`.
+With a `CODEX_HOME` other than `~/.codex`, see
+[Connect agents](docs/connect-agents.md#codex) for the one change the snippet
+needs.
 
 </details>
 
@@ -256,8 +276,8 @@ project, checking the connection and updating.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). It covers running rotta on your
-machine with sample data, with no Cloudflare account.
+See [CONTRIBUTING.md](CONTRIBUTING.md). It covers cloning the repo and running
+rotta on your machine with sample data, with no Cloudflare account.
 
 ## License
 

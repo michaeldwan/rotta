@@ -51,7 +51,8 @@ with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
 The CLI is `rotta push` and `rotta pull`, run from a checkout with
-`bin/rotta-dev`. They copy a whole project between a Worker and a local store
+`bin/rotta-dev`, and published as `@michaeldwan/rotta` for
+`npx @michaeldwan/rotta`. They copy a whole project between a Worker and a local store
 directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
 paths. `directory.db` holds the store's users, projects and aliases; its
@@ -77,7 +78,7 @@ bounded task can forbid these actions on `main` too -- follow its boundaries.
 each Cloudflare account change, including deployment, Access and binding
 changes, and deletion. Confirm the account, Worker, hostname and affected
 resources. Protect the hostname with Access before deploying. Use a dry run
-from the deployment repo to check the linked build. A hosted restore writes
+from the deployment repo to check the build. A hosted restore writes
 real data. Get approval for the target project and backup key before calling
 `BackupAdmin`.
 
@@ -210,13 +211,23 @@ uses the dev MCP URL.
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only
   integrations and procedure entry points. None runs CLI agent commands or
-  session-start hooks. `scripts/install-codex` installs the Codex one, and
-  `.agents/plugins/marketplace.json` makes the repo root its marketplace.
+  session-start hooks. Users install Claude Code's and Codex's from the GitHub
+  repo, whose root `.claude-plugin/marketplace.json` and
+  `.agents/plugins/marketplace.json` make it a marketplace for each, and pi's
+  from npm as `pi-rotta` (`harness/pi`). Codex's `config.toml` entry runs
+  `scripts/project-header` from Codex's plugin cache, not from a checkout.
+  `scripts/install-codex` writes that entry and installs the plugin from a
+  checkout, for dogfooding. `docs/connect-agents.md` has the user commands.
 - `tests/mcp/` -- black-box HTTP/MCP suite against one Worker build in the
   Cloudflare test server, with fresh local storage per file.
-- `packages/worker/` (`@rotta/worker`) -- the Cloudflare host. It exports
-  `createWorker`, the Access middleware and `rottaWorker` for a separate
-  deployment repo to link. See `examples/cloudflare/`. The Worker uses the
+- `packages/worker/` (`@michaeldwan/rotta-worker`) -- the Cloudflare host. It
+  exports `createWorker`, the Access middleware and `rottaWorker` for a
+  separate deployment repo to depend on. It publishes built JS
+  (`tsdown.config.ts`) with core, server, the dashboard's assets and prime
+  bundled, reporting the release version; the published `rottaWorker` builds
+  nothing. In the workspace, `./config` is `src/linkedConfig.ts`, which builds
+  the dashboard and prime from the checkout first. See `examples/cloudflare/`,
+  which depends on the package at the release version. The Worker uses the
   identity verified by Access, one SQLite Durable Object per project, and a
   Directory object running the core directory. `GET /_/export` and
   `POST /_/import` copy a whole project. Nightly snapshots go to private R2
