@@ -6,8 +6,11 @@
 # The tag must be vYYYY.M.N or vYYYY.M.N-<suffix>, the form
 # packages/cli/src/buildVersion.ts reads a build's version from, and its
 # version must be the one packages/cli/package.json,
-# harness/claude-code/.claude-plugin/plugin.json,
-# harness/codex/.codex-plugin/plugin.json and harness/pi/package.json set at the checked-out commit. That commit must be on origin/main, where
+# packages/worker/package.json, harness/pi/package.json,
+# harness/claude-code/.claude-plugin/plugin.json and
+# harness/codex/.codex-plugin/plugin.json set at the checked-out commit, and
+# the version examples/cloudflare depends on @michaeldwan/rotta-worker at.
+# That commit must be on origin/main, where
 # scripts/release cuts releases, so a tag pushed from another branch publishes
 # nothing; the workflow checks out every branch for this. Prints
 # `version=<version>` and `prerelease=true` for a suffixed tag or
@@ -36,13 +39,19 @@ if ! git -C "$root" merge-base --is-ancestor HEAD origin/main; then
   exit 1
 fi
 
-for file in packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/pi/package.json; do
+for file in packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json; do
   declared="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$root/$file")"
   if [[ "$declared" != "$version" ]]; then
     echo "check-release-tag: $tag is version $version, but $file sets $declared" >&2
     exit 1
   fi
 done
+example=examples/cloudflare/package.json
+declared="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).dependencies["@michaeldwan/rotta-worker"]' "$root/$example")"
+if [[ "$declared" != "$version" ]]; then
+  echo "check-release-tag: $tag is version $version, but $example depends on @michaeldwan/rotta-worker at $declared" >&2
+  exit 1
+fi
 
 echo "version=$version"
 echo "prerelease=$prerelease"

@@ -17,14 +17,22 @@ const tempDir = () => makeTempDir("rotta-release-");
 /** The files whose top-level version a release sets. */
 const versioned = [
   "packages/cli/package.json",
+  "packages/worker/package.json",
+  "harness/pi/package.json",
   "harness/claude-code/.claude-plugin/plugin.json",
   "harness/codex/.codex-plugin/plugin.json",
-  "harness/pi/package.json",
 ];
+
+/** The example deployment, whose dependency on the worker a release sets. */
+const example = "examples/cloudflare/package.json";
 
 /** A versioned file's text, with a nested version a release leaves alone. */
 const manifest = (version: string) =>
   `{\n  "name": "things",\n  "version": "${version}",\n  "nested": {\n    "version": "kept"\n  }\n}\n`;
+
+/** The example's text, depending on the worker at `version`. */
+const exampleManifest = (version: string) =>
+  `{\n  "name": "example",\n  "private": true,\n  "dependencies": {\n    "@michaeldwan/rotta-worker": "${version}"\n  },\n  "devDependencies": {\n    "cf": "1.0.0"\n  }\n}\n`;
 
 /** The environment the scripts and git run with: a git config apart from the user's, and `date` stubbed. */
 const environment = async () => {
@@ -56,6 +64,8 @@ const setVersion = async (root: string, version: string) => {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), manifest(version));
   }
+  await mkdir(dirname(join(root, example)), { recursive: true });
+  await writeFile(join(root, example), exampleManifest(version));
 };
 
 /**
@@ -124,6 +134,14 @@ describe("scripts/check-release-tag", () => {
     assert.match(result.stderr, /packages\/cli\/package\.json sets 2026\.10\.1/);
   });
 
+  it("refuses a tag whose version the example doesn't depend on the worker at", async () => {
+    const repo = await repository("2026.10.1");
+    await writeFile(join(repo.root, example), exampleManifest("2026.10.0"));
+    const result = repo.script("check-release-tag", "v2026.10.1");
+    assert.strictEqual(result.code, 1);
+    assert.match(result.stderr, /examples\/cloudflare\/package\.json depends on .* at 2026\.10\.0/);
+  });
+
   it("refuses a commit that isn't on origin/main", async () => {
     const repo = await repository("2026.10.1");
     repo.git("commit", "--quiet", "--allow-empty", "-m", "unpushed");
@@ -152,6 +170,10 @@ describe("scripts/release", () => {
     for (const file of versioned) {
       assert.strictEqual(await readFile(join(repo.root, file), "utf8"), manifest("2026.1.11"));
     }
+    assert.strictEqual(
+      await readFile(join(repo.root, example), "utf8"),
+      exampleManifest("2026.1.11"),
+    );
     const head = repo.git("rev-parse", "HEAD");
     assert.strictEqual(repo.git("log", "-1", "--format=%s"), "Release 2026.1.11");
     assert.strictEqual(repo.git("status", "--porcelain"), "");

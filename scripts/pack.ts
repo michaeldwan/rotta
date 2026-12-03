@@ -4,21 +4,21 @@
 //   node scripts/pack.ts [<out-dir>]    (mise run pack -- [<out-dir>])
 //
 // <out-dir> defaults to dist/ at the repo root. Each package's own `build`
-// script writes what its `files` publish, then `pnpm pack` writes the
-// tarball: it resolves `catalog:` versions and applies the package's
-// publishConfig, and .pnpmfile.mjs drops its devDependencies and scripts.
-// The packed manifest is checked before the tarball's path is printed, so a
-// tarball this prints can be installed outside the workspace.
+// script, if it has one, writes what its `files` publish, then `pnpm pack`
+// writes the tarball: it resolves `catalog:` versions and applies the
+// package's publishConfig, and .pnpmfile.mjs drops its devDependencies and
+// scripts. The packed manifests are checked before any tarball's path is
+// printed, so a tarball this prints can be installed outside the workspace.
+// scripts/publish.ts packs through `pack` too.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The published packages, by directory. */
-const packages = ["packages/worker", "packages/cli"];
+const packages = ["packages/worker", "packages/cli", "harness/pi"];
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const out = resolve(process.argv[2] ?? join(root, "dist"));
 
 const run = (program: string, args: ReadonlyArray<string>, cwd: string): string =>
   execFileSync(program, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -61,32 +61,61 @@ export const manifestProblems = (
   return problems;
 };
 
-if (import.meta.main) {
+/** A packed tarball and the manifest packed into it. */
+export interface Packed {
+  readonly tarball: string;
+  readonly manifest: Record<string, unknown>;
+}
+
+/**
+ * Builds and packs every published package into `out`. Throws, naming each
+ * problem, if any packed manifest can't be published.
+ */
+export const pack = (out: string): Array<Packed> => {
   mkdirSync(out, { recursive: true });
+  const packed: Array<Packed> = [];
   const failures: Array<string> = [];
   for (const dir of packages) {
     const cwd = join(root, dir);
+    const scripts = (
+      JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
+        readonly scripts?: Record<string, string>;
+      }
+    ).scripts;
     // Builds write progress to stdout; keep it on stderr, so stdout lists
     // only the tarballs.
-    execFileSync("pnpm", ["run", "build"], { cwd, stdio: ["ignore", 2, 2] });
-    const packed = JSON.parse(run("pnpm", ["pack", "--json", "--pack-destination", out], cwd)) as {
+    if (scripts?.["build"] !== undefined) {
+      execFileSync("pnpm", ["run", "build"], { cwd, stdio: ["ignore", 2, 2] });
+    }
+    const result = JSON.parse(run("pnpm", ["pack", "--json", "--pack-destination", out], cwd)) as {
       readonly filename: string;
       readonly files: ReadonlyArray<{ readonly path: string }>;
     };
-    const tarball = resolve(cwd, packed.filename);
+    const tarball = resolve(cwd, result.filename);
     const manifest = JSON.parse(run("tar", ["-xOzf", tarball, "package/package.json"], cwd));
     const problems = manifestProblems(
       manifest,
-      packed.files.map((file) => file.path),
+      result.files.map((file) => file.path),
     );
     if (problems.length > 0) {
       failures.push(`${tarball}:\n${problems.map((problem) => `  - ${problem}`).join("\n")}`);
     } else {
-      console.log(tarball);
+      packed.push({ tarball, manifest });
     }
   }
   if (failures.length > 0) {
-    console.error(`These packed manifests can't be published:\n${failures.join("\n")}`);
+    throw new Error(`These packed manifests can't be published:\n${failures.join("\n")}`);
+  }
+  return packed;
+};
+
+if (import.meta.main) {
+  try {
+    for (const { tarball } of pack(resolve(process.argv[2] ?? join(root, "dist")))) {
+      console.log(tarball);
+    }
+  } catch (error) {
+    console.error((error as Error).message);
     process.exitCode = 1;
   }
 }

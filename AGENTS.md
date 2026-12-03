@@ -27,10 +27,13 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
-  `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`,
-  `harness/codex/.codex-plugin/plugin.json` and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
-  The tag starts `.github/workflows/release.yml`, which publishes the GitHub
-  release; a suffixed tag publishes a prerelease.
+  `packages/cli/package.json`, `packages/worker/package.json`,
+  `harness/pi/package.json`, both plugin manifests and the Cloudflare example's
+  worker dependency, commits, tags `v<version>` and pushes both. The tag starts
+  `.github/workflows/release.yml`, which runs the CI checks, publishes the
+  three packages to npm with `mise run publish` and then the GitHub release
+  with the tarballs; a suffixed tag publishes under npm's `next` and as a
+  prerelease. Run `mise run publish` yourself only against a local registry.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages

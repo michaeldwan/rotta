@@ -135,13 +135,17 @@ mise run fmt-check
 """
 
 [tasks.pack]
-description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker and @michaeldwan/rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
+description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker, @michaeldwan/rotta and pi-rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
 # Each package's build script runs its own prerequisites, such as the
 # dashboard's build for the Worker.
 run = "node scripts/pack.ts"
 
+[tasks.publish]
+description = "Pack the published packages and publish them to an npm registry, skipping versions it already has; a suffixed version publishes under the dist-tag next, otherwise latest. Arguments after --: --registry <url> [--provenance] [<out-dir>]. --provenance works only in CI; the release workflow passes it."
+run = "node scripts/publish.ts"
+
 [tasks.release]
-description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in packages/cli/package.json, the Claude Code plugin and the pi extension, commit, tag v<version> and push both. The tag publishes the release (.github/workflows/release.yml)."
+description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in the CLI, the worker, the pi extension, the Claude Code and Codex plugins and the Cloudflare example's worker dependency, commit, tag v<version> and push both. The tag publishes the packages to npm and the GitHub release (.github/workflows/release.yml)."
 run = "./scripts/release"
 
 [tasks.check]
