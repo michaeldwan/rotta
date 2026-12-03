@@ -7,7 +7,7 @@ import { manifestProblems, packages } from "../../../scripts/pack.ts";
 import { atLeast, distTag, registryArgs } from "../../../scripts/publish.ts";
 
 const fit = {
-  name: "@michaeldwan/rotta",
+  name: "rotta",
   version: "2026.12.1",
   bin: { rotta: "./dist/main.js" },
   exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } },
@@ -65,11 +65,12 @@ describe("atLeast", () => {
 describe("registryArgs", () => {
   it("sends a scoped package's scope to the registry too, since its scope's wins", () => {
     const url = "http://127.0.0.1:4873/";
-    assert.deepStrictEqual(registryArgs(url, "@michaeldwan/rotta"), [
+    assert.deepStrictEqual(registryArgs(url, "@michaeldwan/rotta-worker"), [
       "--registry",
       url,
       `--@michaeldwan:registry=${url}`,
     ]);
+    assert.deepStrictEqual(registryArgs(url, "rotta"), ["--registry", url]);
     assert.deepStrictEqual(registryArgs(url, "pi-rotta"), ["--registry", url]);
   });
 });

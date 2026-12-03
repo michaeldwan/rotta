@@ -96,7 +96,7 @@ Use `prime` to confirm the client resolved the expected project. Connecting and 
 
 ## Move a project in
 
-After approval, follow [Move a project in or out](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-project-in-or-out), which runs `npx @michaeldwan/rotta` with `--dir`, from a machine where the human can finish browser sign-in. Use a scratch project for a rehearsal.
+After approval, follow [Move a project in or out](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-project-in-or-out), which runs `npx rotta` with `--dir`, from a machine where the human can finish browser sign-in. Use a scratch project for a rehearsal.
 
 ## Update to a new release
 

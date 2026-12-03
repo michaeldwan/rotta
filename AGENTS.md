@@ -51,8 +51,8 @@ with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
 The CLI is `rotta push` and `rotta pull`, run from a checkout with
-`bin/rotta-dev`, and published as `@michaeldwan/rotta` for
-`npx @michaeldwan/rotta`. They copy a whole project between a Worker and a local store
+`bin/rotta-dev`, and published as `rotta` for
+`npx rotta`. They copy a whole project between a Worker and a local store
 directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
 paths. `directory.db` holds the store's users, projects and aliases; its
@@ -61,7 +61,7 @@ hosted rows a `rotta push --replace` replaced.
 
 Without `--dir`, the store is the checkout's `storage/dev`
 (`packages/cli/src/environment.ts`); under vitest, and in the published
-`@michaeldwan/rotta` package, there is none. Opening an
+`rotta` package, there is none. Opening an
 existing database can migrate it or replace its derived views, so pass `--dir`
 only on a scratch or dev store.
 
@@ -201,7 +201,7 @@ uses the dev MCP URL.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
   they use, on `node:sqlite` through `@effect/sql-sqlite-node`. It publishes
-  as `@michaeldwan/rotta`: its build (`tsdown.config.ts`) bundles core and
+  as `rotta`: its build (`tsdown.config.ts`) bundles core and
   server into a JS `rotta` bin that prints the package's version.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of

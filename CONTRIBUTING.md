@@ -266,7 +266,7 @@ Three packages are published to npm, all at one `YYYY.M.N` version:
 | Package                     | From              | What it is                              |
 | --------------------------- | ----------------- | --------------------------------------- |
 | `@michaeldwan/rotta-worker` | `packages/worker` | The Worker a deployment repo depends on |
-| `@michaeldwan/rotta`        | `packages/cli`    | `rotta push` and `rotta pull`           |
+| `rotta`        | `packages/cli`    | `rotta push` and `rotta pull`           |
 | `pi-rotta`                  | `harness/pi`      | The pi extension                        |
 
 `@rotta/core`, `@rotta/server` and `@rotta/dashboard` stay private; the

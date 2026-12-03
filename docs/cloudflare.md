@@ -566,22 +566,22 @@ Object's storage. rotta has no command that uses it.
 `rotta pull` copies a project from a server into a SQLite file on your
 machine, and `rotta push` copies one up. Use them to move a project between
 deployments, or to keep a copy you can look at. They're the
-`@michaeldwan/rotta` package, which needs Node 24. Run it with `npx`, and
+`rotta` package, which needs Node 24. Run it with `npx`, and
 give `--dir` a directory of your own to keep the copies in:
 
 ```sh
-npx @michaeldwan/rotta pull acme/web https://rotta.example.com --dir ~/rotta-scratch
+npx rotta pull acme/web https://rotta.example.com --dir ~/rotta-scratch
 ```
 
 That writes `~/rotta-scratch/projects/acme+web.db` -- a `/` in the name
 becomes `+`. To send it to another server:
 
 ```sh
-npx @michaeldwan/rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
+npx rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 ```
 
 `--dir` is required: the copies live there and nowhere else.
-`npx @michaeldwan/rotta --help` lists every option, and `--version` prints
+`npx rotta --help` lists every option, and `--version` prints
 the CLI's version.
 
 The whole project moves with its ids: plans, tasks, notes, goals, comments,
@@ -594,7 +594,7 @@ A destination that already has things is refused unless you add `--replace`.
 file with `--snapshot` and `--replace` puts them back. Both ends have to be at
 the same database version, and the error says which one to update. The CLI at
 the same release as your deployment always matches it, so name the version
-when they differ: `npx @michaeldwan/rotta@2026.10.1 pull ...`.
+when they differ: `npx rotta@2026.10.1 pull ...`.
 
 Each run signs in through Access in a browser on the machine running the
 command. The sign-in URL is also printed, and it waits up to 5 minutes. A

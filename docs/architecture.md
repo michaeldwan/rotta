@@ -22,7 +22,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
 | `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `@michaeldwan/rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
+| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
 | `harness/claude-code`, `harness/codex`, `harness/pi` | `pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
@@ -526,7 +526,7 @@ for `/_/me`, `/_/export` and `/_/import`.
 ## Push and pull
 
 `packages/cli` is a small CLI with two commands, published as
-`@michaeldwan/rotta` and run from a checkout as `bin/rotta-dev`. `push`
+`rotta` and run from a checkout as `bin/rotta-dev`. `push`
 copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
@@ -534,7 +534,7 @@ A local store is a directory of SQLite files, opened with `node:sqlite`:
 `directory.db`, `projects/<project>.db` with each `/` in the name written as
 `+`, and backups under `backups/`. Without `--dir`, the store is the
 checkout's `storage/dev` (`packages/cli/src/environment.ts`); the published
-`@michaeldwan/rotta` package has no default and refuses. Opening an
+`rotta` package has no default and refuses. Opening an
 existing database migrates it, so point `--dir` only at a scratch or dev
 store.
 
@@ -601,7 +601,7 @@ Three packages are published to npm, at one `YYYY.M.N` version:
   peer dependency. In the workspace, `exports` point at the sources instead,
   and `./config` is `src/linkedConfig.ts`, which runs `buildHost` to build the
   dashboard and prime from the checkout before `cf` bundles the Worker.
-- **`@michaeldwan/rotta`** (`packages/cli`). Its build bundles core and
+- **`rotta`** (`packages/cli`). Its build bundles core and
   server into `dist/main.js`, the `rotta` bin, and replaces `src/packed.ts`
   with the release version. That version is what `--version` prints, and
   having one is what makes the CLI refuse to run without `--dir`.
