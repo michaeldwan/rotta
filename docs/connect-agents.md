@@ -18,17 +18,16 @@ mise install
 
 ## Install
 
-Your agent finds the server through `THINGS_MCP_URL`. Add it to your shell
-profile with your hostname, or with `http://127.0.0.1:8787/mcp` for the server
-`mise run worker-dev` runs on your machine:
+Your agent finds the server through `THINGS_MCP_URL`. There's no default, so
+add it to your shell profile with your deployment's hostname:
 
 ```sh
 export THINGS_MCP_URL=https://things.example.com/mcp
 ```
 
-A server on Cloudflare sits behind Cloudflare Access, so you sign in once per
-agent: the agent opens the Access login in your browser and you sign in with an
-email your Access policy allows. The server on your machine has no sign-in.
+The server sits behind Cloudflare Access, so you sign in once per agent: the
+agent opens the Access login in your browser and you sign in with an email
+your Access policy allows.
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -100,7 +99,7 @@ Codex stores the server URL in that entry, so the script reads
 switch servers, run the script again with the new URL:
 
 ```sh
-THINGS_MCP_URL=http://127.0.0.1:8787/mcp scripts/install-codex
+THINGS_MCP_URL=https://things-team.example.com/mcp scripts/install-codex
 ```
 
 Codex gets its request headers from a script in the clone,
@@ -287,10 +286,10 @@ first write. Tool results come back as `structuredContent` with the same JSON
 as text, and `prime` returns text only. A failed call comes back with
 `isError: true` and one JSON object holding `code`, `message` and the details.
 
-**Sign-in.** On Cloudflare, a request without a token gets a 401 with a
+**Sign-in.** A request without a token gets a 401 with a
 `WWW-Authenticate` header pointing at OAuth metadata from Access. Your client
 runs the MCP authorization flow against it: it registers itself with dynamic
 client registration, opens the Access login in a browser with PKCE, and takes
 the code on a redirect to `localhost` or a loopback address. Access is set up
 to allow only those redirects, so the client needs a browser on the same
-machine. `mise run worker-dev` needs no sign-in.
+machine.

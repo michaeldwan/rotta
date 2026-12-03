@@ -22,8 +22,8 @@ each other's work need separate deployments.
 of the whole hostname.
 
 **On your machine,** `mise run worker-dev` listens on `127.0.0.1` with no
-sign-in, so anything running on your machine can use it. It's meant for
-sample data.
+sign-in, so anything running on your machine can use it. It's the development
+server, meant for sample data.
 
 ## What your agents read
 

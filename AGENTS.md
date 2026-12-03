@@ -4,7 +4,7 @@
 
 How to work in this codebase. How to use `things` comes from the MCP server's
 instructions and its `prime` tool. See `README.md` for the product thesis,
-`docs/WORKFLOW.md` for the model and cycle, and `docs/ARCHITECTURE.md` for the
+`docs/how-it-works.md` for the model and cycle, and `docs/architecture.md` for the
 implementation.
 
 ## Tooling and checks
@@ -65,7 +65,7 @@ bounded task can forbid these actions on `main` too -- follow its boundaries.
 
 **Deploy from the separate deployment repo.** Follow the
 [Cloudflare setup skill](skills/things-cloudflare-setup/SKILL.md) and
-[deployment guide](docs/CLOUDFLARE.md). Get the human's approval before
+[deployment guide](docs/cloudflare.md). Get the human's approval before
 each Cloudflare account change, including deployment, Access and binding
 changes, and deletion. Confirm the account, Worker, hostname and affected
 resources. Protect the hostname with Access before deploying. Use a dry run

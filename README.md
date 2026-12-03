@@ -147,35 +147,56 @@ When you call it good, you merge or ship it yourself and close the plan.
 
 ## Get started
 
-You need [mise](https://mise.jdx.dev) and one of Claude Code, pi or Codex.
+things runs on your own Cloudflare account, and it's free. Setting it up is
+three things: clone this repo, deploy the server, and connect your agents.
 
-### Try it on your machine
+You need [mise](https://mise.jdx.dev), git, a Cloudflare account, and one of
+Claude Code, pi or Codex.
+
+### Clone things
 
 ```sh
 git clone https://github.com/michaeldwan/things ~/src/things
 cd ~/src/things
-mise settings experimental=true   # dependencies install through mise's deps
+mise settings experimental=true   # mise installs dependencies for each task, which it still calls experimental
 mise install
-mise run worker-dev               # dashboard at http://127.0.0.1:8787
 ```
 
-This runs the same Worker locally with sample projects, so you can click
-around before deploying anything. There's no sign-in on your machine.
+Put the clone somewhere it can stay. Your deployment builds from it and the
+agent integrations load from it.
 
-### Run it on Cloudflare
+### Deploy the server
 
-A deployment is a small repo of your own that links things and deploys it to
-your account behind Cloudflare Access. Ask your agent to follow
-`skills/things-cloudflare-setup/SKILL.md`, or use the
-[Cloudflare guide](docs/cloudflare.md).
+A deployment is one Worker on your Cloudflare account, at a hostname you
+choose. Cloudflare Access sits in front of it, so only the email addresses you
+list can sign in. Everyone you let in can read and write every project on it.
+
+**What you need.** Zero Trust and R2 turned on in your Cloudflare account, and
+a hostname for the server. The hostname can be on a domain you already have on
+the account, or a free workers.dev address.
+
+**What it costs.** It's free. things runs within Cloudflare's free plans.
+Turning on Zero Trust and R2 takes you through a checkout, and you aren't
+charged for either.
+
+**How to set it up.** The quickest way is to open your agent in the clone and
+ask it to set up things on Cloudflare following
+`skills/things-cloudflare-setup/SKILL.md`. It asks you before each change to
+your account. To do it by hand, follow the
+[Cloudflare guide](docs/cloudflare.md), which also covers updating, adding
+people, and backups and restore. Either way you end up with a small repo of
+your own, next to the clone, that holds your deployment's settings.
 
 ### Connect your agents
 
-Point your agent at the server, with your hostname or the local one:
+The integrations find your server through `THINGS_MCP_URL`. Add it to your
+shell profile with your deployment's hostname, then open a new shell:
 
 ```sh
-export THINGS_MCP_URL=http://127.0.0.1:8787/mcp
+export THINGS_MCP_URL=https://things.example.com/mcp
 ```
+
+Install the integration for your agent.
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -185,6 +206,8 @@ claude plugin marketplace add ~/src/things
 claude plugin install things@things
 ```
 
+Start Claude Code, run `/mcp`, choose `things` and sign in.
+
 </details>
 
 <details>
@@ -193,6 +216,8 @@ claude plugin install things@things
 ```sh
 pi install ~/src/things/harness/pi
 ```
+
+Start pi in a repo, run `/mcp`, choose `things` and sign in.
 
 </details>
 
@@ -205,11 +230,19 @@ scripts/install-codex
 codex mcp login things
 ```
 
+Codex saves the URL when the script runs. To point it at another server, run
+the script again with the new `THINGS_MCP_URL`.
+
 </details>
 
-Then run `/things:plan` in a repo. In pi it's `/things-plan`, and in Codex
-`$things:plan`. [Connect agents](docs/connect-agents.md) covers sign-in,
-updates and choosing a project.
+Each agent signs in once, in your browser, with an email your Access policy
+allows.
+
+Now start your agent in a repo and run `/things:plan`. In pi it's
+`/things-plan`, and in Codex `$things:plan`. Each repo works in its own
+project on the server, named after the repo's `origin` unless you choose
+another name. [Connect agents](docs/connect-agents.md) covers choosing a
+project, checking the connection and updating.
 
 ## Docs
 
@@ -223,7 +256,8 @@ updates and choosing a project.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). It covers running things on your
+machine with sample data, with no Cloudflare account.
 
 ## License
 

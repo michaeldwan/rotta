@@ -1,6 +1,6 @@
 # How it works
 
-things keeps a project's work as a tree of notes, tasks and plans on a
+things keeps a project's work as a tree of plans, tasks and notes on a
 server. Agents read and write it over MCP, and you watch and steer it from the
 dashboard. Everything below follows one piece of work from idea to merge:
 adding an email signup form to a landing page.
@@ -9,13 +9,13 @@ adding an email signup form to a landing page.
 
 Everything in a project is a thing, and there are three kinds.
 
+- **Plan.** Work with goals -- a description of what done means and how to
+  verify it. A plan can hold tasks, notes and other plans.
+- **Task.** One piece of agreed work. A task always sits under a plan or
+  another task.
 - **Note.** Something someone noticed that nobody has agreed to do yet: a
   bug, an idea, a question. A note never shows up as ready work; to act on
   one, it becomes a task or a plan.
-- **Task.** One step of agreed work. A task always sits under a plan or
-  another task.
-- **Plan.** Work with goals -- a description of what done means and how to
-  check it. A plan can hold tasks, notes and other plans.
 
 Every thing has a title, a body in Markdown, comments, and a status: `open`,
 `done` or `canceled`. Ids are plain numbers, counted per project and never
@@ -30,7 +30,7 @@ T12  plan  Email signup on the landing page
 └─ T15  task  Signup form on the landing page
 ```
 
-A plan inside a plan is for work that could have been asked for and checked
+A plan inside a plan is for work that could have been asked for and verified
 on its own. If the signup also needed a new email provider set up from
 scratch, that might be its own plan under plan 12, with its own goals.
 
@@ -47,8 +47,8 @@ right now. things works it out from the tree on every read.
 - **Reviewable** is for plans only: the work under it is closed and every
   goal is achieved, so it's waiting for you.
 
-A plan whose work is all closed but whose goals haven't been checked yet reads
-ready -- checking its goals is the work left. The dashboard calls that "Built,
+A plan whose work is all closed but whose goals haven't been verified yet
+reads ready -- verifying its goals is the work left. The dashboard calls that "Built,
 goals not checked."
 
 In the tree above, task 13 and task 15 are ready, and task 14 is blocked until
@@ -63,18 +63,18 @@ a comment on each saying why. Notes under it stay open.
 
 ## Goals
 
-A goal is an outcome plus the way to check it. The outcome says what will be
-true when the work is done. The check -- the verification -- says what to run
-or look at to see that it holds. Plan 12 has two:
+A goal is an outcome plus a verification. The outcome says what will be true
+when the work is done. The verification says what to run or look at to see
+that it holds. Plan 12 has two:
 
 ```
 1. Visitors can sign up from the landing page.
-   Check: run the site locally, submit the form with a new address, and see
-   the address in the subscribers table.
+   Verification: run the site locally, submit the form with a new address,
+   and see the address in the subscribers table.
 
 2. Signing up twice with the same address keeps one subscriber.
-   Check: submit the same address twice locally; the table has one row for it
-   and the page thanks the visitor both times.
+   Verification: submit the same address twice locally; the table has one row
+   for it and the page thanks the visitor both times.
 ```
 
 Goals start out declared and need approval before anything under the plan can
@@ -88,9 +88,9 @@ outcome or verification, the goal goes back to declared and the plan is
 blocked again until it's approved. Putting the text back the way it was
 restores the approval.
 
-After the work is built, an agent runs each goal's check and marks the goal
-achieved or unmet, with evidence: what it ran and what it saw. A goal whose
-check fails, or can't be run, is unmet. A plan can't close as done until
+After the work is built, an agent runs each goal's verification and marks the
+goal achieved or unmet, with evidence: what it ran and what it saw. A goal
+whose verification fails, or can't be run, is unmet. A plan can't close as done until
 every goal is achieved. Marking a goal unmet on a plan that's already done
 reopens the plan.
 
@@ -119,25 +119,25 @@ Things connect with links, and two kinds shape the work:
 - **Blocks.** "Task 13 blocks task 14": task 13 has to finish before task 14
   can start.
 
-Steps under a plan with no blocks link between them get built at the same
-time. That's why planning splits steps so they don't edit the same files, and
+Tasks under a plan with no blocks link between them get built at the same
+time. That's why planning splits tasks so they don't edit the same files, and
 adds a blocks link where one really has to wait for another.
 
 Three more kinds record a relationship without holding anything up:
 relates to, duplicate of, and supersedes. A note moved out of a plan during
 review keeps a relates-to link back to it, for instance.
 
-## The four stages
+## The workflow
 
-### 1. Shape
+Work moves through three phases: plan, execute and review.
+
+### Plan
 
 Talk the idea through with your agent as long as you like. Nothing gets filed
 until you ask for a plan. If the idea isn't ready to become work, it can stay
 a note.
 
-### 2. Plan
-
-Run `/things:plan` and say what you want. In pi it's `/things-plan`, and in
+When it is, run `/things:plan` and say what you want. In pi it's `/things-plan`, and in
 Codex `$things:plan`; the same goes for execute and triage below.
 
 The agent comes back with a whole proposal in one message, built from what
@@ -150,7 +150,7 @@ it. No emails get sent yet.
 In scope: the form, an endpoint, a table. Out: confirmation emails,
 unsubscribe, the admin view.
 
-Steps:
+Tasks:
 - Store subscribers: a subscribers table, addresses unique and lowercased
 - Subscribe endpoint: POST /api/subscribe (after the table)
 - Signup form: on the landing page, posting to the endpoint
@@ -158,9 +158,9 @@ Steps:
 
 Goals:
 1. Visitors can sign up from the landing page.
-   Check: submit the form locally and see the address in the table.
+   Verification: submit the form locally and see the address in the table.
 2. Signing up twice keeps one subscriber.
-   Check: submit the same address twice; one row, thanks both times.
+   Verification: submit the same address twice; one row, thanks both times.
 
 My call: a duplicate signup shows the same thanks message, rather than
 an "already subscribed" error.
@@ -177,39 +177,39 @@ goals with "approved in conversation." If an open note already described this
 work, that note becomes the plan.
 
 Then a fresh agent that never saw your conversation reviews what was filed.
-It asks whether a stranger could build each step from the plan and the repo
+It asks whether a stranger could build each task from the plan and the repo
 alone, whether the goals together deliver what you asked for, and whether
-each check can actually be run once the work is done. It fixes what it finds
+each verification can actually be run once the work is done. It fixes what it finds
 and approves the goals of any nested plans. A fix that only rewords one of
 your goals gets approved again. A fix that would change what a goal means
 comes back to you.
 
-Planning ends with the plan's id, and the plan's first steps are now ready.
+Planning ends with the plan's id, and the plan's first tasks are now ready.
 
-### 3. Execute
+### Execute
 
 Run `/things:execute T12`. You can give it several plans or tasks at once.
 
 Before claiming anything, the agent reads every goal and confirms it'll be
-able to run each check once the work is done -- that it has the access and
-environments the checks need. If a check can't work, it stops and tells you
-before building anything.
+able to run each verification once the work is done -- that it has the access
+and environments they need. If a verification can't work, it stops and tells
+you before building anything.
 
-Then it claims every ready step and starts them all at once. Each step gets
+Then it claims every ready task and starts them all at once. Each task gets
 its own git worktree on a new branch off the run's branch, and a fresh
-subagent working only in that worktree. The subagent reads the step and
+subagent working only in that worktree. The subagent reads the task and
 everything above it, builds the change, runs the project's checks until they
-pass, and reports back. It doesn't close anything. A single step with nothing
+pass, and reports back. It doesn't close anything. A single task with nothing
 else running may be built by the agent itself.
 
-As each step reports, the agent commits its work, merges the branch back into
+As each task reports, the agent commits its work, merges the branch back into
 the run's branch, resolves any conflicts, removes the worktree and closes the
-step. Then it asks for whatever is ready now and starts it, without waiting
-for the other steps. When task 13 lands, task 14 starts. When a nested plan's
-work has merged, the agent runs that plan's goal checks and fixes anything
+task. Then it asks for whatever is ready now and starts it, without waiting
+for the other tasks. When task 13 lands, task 14 starts. When a nested plan's
+work has merged, the agent verifies that plan's goals and fixes anything
 unmet before moving on.
 
-Subagents write down what they notice that's outside their step, as notes
+Subagents write down what they notice that's outside their task, as notes
 under the plan. Say the form's subagent files these two:
 
 ```
@@ -234,29 +234,29 @@ doesn't depend on the answer. If nothing left can be worked, it stops and
 tells you exactly what's in the way: which things are blocked and on what, or
 which agent holds the rest and when its claims expire.
 
-When every step is done, the end pass runs over everything the run changed:
+When every task is done, the end pass runs over everything the run changed:
 
 1. One more pass over the open notes, finishing anything in scope.
 2. The project's own checks: tests, lint, build, whatever the repo declares.
-3. Each goal's check, marked achieved or unmet with evidence.
+3. Each goal's verification, marked achieved or unmet with evidence.
 
 Anything that fails gets fixed and the pass repeats. The results go on the
 plan as a comment. A task you gave to execute closes now. A plan stays open
 for you, and since its work is closed and its goals achieved, it reads
 reviewable.
 
-You can add your own steps with two prompts. `after_task` runs in each
-subagent after its checks pass, and `after_run` runs once at the end, after
-the checks and goals are settled. Either can be any instruction; a code
-review is the usual one. Findings get fixed, and the checks run again
-afterwards -- and the goal checks too, after `after_run`.
+You can add your own instructions to a run with two prompts. `after_task`
+runs in each subagent after its checks pass, and `after_run` runs once at the
+end, after the checks and goals are settled. Either can be any instruction; a
+code review is the usual one. Findings get fixed, and the checks run again
+afterwards -- and the goals are verified again too, after `after_run`.
 
 Subagents run on one of three model tiers: standard by default, large for
 hard work and small for mechanical work. A tier that isn't set uses the
 session's model. The tiers and both prompts are set in your deployment's
 config, and can differ per agent -- see [Cloudflare](cloudflare.md) for how.
 
-### 4. Review
+### Review
 
 Ask your agent to review plan 12 with you. It reads the plan and everything
 still open under it. Try the thing yourself, then go through the notes the run
@@ -274,8 +274,8 @@ For the signup, note 17 about the privacy policy link moves out as separate
 work. If you'd rather have duplicates show "you're already subscribed," that
 changes a goal, so it goes through planning and runs again.
 
-Whenever review changes the code, the project's checks and every goal's check
-run again. When you're happy, you merge or ship it yourself, and the plan
+Whenever review changes the code, the project's checks and every goal's
+verification run again. When you're happy, you merge or ship it yourself, and the plan
 closes as done -- from the dashboard, or by telling your agent.
 
 ## Capture and the inbox
@@ -313,7 +313,7 @@ it or file a note under it.
 
 ## Projects
 
-A project is its own set of things, stored in its own Durable Object. By
+A project is its own set of things. By
 default each repo gets a project named after it, created when the first thing
 is filed. Several repos can share one project -- a web app and its API, say
 -- by naming the same project in each; [Connect agents](connect-agents.md) covers the setup.
@@ -327,8 +327,7 @@ changed each task, who wrote each comment, and who approved each goal.
 ## The dashboard
 
 The dashboard is at your server's address. It shows each project live,
-updating as agents work. To click around first, `mise run worker-dev` serves
-one on your machine with sample projects.
+updating as agents work.
 
 The sidebar has six views:
 
@@ -355,5 +354,5 @@ your page loaded, your change is refused and nothing is written.
 Things with a body get a short generated summary of one to three sentences,
 shown in lists and to agents reading the things above their task. A summary
 disappears as soon as the title, body or a goal's outcome changes, until a
-new one is written. Summaries come from Workers AI, so the one on your
-machine has none; [Cloudflare](cloudflare.md) covers choosing the model.
+new one is written. [Cloudflare](cloudflare.md) covers choosing the model
+that writes them.

@@ -4,10 +4,6 @@ things runs as a Cloudflare Worker on your own account. This guide sets one up
 by hand, connects your agents to it, and covers running it afterward: updates,
 people, backups and moving projects between servers.
 
-To try it before you set anything up, `mise run worker-dev` in the clone runs
-the same Worker on your machine with sample data. See the
-[README](../README.md#try-it-on-your-machine).
-
 ## What a deployment is
 
 A deployment is one Worker at a hostname you choose, such as
@@ -48,7 +44,11 @@ asks you before each change to your account.
 
 ### What you need
 
-- A Cloudflare account with Zero Trust and R2 turned on.
+- A Cloudflare account with
+  [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) and
+  [R2](https://developers.cloudflare.com/r2/get-started/) turned on. Each
+  takes you through a checkout, and neither charges you on its free plan.
+  things runs within Cloudflare's free plans.
 - A hostname for the server in a zone on that account. If `example.com` is on
   the account, `things.example.com` works. To use a workers.dev address
   instead, see [`domain`](#domain).
@@ -294,7 +294,7 @@ next deploy.
 | `domain`       | The hostname it serves                                |
 | `auth`         | How the Worker identifies people; keep `access()`     |
 | `summaryModel` | The Workers AI model that writes summaries            |
-| `config`       | Models and review steps for agents that execute plans |
+| `config`       | Models and review hooks for agents that execute plans |
 
 ### `domain`
 
@@ -325,11 +325,11 @@ summaries on the dashboard.
 parts:
 
 - **`models`** sets the model for each tier of subagent: `small` for
-  mechanical work, `standard` for most steps, `large` for hard ones. The ID is
+  mechanical work, `standard` for most tasks, `large` for hard ones. The ID is
   passed as-is to the agent's subagent tool. A tier you leave out runs on the
   session's own model.
 - **`hooks`** are prompts the agent runs at two points. `after_task` runs
-  after each step's checks pass, in the subagent that built it. `after_run`
+  after each task's checks pass, in the subagent that built it. `after_run`
   runs once over the whole change after the plan's checks and goals are done.
   A review is the usual use for both. The project's own checks run either way.
 - **`harness`** overrides `models` or `hooks` for one agent: `claude-code`,
@@ -337,7 +337,7 @@ parts:
   string turns a hook off for that agent.
 
 For example, Claude Code subagents on Haiku, Sonnet or Opus by tier, a review
-after every step and over the whole run, and no per-step review on pi:
+after every task and over the whole run, and no per-task review on pi:
 
 ```ts
 import { access } from "@things/worker/access";
@@ -348,7 +348,7 @@ export const options = {
   auth: access(),
   config: {
     hooks: {
-      after_task: "Review this step's diff and fix what the review finds.",
+      after_task: "Review this task's diff and fix what the review finds.",
       after_run: "Review the whole branch's diff and fix what the review finds.",
     },
     harness: {
@@ -547,7 +547,7 @@ the same database version, and the error says which one to update.
 Each run signs in through Access in a browser on the machine running the
 command. The sign-in URL is also printed, and it waits up to 5 minutes. A
 server on `http://127.0.0.1` needs no sign-in, so the same commands work
-against `mise run worker-dev`.
+against a [deployment repo run locally](#run-the-deployment-repo-locally).
 
 ## Run the deployment repo locally
 
