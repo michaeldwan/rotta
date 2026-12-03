@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The published packages, by directory. */
-const packages = ["packages/worker", "packages/cli", "harness/pi"];
+export const packages = ["packages/worker", "packages/cli", "harness/pi"];
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 

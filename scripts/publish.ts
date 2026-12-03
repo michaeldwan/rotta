@@ -8,7 +8,9 @@
 // Every package must be at the same version. A suffixed version, such as
 // 2026.12.1-rc.1, publishes under the dist-tag `next`, any other under
 // `latest`. A package whose version the registry already has is skipped, so
-// rerunning a partly published release publishes only what's missing.
+// rerunning a partly published release publishes only what's missing. A
+// release older than a package's `latest` is refused before anything is
+// published, so retrying a superseded release can't move `latest` back.
 //
 // --provenance publishes with npm provenance. npm generates it only in a
 // supported CI provider, such as GitHub Actions with `id-token: write`, and
@@ -41,16 +43,25 @@ export const atLeast = (version: string, minimum: string): boolean => {
 const npm = (args: ReadonlyArray<string>): string =>
   execFileSync("npm", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-/** Whether `registry` already has `name` at `version`. */
-const published = (registry: string, name: string, version: string): boolean => {
+/**
+ * The arguments that send npm to `registry` for package `name`. npm sends a
+ * scoped package to its scope's registry, if one is configured, ahead of
+ * `--registry`, so the scope's is set too.
+ */
+export const registryArgs = (registry: string, name: string): Array<string> => {
+  const scope = name.startsWith("@") ? name.split("/")[0] : undefined;
+  return ["--registry", registry, ...(scope ? [`--${scope}:registry=${registry}`] : [])];
+};
+
+/** What `npm view` prints for `spec`'s `field`, or undefined for a 404. */
+const view = (registry: string, name: string, spec: string, field: string): string | undefined => {
   try {
-    // Prints nothing when the package exists without that version.
-    return npm(["view", `${name}@${version}`, "version", "--registry", registry]).trim() !== "";
+    return npm(["view", spec, field, ...registryArgs(registry, name)]).trim();
   } catch (error) {
     // A package the registry has never seen is a 404.
     const stderr = String((error as { stderr?: unknown }).stderr ?? "");
-    if (/\bE404\b/.test(stderr)) return false;
-    throw new Error(`Asking ${registry} for ${name}@${version} failed:\n${stderr}`, {
+    if (/\bE404\b/.test(stderr)) return undefined;
+    throw new Error(`Asking ${registry} for ${spec} ${field} failed:\n${stderr}`, {
       cause: error,
     });
   }
@@ -90,17 +101,38 @@ if (import.meta.main) {
     process.exit(1);
   }
 
+  // Decide every package before publishing any, so a refusal publishes nothing.
+  const plan = [];
+  const refusals = [];
   for (const { tarball, manifest } of packed) {
     const name = String(manifest["name"]);
     const version = String(manifest["version"]);
-    if (published(registry, name, version)) {
+    // Prints nothing when the package exists without that version.
+    if (view(registry, name, `${name}@${version}`, "version")) {
       console.error(`${name}@${version} is already on ${registry}; skipping it`);
       continue;
     }
     const tag = distTag(version);
-    const args = ["publish", tarball, "--access", "public", "--tag", tag, "--registry", registry];
+    // Publishing an older release, such as retrying one a newer release has
+    // since followed, would move \`latest\` back.
+    const latest = tag === "latest" ? view(registry, name, name, "dist-tags.latest") : undefined;
+    if (latest && !atLeast(version, latest)) {
+      refusals.push(`${name}@${version} is older than its latest, ${latest}`);
+      continue;
+    }
+    plan.push({ tarball, name, version, tag });
+  }
+  if (refusals.length > 0) {
+    console.error(`publish: refusing to move latest back:\n${refusals.join("\n")}`);
+    process.exit(1);
+  }
+
+  for (const { tarball, name, version, tag } of plan) {
+    const args = ["publish", tarball, "--access", "public", "--tag", tag];
+    args.push(...registryArgs(registry, name));
     if (values.provenance) args.push("--provenance");
     console.error(`Publishing ${name}@${version} to ${registry} under ${tag}`);
-    execFileSync("npm", args, { stdio: ["ignore", 2, 2] });
+    // The terminal, so npm can ask for a one-time password when run by hand.
+    execFileSync("npm", args, { stdio: "inherit" });
   }
 }

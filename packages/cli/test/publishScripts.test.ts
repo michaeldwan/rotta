@@ -1,9 +1,10 @@
 // The checks scripts/pack.ts and scripts/publish.ts make before publishing:
 // which packed manifests can be published, the dist-tag a version goes under,
-// and the npm version provenance needs.
+// the registry npm is sent to, and the npm version provenance needs.
+import { readFileSync } from "node:fs";
 import { assert, describe, it } from "vitest";
-import { manifestProblems } from "../../../scripts/pack.ts";
-import { atLeast, distTag } from "../../../scripts/publish.ts";
+import { manifestProblems, packages } from "../../../scripts/pack.ts";
+import { atLeast, distTag, registryArgs } from "../../../scripts/publish.ts";
 
 const fit = {
   name: "@michaeldwan/rotta",
@@ -58,5 +59,28 @@ describe("atLeast", () => {
     assert.isTrue(atLeast("12.0.0", "11.5.1"));
     assert.isFalse(atLeast("11.4.9", "11.5.1"));
     assert.isFalse(atLeast("10.99.99", "11.5.1"));
+  });
+});
+
+describe("registryArgs", () => {
+  it("sends a scoped package's scope to the registry too, since its scope's wins", () => {
+    const url = "http://127.0.0.1:4873/";
+    assert.deepStrictEqual(registryArgs(url, "@michaeldwan/rotta"), [
+      "--registry",
+      url,
+      `--@michaeldwan:registry=${url}`,
+    ]);
+    assert.deepStrictEqual(registryArgs(url, "pi-rotta"), ["--registry", url]);
+  });
+});
+
+describe("packages", () => {
+  // A published package the release didn't version would publish at a
+  // version the tag doesn't name.
+  it("are each versioned by scripts/release and checked by scripts/check-release-tag", () => {
+    for (const script of ["release", "check-release-tag"]) {
+      const text = readFileSync(new URL(`../../../scripts/${script}`, import.meta.url), "utf8");
+      for (const dir of packages) assert.include(text, `${dir}/package.json`, script);
+    }
   });
 });

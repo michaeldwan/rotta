@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# One release publishes at a time, so two tags can't race to set `latest`.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   MISE_EXPERIMENTAL: "1"
 

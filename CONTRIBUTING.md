@@ -263,10 +263,10 @@ version, set in the `pnpm-workspace.yaml` catalog, so depend on them as
 
 Three packages are published to npm, all at one `YYYY.M.N` version:
 
-| Package                      | From              | What it is                              |
-| ---------------------------- | ----------------- | --------------------------------------- |
+| Package                     | From              | What it is                              |
+| --------------------------- | ----------------- | --------------------------------------- |
 | `@michaeldwan/rotta-worker` | `packages/worker` | The Worker a deployment repo depends on |
-| `@michaeldwan/rotta`        | `packages/cli`    | `rotta push` and `rotta pull`         |
+| `@michaeldwan/rotta`        | `packages/cli`    | `rotta push` and `rotta pull`           |
 | `pi-rotta`                  | `harness/pi`      | The pi extension                        |
 
 `@rotta/core`, `@rotta/server` and `@rotta/dashboard` stay private; the
@@ -322,12 +322,20 @@ exists. So the first time, each package is published by hand, once:
    mise run publish -- --registry https://registry.npmjs.org/
    ```
 
-4. On npmjs.com, open each package's **Settings** and add a trusted
+   npm asks for a one-time password if your account requires one.
+
+4. Re-run the failed workflow run. It skips the three packages, which npm
+   now has, and creates the GitHub release. It publishes nothing, so it
+   doesn't yet show that trusted publishing works.
+5. On npmjs.com, open each package's **Settings** and add a trusted
    publisher: GitHub Actions, this repository, and the workflow file
-   `release.yml`. Then set its publishing access to require two-factor
+   `release.yml`. A new trusted publisher expires if it hasn't published
+   within 2 days, so add them right before you cut the next release.
+6. Cut the next release with `mise run release`, and check that its publish
+   job published all three packages. That is the first publish through the
+   trusted publishers.
+7. Then set each package's publishing access to require two-factor
    authentication and disallow tokens, so only the workflow can publish.
-5. Re-run the failed workflow run. It skips the three packages, which npm
-   now has, and creates the GitHub release.
 
 From then on, `mise run release` and the workflow do everything.
 
