@@ -151,7 +151,7 @@ rotta runs on your own Cloudflare account, and it's free. Setting it up is
 two things: deploy the server from the `@michaeldwan/rotta-worker` package,
 and connect your agents. Neither needs a copy of this repo.
 
-You need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) 11, git, a
+You need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io), git, a
 Cloudflare account, and one of Claude Code, pi or Codex.
 
 ### Deploy the server

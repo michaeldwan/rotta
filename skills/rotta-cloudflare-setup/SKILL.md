@@ -13,7 +13,7 @@ Get the human's approval before each account change, including enabling services
 
 Agree on a Worker name, hostname, Cloudflare account and the exact emails allowed in. For a fresh deployment, confirm the name and hostname are unused. A custom hostname must be in a Cloudflare zone in the chosen account. For workers.dev, use `<worker-name>.<account-subdomain>.workers.dev` with the account subdomain from Workers & Pages.
 
-Use Node 24 and pnpm 11. If the human uses mise, `mise use node@24 pnpm@11` in the deployment repo pins both.
+Use Node 24 and pnpm. If the human uses mise, `mise use node@24 pnpm` in the deployment repo sets both up.
 
 Create the deployment repo in an empty directory the human chooses, with `git init -b main`. Write the six files from step 1 of the [Cloudflare guide](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#1-create-the-deployment-repo): `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `rotta.ts`, `worker.ts` and `cloudflare.config.ts`. The same files are in [examples/cloudflare](https://github.com/michaeldwan/rotta/tree/main/examples/cloudflare).
 

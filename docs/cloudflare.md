@@ -54,9 +54,9 @@ account.
   instead, see [`domain`](#domain).
 - An Access identity provider that everyone you're letting in can sign in
   with. One-time PIN, where Access emails a code, works for any address.
-- [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) 11 and git. If you
-  use [mise](https://mise.jdx.dev), `mise use node@24 pnpm@11` in the
-  deployment repo pins both for it.
+- [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) and git. If you
+  use [mise](https://mise.jdx.dev), `mise use node@24 pnpm` in the
+  deployment repo sets both up for it.
 - A Worker name, such as `rotta`, and the email address of each person who
   should get in.
 
