@@ -22,7 +22,8 @@ pi loads the extension from the clone, so after a `git pull` start a new
 session or run `/reload`. To try it for one session without installing, start
 pi with `pi -e ~/src/things/harness/pi`.
 
-Tell it where your server is in your shell profile:
+Tell it where your server is in your shell profile. Without `THINGS_MCP_URL`
+the extension adds nothing and says so when the session starts:
 
 ```sh
 export THINGS_MCP_URL=https://things.example.com/mcp

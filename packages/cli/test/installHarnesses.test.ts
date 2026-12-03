@@ -109,6 +109,8 @@ const setup = async (available: readonly string[], existing = true, executable =
         PATH: bin,
         HOME: home,
         CODEX_HOME: codexHome,
+        // scripts/install-codex refuses without a server URL.
+        THINGS_MCP_URL: "https://things.example.com/mcp",
         CLAUDE_CONFIG_DIR: state,
         PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
         XDG_CONFIG_HOME: join(home, ".config"),

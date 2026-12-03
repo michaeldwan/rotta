@@ -127,7 +127,11 @@ goals and claims.
 If the reply says the session names no project, the server is reachable and
 the session needs a project -- see [Choose a project](#choose-a-project). If
 the agent has no things tools at all, check that `THINGS_MCP_URL` was set in
-the shell you started the agent from and that you've signed in. In pi, also
+the shell you started the agent from and that you've signed in. Without the
+variable, Claude Code's `/mcp` lists the `things` server as failed with
+"Missing environment variables: THINGS_MCP_URL", pi shows a warning when the
+session starts and adds no `things` server or commands, and
+`scripts/install-codex` stops before changing anything. In pi, also
 check that the repo has a project.
 
 ## Commands

@@ -104,8 +104,8 @@ back.
 ## Try a change with an agent
 
 Start `worker-dev`, then start your agent from the checkout with the dev
-server's URL. The integrations default to `http://127.0.0.1:7720/mcp`, where
-nothing is listening, so the URL is required.
+server's URL. The integrations have no default server, and a `THINGS_MCP_URL`
+in your shell profile points at your own deployment, so set it for the session.
 
 Claude Code and pi load the integration straight from the checkout:
 

@@ -140,10 +140,11 @@ A push is refused when the branch has migrations the copy lacks.
 
 The repo carries no MCP config. `mise.toml` sets `THINGS_PROJECT=things`; the
 Claude Code plugin and pi extension send it as `X-Things-Project` to
-`THINGS_MCP_URL`, default `http://127.0.0.1:7720/mcp`. Without it, they and the
-Codex helper fall back to the repo's `things.project` git config, then the
-`origin` repository name -- `things` here (README, "Project selection and
-integrations"). No header means only `prime`; a pi session without a project
+`THINGS_MCP_URL`, which has no default: without it Claude Code reports the
+server's missing variable, pi registers nothing, and `scripts/install-codex`
+refuses. Without `THINGS_PROJECT`, they and the Codex helper fall back to the repo's `things.project` git config, then the
+`origin` repository name -- `things` here (`docs/connect-agents.md`, "Choose
+a project"). No header means only `prime`; a pi session without a project
 registers no things integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
 commands. The CLI has none.
@@ -166,7 +167,8 @@ THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
 codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
 ```
 
-Without the URL override, each uses its configured default. Codex reads neither variable when it
+Without the URL override, each uses the `THINGS_MCP_URL` in your environment, which is the hosted
+server's. Codex reads neither variable when it
 runs: its server URL is the one `scripts/install-codex` wrote, and it finds the
 project from git. Limit shell tools when testing agents.
 Check for extra MCP configurations pointing at the hosted server. `--strict-mcp-config`
