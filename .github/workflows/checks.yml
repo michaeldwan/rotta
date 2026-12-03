@@ -24,7 +24,7 @@ jobs:
           install: true
 
       # The linked Worker must build the dashboard and embedded prime itself.
-      - name: Run the MCP suite against the linked Cloudflare example
+      - name: Smoke-test the linked Cloudflare example
         run: mise run test:mcp:example:cloudflare
 
       - name: Lint and typecheck

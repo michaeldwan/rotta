@@ -1,4 +1,4 @@
-// Transfers between the Worker under cf dev and scratch SQLite files.
+// Transfers between the local test Worker and scratch SQLite files.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

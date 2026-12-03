@@ -1,52 +1,18 @@
-// The in-repo Worker or the linked Cloudflare example under cf dev, with
-// fresh local state and the Worker's loopback identity. An empty snapshot
-// creates each initial project.
-import { execFile, spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { copyExample, exampleHost } from "./example.js";
+import { readdir } from "node:fs/promises";
+import { createTestServer } from "@cloudflare/test-server";
 
-const linked = exampleHost;
-
-const worker = fileURLToPath(new URL("../../packages/worker/", import.meta.url));
-const cf = fileURLToPath(new URL("../../node_modules/.bin/cf", import.meta.url));
-
-/** The test user every hosted request is authenticated as. */
+/** The user every loopback test request is authenticated as. */
 export const hostedUser = "suite@example.com";
 
-/**
- * This process's environment without its ROTTA_ variables, for a server or
- * CLI a test starts: none of the caller's settings reach it.
- */
-export function inheritedEnv(): Record<string, string | undefined> {
+/** Strip the caller's ROTTA_ settings from build and CLI subprocesses. */
+export function inheritedEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("ROTTA_")),
   );
 }
 
-export interface HostedServer {
-  url: string;
-  store: string;
-  operatorUrl?: string;
-  stop(): Promise<void>;
-}
-
-interface DevPorts {
-  port: number;
-  inspectorPort: number;
-}
-
-/**
- * The project migrations this checkout's server runs, as `[id, name]`, from
- * their files (packages/core/src/schema/migrations/<id>_<name>.ts): what a
- * snapshot imported into it must have been taken at.
- */
 async function migrations(): Promise<Array<[number, string]>> {
-  const dir = fileURLToPath(new URL("../../packages/core/src/schema/migrations/", import.meta.url));
+  const dir = new URL("../../packages/core/src/schema/migrations/", import.meta.url);
   return (await readdir(dir))
     .map((file) => file.match(/^(\d+)_(.+)\.ts$/))
     .filter((match) => match !== null)
@@ -54,54 +20,49 @@ async function migrations(): Promise<Array<[number, string]>> {
     .sort(([a], [b]) => a - b);
 }
 
-/** Starts the Worker under `cf dev` on `port` with `projects` created, signed in as the test user. */
-export async function startHosted(
-  port: number,
-  inspectorPort: number,
-  projects: string[],
+/** A local Worker exercising the real BackupAdmin service binding. */
+const backupOperator = {
+  miniflareConfig: {
+    name: "backup-operator",
+    compatibilityDate: "2026-08-15",
+    env: { ADMIN: { type: "worker", worker: "rotta", exportName: "BackupAdmin" } },
+    manifest: {
+      mainModule: "operator.js",
+      modules: {
+        "operator.js": {
+          type: "esm",
+          contents: `export default {
+            async fetch(request, env) {
+              const { project, key } = await request.json();
+              return Response.json(await env.ADMIN.restoreProject(project, key));
+            }
+          };`,
+        },
+      },
+    },
+  },
+} as const;
+
+export function testRuntime(
+  projectDir: string,
   config: Record<string, unknown>,
-  register: (stop: () => Promise<void>) => void,
-  operator?: DevPorts,
-): Promise<HostedServer> {
-  const store = await mkdtemp(join(tmpdir(), "rotta-hosted-store-"));
-  const running: Array<() => Promise<void>> = [];
-  let stopping: Promise<void> | undefined;
-  const stop = () =>
-    (stopping ??= (async () => {
-      await Promise.all(running.map((close) => close()));
-      await rm(store, { recursive: true, force: true });
-    })());
-  register(stop);
+  withBackupOperator: boolean,
+) {
+  return createTestServer({
+    workers: [
+      {
+        projectDir,
+        envOverrides: { ROTTA_CONFIG: { type: "text", value: JSON.stringify(config) } },
+      },
+      ...(withBackupOperator ? [backupOperator] : []),
+    ],
+  });
+}
 
-  // No ROTTA_ variable reaches cf dev, ROTTA_DEV_AI included, so it binds
-  // no Workers AI and touches no Cloudflare account.
-  if (linked) {
-    await copyExample(store);
-    await writeFile(join(store, ".dev.vars"), `ROTTA_DEV_EMAIL=${hostedUser}\n`);
-    await writeWranglerConfig(store, inspectorPort);
-    await appendFile(
-      join(store, "rotta.ts"),
-      `\nObject.assign(options, { domain: "rotta.example.test", config: ${JSON.stringify(config)} });\n`,
-    );
-  } else {
-    await promisify(execFile)(process.execPath, [
-      join(worker, "scripts", "devProject.ts"),
-      store,
-      "--inspector-port",
-      String(inspectorPort),
-      `ROTTA_DEV_EMAIL=${hostedUser}`,
-      `ROTTA_CONFIG=${JSON.stringify(config)}`,
-    ]);
-  }
-
-  const run = (cwd: string, port: number) => {
-    if (stopping !== undefined) throw new Error("the test file ended before its server started");
-    return startDev(cwd, port, store, (close) => running.push(close));
-  };
-  const base = await run(store, port);
+export async function seedProjects(base: URL, projects: string[]): Promise<void> {
   const snapshot = { migrations: await migrations(), tables: {} };
   for (const project of projects) {
-    const response = await fetch(`${base}/_/import`, {
+    const response = await fetch(new URL("/_/import", base), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ project, snapshot }),
@@ -109,139 +70,6 @@ export async function startHosted(
     if (!response.ok) {
       throw new Error(`import ${project}: HTTP ${response.status}: ${await response.text()}`);
     }
-  }
-  const operatorUrl =
-    operator === undefined
-      ? undefined
-      : await run(await makeOperator(store, operator.inspectorPort), operator.port);
-  return {
-    url: `${base}/mcp`,
-    store,
-    stop,
-    ...(operatorUrl === undefined ? {} : { operatorUrl }),
-  };
-}
-
-/** A second local Worker exercises the same service binding as an operator. */
-async function makeOperator(store: string, inspectorPort: number): Promise<string> {
-  const dir = join(store, "operator");
-  await mkdir(dir);
-  await Promise.all([
-    symlink(
-      linked
-        ? join(store, "node_modules")
-        : fileURLToPath(new URL("../../node_modules", import.meta.url)),
-      join(dir, "node_modules"),
-    ),
-    writeFile(
-      join(dir, "package.json"),
-      '{"private":true,"type":"module","devDependencies":{"wrangler":"*"}}',
-    ),
-    writeFile(
-      join(dir, "cloudflare.config.ts"),
-      `import { bindings, defineConfig } from "cf/config";
-export default defineConfig({
-  worker: () => ({
-    name: "backup-operator",
-    entrypoint: "./worker.js",
-    compatibilityDate: "2026-08-15",
-    env: { ADMIN: bindings.worker({ worker: "rotta", exportName: "BackupAdmin" }) },
-  }),
-});`,
-    ),
-    writeWranglerConfig(dir, inspectorPort),
-    writeFile(
-      join(dir, "worker.js"),
-      `export default {
-  async fetch(request, env) {
-    if (new URL(request.url).pathname === "/_/health") {
-      // An invalid project proves the binding is ready without restoring anything.
-      const result = await env.ADMIN.restoreProject("", "");
-      return new Response(null, { status: result.refused?.code === "validation" ? 204 : 503 });
-    }
-    const { project, key } = await request.json();
-    return Response.json(await env.ADMIN.restoreProject(project, key));
-  },
-};`,
-    ),
-  ]);
-  return dir;
-}
-
-function writeWranglerConfig(dir: string, inspectorPort: number): Promise<void> {
-  // Parallel Worker instances each need their own inspector port.
-  return writeFile(
-    join(dir, "wrangler.config.ts"),
-    `export default { types: { generate: false }, dev: { inspectorPort: ${inspectorPort} } };\n`,
-  );
-}
-
-async function startDev(
-  cwd: string,
-  port: number,
-  store: string,
-  register: (stop: () => Promise<void>) => void,
-): Promise<string> {
-  // Both configs keep every binding local. cf dev defaults to loopback.
-  const command = linked ? join(cwd, "node_modules", ".bin", "cf") : cf;
-  const args = ["dev", "--mode", "dev", "--port", String(port)];
-  const child = spawn(command, args, {
-    cwd,
-    env: {
-      ...inheritedEnv(),
-      // cf forwards this path to Wrangler and Miniflare.
-      CLOUDFLARE_REGISTRY_PATH: join(store, "registry"),
-      WRANGLER_LOG_PATH: join(cwd, "wrangler.log"),
-      WRANGLER_SEND_METRICS: "false",
-    },
-    // Its own process group, so stopping it stops workerd too.
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  let logs = "";
-  const log = (chunk: Buffer) => {
-    logs = (logs + chunk.toString()).slice(-16_384);
-  };
-  child.stdout.on("data", log);
-  child.stderr.on("data", log);
-  let ended = false;
-  const closed = new Promise<void>((resolve) => {
-    child.once("error", (error) => {
-      logs += error.message;
-    });
-    child.once("close", () => ((ended = true), resolve()));
-  });
-  register(async () => {
-    const signal = (name: NodeJS.Signals) => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, name);
-      } catch {
-        /* Already gone. */
-      }
-    };
-    if (!ended) signal("SIGTERM");
-    const timer = setTimeout(() => {
-      if (!ended) signal("SIGKILL");
-    }, 6_000);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(timer);
-    }
-  });
-
-  const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    if (ended) throw new Error(`cf dev exited before readiness:\n${logs}`);
-    if (Date.now() > deadline) throw new Error(`cf dev wasn't ready within 60 seconds:\n${logs}`);
-    try {
-      const response = await fetch(`${base}/_/health`, { signal: AbortSignal.timeout(1000) });
-      await response.body?.cancel();
-      if (response.ok) return base;
-    } catch {
-      /* Not listening yet. */
-    }
-    await delay(100);
+    await response.body?.cancel();
   }
 }

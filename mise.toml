@@ -71,7 +71,7 @@ description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard
 run = "pnpm --filter @rotta/dashboard run test"
 
 [tasks."test:mcp"]
-description = "Typecheck and run the black-box MCP suite against the Worker under cf dev on fresh local state"
+description = "Build the Worker once and run black-box MCP tests with isolated local storage in the Cloudflare test server"
 depends = ["web-build"]
 run = "pnpm --dir tests/mcp test"
 
@@ -89,7 +89,7 @@ depends = ["web-build"]
 run = "pnpm --filter @rotta/worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
-description = "Install the linked Cloudflare example outside the workspace and run the MCP suite under cf dev"
+description = "Install the linked Cloudflare example outside the workspace, dry-run its deploy and smoke-test it locally"
 # The example's config builds its dependencies, including the dashboard and
 # embedded prime. Keep this ahead of any task that generates them in CI.
 run = "ROTTA_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"

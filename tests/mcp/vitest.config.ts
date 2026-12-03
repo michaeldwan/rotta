@@ -1,13 +1,13 @@
 import { defineConfig } from "vitest/config";
+import { exampleHost } from "./example.js";
 
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["*.test.ts"],
-    globalSetup: ["installExample.ts"],
-    // Stops every server a test file started when the file ends.
+    include: [exampleHost ? "deployment.test.ts" : "*.test.ts"],
+    exclude: exampleHost ? [] : ["deployment.test.ts"],
+    globalSetup: ["buildFixture.ts"],
     setupFiles: ["setup.ts"],
-    // cf dev builds the Worker before it serves requests.
     hookTimeout: 120_000,
     testTimeout: 15_000,
   },

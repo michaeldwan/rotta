@@ -3,15 +3,14 @@ import { createClient } from "./client.js";
 import { hostedUser } from "./hosted.js";
 import { startServer, type TestServer } from "./launcher.js";
 
-const post = (body: unknown): RequestInit => ({
+const post = (body: unknown) => ({
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify(body),
 });
 
-async function json<T>(url: URL, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  if (!response.ok) throw new Error(`${url.pathname}: ${response.status} ${await response.text()}`);
+async function json<T>(response: Pick<Response, "ok" | "status" | "text" | "json">): Promise<T> {
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
   return (await response.json()) as T;
 }
 
@@ -29,12 +28,9 @@ describe("hosted backups", { timeout: 30_000 }, () => {
     server = await startServer({ project, otherProjects: [other], backupOperator: true });
   });
 
-  const explorer = async <T>(path: string, init?: RequestInit): Promise<T> =>
-    (await json<{ result: T }>(new URL(`/cdn-cgi/local/explorer/api${path}`, server.url), init))
-      .result;
-  const exportProject = (name: string) =>
+  const exportProject = async (name: string) =>
     json<{ snapshot: Snapshot; state: string }>(
-      new URL(`/_/export?project=${encodeURIComponent(name)}`, server.url),
+      await fetch(new URL(`/_/export?project=${encodeURIComponent(name)}`, server.url)),
     );
 
   test("a failed project leaves the other backups restorable through the operator binding", async () => {
@@ -48,47 +44,35 @@ describe("hosted backups", { timeout: 30_000 }, () => {
     const before = await exportProject(project);
     const otherBefore = await exportProject(other);
 
-    // Local Explorer edits only this test's scratch Directory. The orphan
-    // sorts first and names a Project object with no database.
-    const namespaces = await explorer<Array<{ id: string; class: string }>>(
-      "/workers/durable_objects/namespaces",
-    );
-    const directory = namespaces.find((namespace) => namespace.class === "Directory");
-    if (directory === undefined) throw new Error("local Directory namespace missing");
-    await explorer(
-      `/workers/durable_objects/namespaces/${directory.id}/query`,
-      post({
-        durable_object_name: "directory",
-        queries: [
-          { sql: "INSERT INTO projects (name, created_at) VALUES ('aaa-broken', 0)" },
-          {
-            sql: "INSERT INTO aliases SELECT 'saved-alias', id, 0 FROM projects WHERE name = ?",
-            params: [project],
-          },
-        ],
-      }),
+    const worker = server.runtime.getWorker();
+    // The orphan sorts first and names a Project object with no database.
+    const directory = await worker.getDurableObjectStorage("Directory", { name: "directory" });
+    await directory.exec("INSERT INTO projects (name, created_at) VALUES ('aaa-broken', 0)");
+    await directory.exec(
+      "INSERT INTO aliases SELECT 'saved-alias', id, 0 FROM projects WHERE name = ?",
+      project,
     );
 
-    const { buckets } = await explorer<{ buckets: Array<{ name: string }> }>("/r2/buckets");
-    expect(buckets.map(({ name }) => name)).toContain("BACKUPS");
-    const cron = "0 3 * * *";
     const time = new Date("2026-11-30T03:00:00.000Z");
-    const schedule = await explorer<{ outcome: string }>(
-      "/local/scheduled?worker=rotta",
-      post({ cron, scheduled_time: time.getTime() }),
-    );
+    const schedule = await worker.scheduled({ cron: "0 3 * * *", scheduledTime: time });
     expect(schedule.outcome).toBe("exception");
 
-    const objects = "/r2/buckets/BACKUPS/objects";
-    const snapshot = (key: string) =>
-      json<Snapshot>(
-        new URL(`/cdn-cgi/local/explorer/api${objects}/${encodeURIComponent(key)}`, server.url),
-      );
+    const { BACKUPS } = await worker.getEnv<{
+      BACKUPS: {
+        list(): Promise<{ objects: Array<{ key: string }> }>;
+        get(key: string): Promise<{ json(): Promise<Snapshot> } | null>;
+      };
+    }>();
+    const snapshot = async (key: string) => {
+      const object = await BACKUPS.get(key);
+      if (object === null) throw new Error(`Missing backup ${key}`);
+      return object.json();
+    };
     const file = `${time.toISOString()}-scheduled.json`;
     const key = `backups/projects/${encodeURIComponent(project)}/${file}`;
     const otherKey = `backups/projects/${encodeURIComponent(other)}/${file}`;
     const directoryKey = `backups/directory/${file}`;
-    expect((await explorer<Array<{ key: string }>>(objects)).map(({ key }) => key).sort()).toEqual(
+    expect((await BACKUPS.list()).objects.map(({ key }) => key).sort()).toEqual(
       [directoryKey, key, otherKey].sort(),
     );
     expect(await snapshot(key)).toEqual(before.snapshot);
@@ -105,10 +89,8 @@ describe("hosted backups", { timeout: 30_000 }, () => {
       404,
     );
 
-    if (server.operatorUrl === undefined) throw new Error("local backup operator missing");
     const result = await json<{ saved: string }>(
-      new URL(server.operatorUrl),
-      post({ project, key }),
+      await server.runtime.getWorker("backup-operator").fetch("/", post({ project, key })),
     );
     expect(await snapshot(result.saved)).toEqual(replaced.snapshot);
     expect(await exportProject(project)).toEqual(before);

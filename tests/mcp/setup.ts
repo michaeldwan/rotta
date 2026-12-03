@@ -1,5 +1,4 @@
-import { afterAll, beforeAll } from "vitest";
-import { acceptServers, stopServers } from "./launcher.js";
+import { afterAll } from "vitest";
+import { stopServers } from "./launcher.js";
 
-beforeAll(acceptServers);
 afterAll(stopServers);

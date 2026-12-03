@@ -14,9 +14,9 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
 - `mise run lint` typechecks the workspace and runs oxlint.
 - `mise run test` runs package, workerd, Worker and dashboard tests, and the
-  black-box MCP suite against the Worker under `cf dev` (`test:mcp`).
+  black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
-- `mise run ci` runs the MCP suite against the linked Cloudflare example, then
+- `mise run ci` smoke-tests the linked Cloudflare example, then
   lint, test and fmt-check, as CI does. The example is installed outside the
   workspace in a temporary directory, and runs first so it builds its own
   assets and embedded prime from a fresh checkout.
@@ -202,8 +202,8 @@ uses the dev MCP URL.
   integrations and procedure entry points. None runs CLI agent commands or
   session-start hooks. `scripts/install-codex` installs the Codex one, and
   `.agents/plugins/marketplace.json` makes the repo root its marketplace.
-- `tests/mcp/` -- black-box HTTP/MCP suite against the Worker under `cf dev`,
-  on fresh local state per file.
+- `tests/mcp/` -- black-box HTTP/MCP suite against one Worker build in the
+  Cloudflare test server, with fresh local storage per file.
 - `packages/worker/` (`@rotta/worker`) -- the Cloudflare host. It exports
   `createWorker`, the Access middleware and `rottaWorker` for a separate
   deployment repo to link. See `examples/cloudflare/`. The Worker uses the
