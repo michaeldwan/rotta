@@ -2,7 +2,7 @@
 // listed by their names; the directory that registers them; and the store
 // each environment defaults to.
 import { assert, describe, it } from "@effect/vitest";
-import { Directory } from "@things/core";
+import { Directory } from "@rotta/core";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -32,7 +32,7 @@ import {
 } from "../src/StoreDirectory.ts";
 
 const tempDir = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), "things-store-"))),
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-store-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 );
 
@@ -41,7 +41,7 @@ const tempDir = Effect.acquireRelease(
  * by case, so it can hold two files whose names differ only in case.
  */
 const caseSensitive = (() => {
-  const dir = mkdtempSync(join(tmpdir(), "things-case-"));
+  const dir = mkdtempSync(join(tmpdir(), "rotta-case-"));
   try {
     writeFileSync(join(dir, "probe"), "");
     return !existsSync(join(dir, "PROBE"));
@@ -133,7 +133,7 @@ describe("the store's directory", () => {
 
   /**
    * Runs a directory operation on the store's `directory.db` through a second
-   * open of it, as another `things` command does.
+   * open of it, as another `rotta` command does.
    */
   const onDirectory = <A, E>(dir: string, operation: Effect.Effect<A, E, SqlClient>) =>
     Effect.scoped(
@@ -287,7 +287,7 @@ describe("the store's directory", () => {
       const { result } = yield* withDirectory(dir, (directory) =>
         Effect.gen(function* () {
           const before = yield* directory(Directory.resolveProject("t"));
-          // Another open of the directory, as another `things` command
+          // Another open of the directory, as another `rotta` command
           // makes, with its own connection.
           yield* Effect.flatMap(openDirectory(dir), (other) =>
             other(Directory.addAlias("things", "t")),
@@ -471,21 +471,21 @@ describe("resolveDirectory", () => {
     Effect.runSync(resolveDirectory(flag, env));
 
   it("takes --dir in every environment", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
+    vi.stubEnv("ROTTA_DIR", "/elsewhere");
     for (const env of ["development", "test"] as const) {
       assert.strictEqual(resolved("/store", env), "/store");
     }
   });
 
-  it("defaults development to the checkout's storage/dev, ignoring THINGS_DIR", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
+  it("defaults development to the checkout's storage/dev, ignoring ROTTA_DIR", () => {
+    vi.stubEnv("ROTTA_DIR", "/elsewhere");
     const dir = resolved(undefined, "development");
     assert.strictEqual(dir, developmentStore);
     assert.isTrue(dir.endsWith(join("storage", "dev")));
   });
 
   it("gives test no default", () => {
-    vi.stubEnv("THINGS_DIR", "/elsewhere");
+    vi.stubEnv("ROTTA_DIR", "/elsewhere");
     const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "test")));
     assert.include(error.message, "--dir");
   });

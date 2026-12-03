@@ -7,7 +7,7 @@ import {
   Refused,
   type ErrorRefusal,
   type IdRefusal,
-  type ThingsError,
+  type RottaError,
 } from "../errors.ts";
 import {
   listSets,
@@ -53,7 +53,7 @@ export interface EachId<A> {
  */
 export const eachId = <A, R>(
   ids: ReadonlyArray<number>,
-  lookup: (id: number) => Effect.Effect<A, ThingsError | SqlError, R>,
+  lookup: (id: number) => Effect.Effect<A, RottaError | SqlError, R>,
 ) =>
   Effect.gen(function* () {
     const items: Array<A> = [];

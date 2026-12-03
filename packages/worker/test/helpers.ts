@@ -1,8 +1,8 @@
 // Requests through the real Worker's fetch handler in workerd. The test
 // supplies the execution context Cloudflare Access would populate at the edge.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import type { Snapshot } from "@things/core";
-import { migrationKeys } from "@things/core/testing";
+import type { Snapshot } from "@rotta/core";
+import { migrationKeys } from "@rotta/core/testing";
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";
@@ -11,7 +11,7 @@ import { expect } from "vitest";
 
 import worker from "../src/worker.ts";
 
-export const origin = "https://things.example";
+export const origin = "https://rotta.example";
 
 export const accessContext = (
   getIdentity?: CloudflareAccessContext["getIdentity"],
@@ -74,7 +74,7 @@ export const mcp = (
     },
     {
       accept: "application/json, text/event-stream",
-      "x-things-project": project,
+      "x-rotta-project": project,
       "mcp-protocol-version": "2026-07-28",
       "mcp-method": method,
       ...headers,
@@ -99,7 +99,7 @@ export const toolResult = async <T>(response: Response) => {
 };
 
 /**
- * Runs a directory operation (`Directory` in @things/core) in the Directory
+ * Runs a directory operation (`Directory` in @rotta/core) in the Directory
  * object, on its storage: for what the hosted server has no route for, such
  * as adding an alias.
  */

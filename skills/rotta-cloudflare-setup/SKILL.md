@@ -1,11 +1,11 @@
 ---
-name: things-cloudflare-setup
-description: Set up or redeploy a things server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, linking a things checkout, configuring Access and Managed OAuth, or connecting agents.
+name: rotta-cloudflare-setup
+description: Set up or redeploy a rotta server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, linking a rotta checkout, configuring Access and Managed OAuth, or connecting agents.
 ---
 
-# Deploy things on Cloudflare
+# Deploy rotta on Cloudflare
 
-Use [the linked Cloudflare example](../../examples/cloudflare/) for the deployment files. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. Things records their lowercased Access email as the author.
+Use [the linked Cloudflare example](../../examples/cloudflare/) for the deployment files. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. rotta records their lowercased Access email as the author.
 
 Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Have the human complete interactive sign-ins.
 
@@ -13,22 +13,22 @@ Get the human's approval before each account change, including enabling services
 
 Agree on a Worker name, hostname, Cloudflare account and the exact emails allowed in. For a fresh deployment, confirm the name and hostname are unused. A custom hostname must be in a Cloudflare zone in the chosen account. For workers.dev, use `<worker-name>.<account-subdomain>.workers.dev` with the account subdomain from Workers & Pages.
 
-Use a clean `main` checkout of things with `mise` installed. Run `mise install` and `mise exec -- pnpm install --frozen-lockfile` there. Use the Node and pnpm versions from the checkout's [mise.toml](../../mise.toml) in the deployment repo too.
+Use a clean `main` checkout of rotta with `mise` installed. Run `mise install` and `mise exec -- pnpm install --frozen-lockfile` there. Use the Node and pnpm versions from the checkout's [mise.toml](../../mise.toml) in the deployment repo too.
 
-Initialize a separate local Git repo and copy the contents of `examples/cloudflare/` into it. For sibling directories named `things` and `things-deployment`:
+Initialize a separate local Git repo and copy the contents of `examples/cloudflare/` into it. For sibling directories named `rotta` and `rotta-deployment`:
 
 ```sh
-mkdir ../things-deployment
-cd ../things-deployment
+mkdir ../rotta-deployment
+cd ../rotta-deployment
 git init -b main
-cp ../things/examples/cloudflare/* .
+cp ../rotta/examples/cloudflare/* .
 ```
 
-- In `package.json`, set the deployment's package name, keep it private, and change `@things/worker` to `link:../things/packages/worker` for this layout. Adjust the path for other layouts. `file:` copies the package without its workspace dependencies and catalog. Keep the example's `cf` and `wrangler` versions and `pnpm-workspace.yaml`.
-- In `things.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. Things' config disables preview URLs and disables workers.dev when you specify a custom domain.
-- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard (`packages/dashboard`) and embeds prime from the linked checkout during the build.
+- In `package.json`, set the deployment's package name, keep it private, and change `@rotta/worker` to `link:../rotta/packages/worker` for this layout. Adjust the path for other layouts. `file:` copies the package without its workspace dependencies and catalog. Keep the example's `cf` and `wrangler` versions and `pnpm-workspace.yaml`.
+- In `rotta.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. rotta's config disables preview URLs and disables workers.dev when you specify a custom domain.
+- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `rottaWorker()` builds the dashboard (`packages/dashboard`) and embeds prime from the linked checkout during the build.
 
-Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development, with `THINGS_DEV_EMAIL` set in the deployment repo's `.dev.vars`; without it every route but `/_/health` returns 401.
+Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development, with `ROTTA_DEV_EMAIL` set in the deployment repo's `.dev.vars`; without it every route but `/_/health` returns 401.
 
 ## Protect the hostname before deploying
 
@@ -42,7 +42,7 @@ Confirm the approved users can sign in through a configured Access identity prov
 
    ```sh
    pnpm exec cf zero-trust access policies create \
-     --name 'things sample access' --decision allow \
+     --name 'rotta sample access' --decision allow \
      --include '[{"email":{"email":"operator@example.com"}}]'
    ```
 
@@ -54,9 +54,9 @@ Confirm the approved users can sign in through a configured Access identity prov
 
    ```json
    {
-     "name": "things sample",
+     "name": "rotta sample",
      "type": "self_hosted",
-     "domain": "things-sample.example.com",
+     "domain": "rotta-sample.example.com",
      "session_duration": "336h",
      "policies": [{ "id": "REPLACE_WITH_POLICY_ID", "precedence": 1 }],
      "oauth_configuration": {
@@ -95,9 +95,9 @@ Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me`
 
 Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. [Connecting agents and choosing a project](../../docs/connect-agents.md)
 
-- **Claude Code.** Install the things plugin from its marketplace. Start Claude Code with `THINGS_MCP_URL` and `THINGS_PROJECT` set in its environment. In `/mcp`, select the plugin's things server and authenticate in the browser.
-- **pi.** Install the things pi package, or start pi with `-e /absolute/path/to/things/harness/pi`. Set `THINGS_MCP_URL` and `THINGS_PROJECT` in the launch environment. In the interactive `/mcp` menu, choose `things` and sign in. A project `.pi/mcp.json` entry named `things` takes precedence over the extension. Check for one if pi connects to the wrong server.
-- **Codex.** For a persistent change, run `THINGS_MCP_URL=https://<hostname>/mcp /absolute/path/to/things/scripts/install-codex /absolute/path/to/things`. This replaces the existing `things` MCP entry in the user's Codex config, so get approval before repointing a user's existing setup. If the integration is already installed, use `-c 'mcp_servers.things.url="https://<hostname>/mcp"'` on both login and launch for a temporary override. Use `codex mcp login things` for OAuth. The project header comes from the session repo's `git config things.project <project>` or its `origin` repo name. Codex reads the URL from its config and skips `THINGS_PROJECT`.
+- **Claude Code.** Install the rotta plugin from its marketplace. Start Claude Code with `ROTTA_MCP_URL` and `ROTTA_PROJECT` set in its environment. In `/mcp`, select the plugin's rotta server and authenticate in the browser.
+- **pi.** Install the rotta pi package (`pi-rotta`), or start pi with `-e /absolute/path/to/rotta/harness/pi`. Set `ROTTA_MCP_URL` and `ROTTA_PROJECT` in the launch environment. In the interactive `/mcp` menu, choose `rotta` and sign in. A project `.pi/mcp.json` entry named `rotta` takes precedence over the extension. Check for one if pi connects to the wrong server.
+- **Codex.** For a persistent change, run `ROTTA_MCP_URL=https://<hostname>/mcp /absolute/path/to/rotta/scripts/install-codex /absolute/path/to/rotta`. This replaces the existing `rotta` MCP entry in the user's Codex config, so get approval before repointing a user's existing setup. If the integration is already installed, use `-c 'mcp_servers.rotta.url="https://<hostname>/mcp"'` on both login and launch for a temporary override. Use `codex mcp login rotta` for OAuth. The project header comes from the session repo's `git config rotta.project <project>` or its `origin` repo name. Codex reads the URL from its config and skips `ROTTA_PROJECT`.
 
 Use `prime` to confirm the client resolved the expected project. Connecting and reading leave the project list alone. A project's first write creates it.
 

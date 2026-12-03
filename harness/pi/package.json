@@ -1,7 +1,7 @@
 {
-  "name": "pi-things",
+  "name": "pi-rotta",
   "version": "2026.10.1",
-  "description": "A pi extension that adds the things procedures (skills and /things-* commands) to projects on the things MCP server.",
+  "description": "A pi extension that adds the rotta procedures (skills and /rotta-* commands) to projects on the rotta MCP server.",
   "keywords": [
     "agent",
     "ai",
@@ -9,13 +9,13 @@
     "pi",
     "pi-coding-agent",
     "pi-package",
-    "things"
+    "rotta"
   ],
   "license": "MIT",
   "author": "Michael Dwan",
   "repository": {
     "type": "git",
-    "url": "https://github.com/michaeldwan/things"
+    "url": "https://github.com/michaeldwan/rotta"
   },
   "files": [
     "index.ts",

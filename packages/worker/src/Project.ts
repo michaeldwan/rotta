@@ -1,9 +1,9 @@
 // One project: a SQLite Durable Object serving the same HTTP app the local
-// server does (@things/server's layerApp), for this one project, over its own
+// server does (@rotta/server's layerApp), for this one project, over its own
 // storage. Its project is the name the Worker reaches it by (`getByName`),
 // always the project's own name, which the Worker resolves through the
 // Directory object first. The Worker sends it only requests it has
-// authenticated, naming the user in `X-Things-User`.
+// authenticated, naming the user in `X-Rotta-User`.
 //
 // The dashboard learns of a write from the object itself rather than by
 // polling: `/<project>/-/api/changes` is a WebSocket the object accepts with
@@ -39,9 +39,9 @@ import {
   validateRestoreSnapshot,
   type Snapshot,
   SnapshotRefused,
-} from "@things/core";
-import { isCrossSite, parseDashboardPath, Store } from "@things/server";
-import { projectActivity, type ProjectActivity } from "@things/core/dashboard";
+} from "@rotta/core";
+import { isCrossSite, parseDashboardPath, Store } from "@rotta/server";
+import { projectActivity, type ProjectActivity } from "@rotta/core/dashboard";
 import { DurableObject } from "cloudflare:workers";
 import { Context, Data, Effect, type Exit, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -507,10 +507,10 @@ export class Project extends DurableObject<WorkerEnv> {
       version,
       dataVersion: () => Effect.sync(() => this.#dataVersion),
       changes: "socket",
-      // THINGS_DEV_EMAIL is set only for local development (config.ts
+      // ROTTA_DEV_EMAIL is set only for local development (config.ts
       // refuses it in a deployment), so the dev dashboard's pill doesn't
       // call generated data real.
-      store: { path: project, live: !this.env.THINGS_DEV_EMAIL?.trim() },
+      store: { path: project, live: !this.env.ROTTA_DEV_EMAIL?.trim() },
     });
   }
 }

@@ -1,4 +1,4 @@
-import { migrationKeys } from "@things/core";
+import { migrationKeys } from "@rotta/core";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";

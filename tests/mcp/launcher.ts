@@ -7,11 +7,11 @@ import { hostedUser, inheritedEnv, startHosted } from "./hosted.js";
 const cli = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
 
 /**
- * Runs the things CLI with `cliArgs` in `cwd` until it exits, without the
- * caller's THINGS_ settings. Pass `--dir` to store commands except when a
+ * Runs the rotta CLI with `cliArgs` in `cwd` until it exits, without the
+ * caller's ROTTA_ settings. Pass `--dir` to store commands except when a
  * read-only test is specifically checking default store selection.
  */
-export function things(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
+export function rotta(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
     execFile(
       process.execPath,
@@ -71,7 +71,7 @@ export interface TestServer {
 /** The user authenticated on the test Worker. */
 export const testOwner = hostedUser;
 
-/** The actor of an MCP write by `agent` that sends no X-Things-* actor headers. */
+/** The actor of an MCP write by `agent` that sends no X-Rotta-* actor headers. */
 export function agentActor(agent: string): Actor {
   return { user: testOwner, agent };
 }

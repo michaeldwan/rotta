@@ -1,4 +1,4 @@
-import { isLoopbackHost } from "@things/server";
+import { isLoopbackHost } from "@rotta/server";
 import { Effect } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { AccessContext } from "./access.ts";
@@ -9,7 +9,7 @@ import type { WorkerOptions } from "./options.ts";
 import { Project } from "./Project.ts";
 import { health, route, withRequestErrors } from "./routing.ts";
 
-export { noAuth, type AuthMiddleware, type AuthRequest, type AuthResult } from "@things/server";
+export { noAuth, type AuthMiddleware, type AuthRequest, type AuthResult } from "@rotta/server";
 export { type WorkerAuthContext, type WorkerOptions } from "./options.ts";
 
 const createFetch =
@@ -19,7 +19,7 @@ const createFetch =
       const publicResponse = health(request);
       if (publicResponse !== undefined) return publicResponse;
 
-      const local = env.THINGS_DEV_EMAIL?.trim().toLowerCase();
+      const local = env.ROTTA_DEV_EMAIL?.trim().toLowerCase();
       if (local && isLoopbackHost(new URL(request.url).host)) {
         return route(request, { user: local });
       }

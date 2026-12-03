@@ -1,11 +1,11 @@
-import { projectNameError } from "@things/core";
+import { projectNameError } from "@rotta/core";
 import { Effect } from "effect";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { errorResponse } from "./guard.ts";
 import type { Store } from "./Store.ts";
 
 /** The header an MCP request names its project in. */
-export const projectHeader = "x-things-project";
+export const projectHeader = "x-rotta-project";
 
 /**
  * The project `name` names, through the store's directory: for a project's
@@ -39,7 +39,7 @@ const directoryFailed = (error: { readonly message: string }) =>
   errorResponse(500, { error: error.message, code: "internal" });
 
 /**
- * The project an MCP request names in its `X-Things-Project` header, by its
+ * The project an MCP request names in its `X-Rotta-Project` header, by its
  * own name (`resolveProjectName`: an alias, or a name in another case, names
  * its project), or `undefined` when it names none (no header, or an empty
  * one); a project need not exist yet. Registers the databases the directory

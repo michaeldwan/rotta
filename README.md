@@ -1,6 +1,6 @@
-# things
+# rotta
 
-things is a goal-oriented task ledger that coordinates coding agents.
+rotta is a goal-oriented task ledger that coordinates coding agents.
 
 It's a private MCP server on your Cloudflare account and a set of skills for
 Claude Code, pi and Codex. The server holds your plans, the goals each one has
@@ -44,7 +44,7 @@ is, and if you don't, copy it and change it.
 
 ## How it works
 
-things is a server and a workflow that work together. The server holds the
+rotta is a server and a workflow that work together. The server holds the
 work. The workflow is how you and your agents move it from an idea to
 something built and verified.
 
@@ -85,7 +85,7 @@ The workflow has three phases.
 
 Start with something you want, however vague, and talk it through with your
 agent. It can begin from a bug report, an issue or a note you saved earlier.
-When it has some shape, run `/things:plan`. The agent takes what the
+When it has some shape, run `/rotta:plan`. The agent takes what the
 conversation settled and proposes the whole plan back to you: what gets built,
 what's left out, and the goals. Each goal is an outcome and a way to verify
 it:
@@ -101,11 +101,11 @@ plan is filed on the server under an id like `T12`. A fresh agent that never
 saw your conversation reviews it for gaps and verifications that can't run,
 while they're still cheap to fix.
 
-<!-- capture: a /things:plan session ending in approved goals -->
+<!-- capture: a /rotta:plan session ending in approved goals -->
 
 #### Execute
 
-Run `/things:execute T12`. The session you ran it in coordinates. Tasks that
+Run `/rotta:execute T12`. The session you ran it in coordinates. Tasks that
 don't depend on each other build in parallel, each by a fresh agent in its own
 git worktree, and the coordinator merges each one into the run's branch as it
 finishes. When the tasks are done it runs the project's checks and then every
@@ -147,17 +147,17 @@ When you call it good, you merge or ship it yourself and close the plan.
 
 ## Get started
 
-things runs on your own Cloudflare account, and it's free. Setting it up is
+rotta runs on your own Cloudflare account, and it's free. Setting it up is
 three things: clone this repo, deploy the server, and connect your agents.
 
 You need [mise](https://mise.jdx.dev), git, a Cloudflare account, and one of
 Claude Code, pi or Codex.
 
-### Clone things
+### Clone rotta
 
 ```sh
-git clone https://github.com/michaeldwan/things ~/src/things
-cd ~/src/things
+git clone https://github.com/michaeldwan/rotta ~/src/rotta
+cd ~/src/rotta
 mise settings experimental=true   # mise installs dependencies for each task, which it still calls experimental
 mise install
 ```
@@ -175,13 +175,13 @@ list can sign in. Everyone you let in can read and write every project on it.
 a hostname for the server. The hostname can be on a domain you already have on
 the account, or a free workers.dev address.
 
-**What it costs.** It's free. things runs within Cloudflare's free plans.
+**What it costs.** It's free. rotta runs within Cloudflare's free plans.
 Turning on Zero Trust and R2 takes you through a checkout, and you aren't
 charged for either.
 
 **How to set it up.** The quickest way is to open your agent in the clone and
-ask it to set up things on Cloudflare following
-`skills/things-cloudflare-setup/SKILL.md`. It asks you before each change to
+ask it to set up rotta on Cloudflare following
+`skills/rotta-cloudflare-setup/SKILL.md`. It asks you before each change to
 your account. To do it by hand, follow the
 [Cloudflare guide](docs/cloudflare.md), which also covers updating, adding
 people, and backups and restore. Either way you end up with a small repo of
@@ -189,11 +189,11 @@ your own, next to the clone, that holds your deployment's settings.
 
 ### Connect your agents
 
-The integrations find your server through `THINGS_MCP_URL`. Add it to your
+The integrations find your server through `ROTTA_MCP_URL`. Add it to your
 shell profile with your deployment's hostname, then open a new shell:
 
 ```sh
-export THINGS_MCP_URL=https://things.example.com/mcp
+export ROTTA_MCP_URL=https://rotta.example.com/mcp
 ```
 
 Install the integration for your agent.
@@ -202,11 +202,11 @@ Install the integration for your agent.
 <summary><strong>Claude Code</strong></summary>
 
 ```sh
-claude plugin marketplace add ~/src/things
-claude plugin install things@things
+claude plugin marketplace add ~/src/rotta
+claude plugin install rotta@rotta
 ```
 
-Start Claude Code, run `/mcp`, choose `things` and sign in.
+Start Claude Code, run `/mcp`, choose `rotta` and sign in.
 
 </details>
 
@@ -214,10 +214,10 @@ Start Claude Code, run `/mcp`, choose `things` and sign in.
 <summary><strong>pi</strong></summary>
 
 ```sh
-pi install ~/src/things/harness/pi
+pi install ~/src/rotta/harness/pi
 ```
 
-Start pi in a repo, run `/mcp`, choose `things` and sign in.
+Start pi in a repo, run `/mcp`, choose `rotta` and sign in.
 
 </details>
 
@@ -225,21 +225,21 @@ Start pi in a repo, run `/mcp`, choose `things` and sign in.
 <summary><strong>Codex</strong></summary>
 
 ```sh
-cd ~/src/things
+cd ~/src/rotta
 scripts/install-codex
-codex mcp login things
+codex mcp login rotta
 ```
 
 Codex saves the URL when the script runs. To point it at another server, run
-the script again with the new `THINGS_MCP_URL`.
+the script again with the new `ROTTA_MCP_URL`.
 
 </details>
 
 Each agent signs in once, in your browser, with an email your Access policy
 allows.
 
-Now start your agent in a repo and run `/things:plan`. In pi it's
-`/things-plan`, and in Codex `$things:plan`. Each repo works in its own
+Now start your agent in a repo and run `/rotta:plan`. In pi it's
+`/rotta-plan`, and in Codex `$rotta:plan`. Each repo works in its own
 project on the server, named after the repo's `origin` unless you choose
 another name. [Connect agents](docs/connect-agents.md) covers choosing a
 project, checking the connection and updating.
@@ -256,7 +256,7 @@ project, checking the connection and updating.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). It covers running things on your
+See [CONTRIBUTING.md](CONTRIBUTING.md). It covers running rotta on your
 machine with sample data, with no Cloudflare account.
 
 ## License

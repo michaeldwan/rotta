@@ -5,8 +5,8 @@
 // The model takes `messages` and `max_tokens` and answers as an OpenAI chat
 // completion (`choices[0].message.content`). Disable reasoning for DeepSeek
 // so the completion budget goes to the summary.
-import { SummaryGenerationError, SummaryGenerator, summaryPrompt } from "@things/core";
-import type { SummarySource } from "@things/core";
+import { SummaryGenerationError, SummaryGenerator, summaryPrompt } from "@rotta/core";
+import type { SummarySource } from "@rotta/core";
 import { Effect, Layer } from "effect";
 
 /** What summaries need of the Worker's AI binding: running a model on some inputs. */

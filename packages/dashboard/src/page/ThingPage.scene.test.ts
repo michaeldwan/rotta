@@ -7,7 +7,7 @@ import type { ListThing, Thing } from "#domain/Api";
 import { doneToast, infoToast, WriteRequest } from "#domain/Write";
 import { SendWrite } from "#queries/SendWrite";
 import { Overlay, Shell, ShellAction, shellValue } from "#shell/Shell";
-import type { Goal } from "@things/core/dashboard/schema";
+import type { Goal } from "@rotta/core/dashboard/schema";
 import { at, detail, row } from "./fixtures.ts";
 import { CopyText, ThingArticle, ThingArticleMessage, ThingPageNoDeps } from "./ThingPage.ts";
 
@@ -118,11 +118,11 @@ describe("ThingPage", () => {
       });
       const s = yield* page(thing, [row(1, { type: "plan", frontier: "blocked" })]);
       s.expect(bar)
-        .toHaveText(/No goals yet.*\/things:plan T1/)
-        .click(HtmlLocator.role("button", { name: "Copy /things:plan T1" }))
+        .toHaveText(/No goals yet.*\/rotta:plan T1/)
+        .click(HtmlLocator.role("button", { name: "Copy /rotta:plan T1" }))
         .expectExact(CopyText)
-        .resolve(CopyText, ThingArticleMessage.SucceededCopyText({ what: "/things:plan T1" }))
-        .sent(Shell, ShellAction.RequestedToast({ toast: infoToast("Copied /things:plan T1") }));
+        .resolve(CopyText, ThingArticleMessage.SucceededCopyText({ what: "/rotta:plan T1" }))
+        .sent(Shell, ShellAction.RequestedToast({ toast: infoToast("Copied /rotta:plan T1") }));
     }),
   );
 
@@ -132,7 +132,7 @@ describe("ThingPage", () => {
       Effect.gen(function* () {
         const task = detail(2, { type: "task" });
         const s = yield* page(task, [row(2)]);
-        s.expect(bar).toHaveText(/Ready.*Nothing blocks it.*\/things:execute T2/);
+        s.expect(bar).toHaveText(/Ready.*Nothing blocks it.*\/rotta:execute T2/);
         const plan = detail(1, { goals: [goal(1)] });
         const built = yield* page(plan, [
           row(1, { type: "plan" }),

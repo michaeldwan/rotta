@@ -14,4 +14,4 @@ export class Caller extends Context.Service<
     /** The write's parts. */
     readonly actor: Actor;
   }
->()("@things/core/Caller") {}
+>()("@rotta/core/Caller") {}

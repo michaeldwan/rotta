@@ -1,11 +1,11 @@
 // The hosted store's directory: the one Durable Object (named "directory")
-// that runs the core's directory (`Directory` in @things/core) over its own
+// that runs the core's directory (`Directory` in @rotta/core) over its own
 // storage, the same users, projects and aliases a local store keeps in
 // directory.db. Anyone allowed onto the server reaches every project in it.
 // A project is registered by its first write, or by importing a snapshot into
 // it, before its Project object creates its database.
 //
-// It also serves @things/server's app for what isn't one project's: the
+// It also serves @rotta/server's app for what isn't one project's: the
 // dashboard's shell, assets and project list, MCP for a request that names no
 // project, and the redirect or 404 for a dashboard path that isn't a
 // project's own name.
@@ -13,8 +13,8 @@
 // The first request from a signed-in person registers the user named by the
 // deployment's authentication middleware.
 import { SqliteClient } from "@effect/sql-sqlite-do";
-import { Directory as CoreDirectory, readBackupSnapshot, type SnapshotRefused } from "@things/core";
-import { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "@things/server";
+import { Directory as CoreDirectory, readBackupSnapshot, type SnapshotRefused } from "@rotta/core";
+import { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "@rotta/server";
 import { DurableObject } from "cloudflare:workers";
 import { type Context, Effect, Layer, ManagedRuntime } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";

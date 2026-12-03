@@ -4,7 +4,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { noAuth, type AuthMiddleware } from "../src/index.ts";
 
 const request = HttpServerRequest.fromWeb(
-  new Request("https://things.example.test/mcp", { headers: { "X-Things-User": "client" } }),
+  new Request("https://rotta.example.test/mcp", { headers: { "X-Rotta-User": "client" } }),
 );
 
 describe("auth middleware", () => {

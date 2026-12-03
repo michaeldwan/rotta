@@ -2,7 +2,7 @@
 // the `prime` tool and the procedure prompts return. The text is the Mustache
 // source in the repo's `prime/` directory, which a host loads and provides as
 // `PrimeText` (the Worker bundles them).
-import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@things/core";
+import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@rotta/core";
 import { Context, Result } from "effect";
 import Mustache from "mustache";
 
@@ -23,7 +23,7 @@ export type Harness = (typeof harnesses)[number];
  * `partials/<name>.md`.
  */
 export class PrimeText extends Context.Service<PrimeText, Readonly<Record<string, string>>>()(
-  "@things/server/PrimeText",
+  "@rotta/server/PrimeText",
 ) {}
 
 /** A refused prime request: an unknown topic or a config prime can't render. */
@@ -62,7 +62,7 @@ const fill = (text: PrimeText["Service"], template: string, view: object): strin
 
 /**
  * The instructions a project's MCP server carries: the header, then a context
- * block naming the project the request's `X-Things-Project` header chose, and
+ * block naming the project the request's `X-Rotta-Project` header chose, and
  * marking it new while it has no database. They don't name the caller, since
  * one server answers every client of the project.
  */

@@ -1,4 +1,4 @@
-// Browser sign-in to a hosted things, for `things push` and `things pull`:
+// Browser sign-in to a hosted rotta server, for `rotta push` and `rotta pull`:
 // OAuth with PKCE through the server's authorization server. The MCP SDK
 // owns discovery, registration, PKCE and token exchange; this module owns the
 // one-run loopback callback. The token is used for the run and never stored.
@@ -14,7 +14,7 @@ import {
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isLoopbackHost } from "@things/server";
+import { isLoopbackHost } from "@rotta/server";
 import { openCommand } from "./openCommand.ts";
 
 export interface SignInOptions {
@@ -27,13 +27,15 @@ export interface SignInOptions {
 const secureUrl = (value: string | URL): URL => {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.hash) {
-    throw new Error(`${url} isn't a safe https URL; a hosted things is reached only over https`);
+    throw new Error(
+      `${url} isn't a safe https URL; a hosted rotta server is reached only over https`,
+    );
   }
   return url;
 };
 
 const openBrowser = async (url: URL): Promise<void> => {
-  process.stderr.write(`Sign in to the hosted things: ${url}\n`);
+  process.stderr.write(`Sign in to the hosted rotta server: ${url}\n`);
   const [command, ...args] = openCommand(url.href);
   const child = spawn(command, args, { detached: true, stdio: "ignore" });
   try {
@@ -140,7 +142,7 @@ const callback = async (
 };
 
 /**
- * The headers that sign a request to the hosted things at `origin` in: none
+ * The headers that sign a request to the hosted rotta server at `origin` in: none
  * for a loopback server (`cf dev`), which takes every loopback request as its
  * development user; otherwise a bearer token from a browser sign-in through
  * the server's OAuth server. Refuses a server that isn't https before any
@@ -230,7 +232,7 @@ export const credentials = async (
     const clientInformation = await registerClient(issuer, {
       metadata,
       clientMetadata: {
-        client_name: "things CLI",
+        client_name: "rotta CLI",
         redirect_uris: [receiver.redirectUri],
         grant_types: ["authorization_code"],
         response_types: ["code"],

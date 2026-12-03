@@ -1,8 +1,8 @@
 {
   "permissions": {
     "deny": [
-      "Bash(things)",
-      "Bash(things *)"
+      "Bash(rotta)",
+      "Bash(rotta *)"
     ]
   },
   "enabledPlugins": {

@@ -1,4 +1,4 @@
-// `things push` and `things pull` against a stand-in for the hosted server
+// `rotta push` and `rotta pull` against a stand-in for the hosted server
 // (hostedFake.ts): mostly through `pushProject` and `pullProject`, with each
 // command run as a process once for what it prints and how it exits. The
 // Worker itself is on the other end in tests/mcp/push-pull.test.ts.
@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { Directory, migrations, type Snapshot, snapshotState } from "@things/core";
+import { Directory, migrations, type Snapshot, snapshotState } from "@rotta/core";
 import { Effect, Fiber } from "effect";
 import { assert, describe, it } from "vitest";
 import { openDirectory, paths } from "../src/StoreDirectory.ts";
@@ -35,11 +35,11 @@ import {
   titleOf,
 } from "./stores.ts";
 
-/** `things push`, in this process. */
+/** `rotta push`, in this process. */
 const push = (options: Omit<PushOptions, "replace"> & { readonly replace?: boolean }) =>
   Effect.runPromise(pushProject({ replace: false, ...options }));
 
-/** `things pull`, in this process. */
+/** `rotta pull`, in this process. */
 const pull = (options: Omit<PullOptions, "replace"> & { readonly replace?: boolean }) =>
   Effect.runPromise(pullProject({ replace: false, ...options }));
 
@@ -99,7 +99,7 @@ const exportingAt = (
   });
 };
 
-describe("things push", () => {
+describe("rotta push", () => {
   it("as a command, prints what it copied, and prints a refusal on stderr and exits 1", async () => {
     const dir = await storeWith("alpha");
     const fake = await startHostedFake();
@@ -118,7 +118,7 @@ describe("things push", () => {
 
     const again = await run(["push", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(again.code, 1);
-    assert.match(again.stderr, /^things: project alpha on .* already has things: pass --replace/);
+    assert.match(again.stderr, /^rotta: project alpha on .* already has things: pass --replace/);
     assert.strictEqual(again.stdout, "");
   });
 
@@ -249,7 +249,7 @@ describe("things push", () => {
     const newer = await startHostedFake(ahead);
     const local = await refusal(push({ dir, project: "alpha", server: newer.origin }));
     assert.include(local, `project alpha in ${dir} is behind the hosted server at ${newer.origin}`);
-    assert.include(local, "9999_later. Update this things");
+    assert.include(local, "9999_later. Update this rotta");
     assert.isFalse(newer.has("alpha"));
 
     const older = await startHostedFake(behind);
@@ -269,8 +269,8 @@ describe("things push", () => {
     const refused = await refusal(
       push({ dir, project: "alpha", server: fake.origin, replace: true }),
     );
-    assert.include(refused, `this things is behind the hosted server at ${fake.origin}`);
-    assert.include(refused, "9999_later. Update this things, then push again");
+    assert.include(refused, `this rotta is behind the hosted server at ${fake.origin}`);
+    assert.include(refused, "9999_later. Update this rotta, then push again");
     assert.notInclude(fake.requests, "POST /_/import");
     assert.strictEqual(titleOf(await projectRows(fake.store, "alpha")), "theirs");
     assert.isFalse(existsSync(join(dir, "backups", "@hosted")));
@@ -289,8 +289,8 @@ describe("things push", () => {
         { ...given, project: "a//b", as: "beta", snapshot: join(dir, "any.db") },
         "isn't usable as a project name",
       ],
-      [{ dir, project: "alpha", server: "http://things.invalid" }, "isn't https"],
-      [{ dir, project: "alpha", server: "things.invalid" }, "isn't a server's URL"],
+      [{ dir, project: "alpha", server: "http://rotta.invalid" }, "isn't https"],
+      [{ dir, project: "alpha", server: "rotta.invalid" }, "isn't a server's URL"],
     ] as const) {
       assert.include(await refusal(push(options)), message);
     }
@@ -315,8 +315,8 @@ describe("things push", () => {
       [paths(dir).database("alpha"), "is a live database, not a backup"],
       [copy, "is a live database, not a backup"],
       [join(dir, "missing.db"), "no snapshot at"],
-      [other, "isn't a things project database"],
-      [text, "isn't a things project database"],
+      [other, "isn't a rotta project database"],
+      [text, "isn't a rotta project database"],
     ] as const) {
       assert.include(
         await refusal(push({ dir, project: "alpha", server: fake.origin, snapshot })),
@@ -398,7 +398,7 @@ describe("things push", () => {
     pushing.child.kill("SIGINT");
     assert.strictEqual(await pushing.exited, 1);
     const [saved] = savedFor(dir, "alpha");
-    assert.include(pushing.stderr(), "things: interrupted.");
+    assert.include(pushing.stderr(), "rotta: interrupted.");
     assert.include(pushing.stderr(), join(paths(dir).hostedBackups("alpha"), saved!));
     assert.strictEqual(pushing.stdout(), "");
   });
@@ -456,7 +456,7 @@ describe("a file saved for a replace", () => {
   });
 });
 
-describe("things pull", () => {
+describe("rotta pull", () => {
   it("as a command, prints what it copied, and prints a refusal on stderr and exits 1", async () => {
     const dir = await emptyStore();
     const fake = await hostedWith("alpha");
@@ -476,7 +476,7 @@ describe("things pull", () => {
 
     const again = await run(["pull", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(again.code, 1);
-    assert.match(again.stderr, /^things: project alpha in .* already has things: pass --replace/);
+    assert.match(again.stderr, /^rotta: project alpha in .* already has things: pass --replace/);
     assert.strictEqual(again.stdout, "");
   });
 
@@ -601,12 +601,12 @@ describe("things pull", () => {
 
     exportingAt(fake, (keys) => [...keys, [9999, "later"]]);
     const local = await refusal(pull(given));
-    assert.include(local, `this things is behind the hosted server at ${fake.origin}`);
-    assert.include(local, "9999_later. Update this things, then pull again");
+    assert.include(local, `this rotta is behind the hosted server at ${fake.origin}`);
+    assert.include(local, "9999_later. Update this rotta, then pull again");
 
     exportingAt(fake, (keys) => keys.slice(0, -1));
     const hosted = await refusal(pull(given));
-    assert.include(hosted, `the hosted server at ${fake.origin} is behind this things`);
+    assert.include(hosted, `the hosted server at ${fake.origin} is behind this rotta`);
     assert.include(hosted, "Deploy the hosted server");
 
     // The project each pull created is gone again, and unregistered.
@@ -620,7 +620,7 @@ describe("things pull", () => {
     exportingAt(fake, (keys) => [...keys, [9999, "later"]]);
     assert.include(
       await refusal(pull({ dir, project: "alpha", server: fake.origin, replace: true })),
-      "this things is behind",
+      "this rotta is behind",
     );
     assert.deepStrictEqual(await backups(dir, "alpha"), []);
     assert.strictEqual(titleOf(await projectRows(dir, "alpha")), "ours");

@@ -1,7 +1,7 @@
 // Prime rendered from the install's config: the models and hooks a topic
 // fills in, the harness fragments, and the config the execution topics refuse.
 import { assert, describe, it } from "@effect/vitest";
-import type { ConfigFile } from "@things/core";
+import type { ConfigFile } from "@rotta/core";
 import { Result } from "effect";
 import Mustache from "mustache";
 import { harnessFor, renderTopic, topics, type Harness } from "../src/index.ts";
@@ -172,7 +172,7 @@ describe("the executing topic", () => {
     for (const harness of everyHarness) {
       const out = render("executing", harness);
       assert.strictEqual(count(out, handoff), placeholders, harness);
-      assert.notInclude(out, "things prime", harness);
+      assert.notInclude(out, "rotta prime", harness);
     }
   });
 });

@@ -1,5 +1,5 @@
-import type { ConfigFile } from "@things/core";
-import type { AuthMiddleware } from "@things/server";
+import type { ConfigFile } from "@rotta/core";
+import type { AuthMiddleware } from "@rotta/server";
 import type { WorkerConfig } from "cf/config";
 import type { AccessContext } from "./access.ts";
 

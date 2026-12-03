@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run push and pull from this checkout using mise's Node:
 #
-#   bin/things-dev push <project> <url> [flags]
-#   bin/things-dev pull <project> <url> [flags]
+#   bin/rotta-dev push <project> <url> [flags]
+#   bin/rotta-dev pull <project> <url> [flags]
 #
 # The default SQLite store is this checkout's storage/dev. Pass --dir to
 # select a scratch store.

@@ -269,7 +269,7 @@ export class ForeignNoteParentError extends Schema.TaggedError<ForeignNoteParent
 }
 
 /** Every refusal an operation can return. */
-export const ThingsError = Schema.Union([
+export const RottaError = Schema.Union([
   ValidationError,
   NotFoundError,
   EdgeNotFoundError,
@@ -283,10 +283,10 @@ export const ThingsError = Schema.Union([
   TaskParentError,
   ForeignNoteParentError,
 ]);
-export type ThingsError = typeof ThingsError.Type;
+export type RottaError = typeof RottaError.Type;
 
 /** The machine-readable code of a refusal: `validation`, `not_found`, `cycle`, … */
-export type ErrorCode = ThingsError["code"];
+export type ErrorCode = RottaError["code"];
 
 export const NotFoundDetail = Schema.Struct(notFoundFields);
 type NotFoundDetail = typeof NotFoundDetail.Type;
@@ -374,7 +374,7 @@ export const IdRefusal = Schema.StructWithRest(
 export type IdRefusal = typeof IdRefusal.Type;
 
 /** A refusal's own fields: a validation refusal's path and problems, any other's detail. */
-const ownFields = (error: ThingsError): object => {
+const ownFields = (error: RottaError): object => {
   if (error._tag !== "ValidationError") return error.detail;
   return {
     ...(error.field === undefined ? {} : { path: error.field }),
@@ -383,7 +383,7 @@ const ownFields = (error: ThingsError): object => {
 };
 
 /** One refusal as a tool reports it, located at `at` when given. */
-export const refusalOf = (error: ThingsError, at: RefusalLocator = {}): ErrorRefusal =>
+export const refusalOf = (error: RottaError, at: RefusalLocator = {}): ErrorRefusal =>
   ({ code: error.code, message: error.message, ...ownFields(error), ...at }) as ErrorRefusal;
 
 /**
@@ -397,7 +397,7 @@ export class Refused extends Data.TaggedError("Refused")<{ readonly refusal: Ref
 }
 
 /** How an operation fails: one refusal, or one already located. */
-export type OperationError = ThingsError | Refused;
+export type OperationError = RottaError | Refused;
 
 /** An operation's failure as a tool reports it. */
 export const toRefusal = (error: OperationError): Refusal =>

@@ -13,7 +13,7 @@ import {
   toRefusal,
   ValidationError,
   type ToolName,
-} from "@things/core";
+} from "@rotta/core";
 import {
   type Headers,
   HttpBody,
@@ -46,15 +46,15 @@ export type ToolRefusal = typeof ToolRefusal.Type;
  * client that finds `structuredContent` hands the model that instead of the
  * text, which would turn a procedure into one JSON-escaped string.
  */
-export const TextResult = Context.Reference<boolean>("@things/server/TextResult", {
+export const TextResult = Context.Reference<boolean>("@rotta/server/TextResult", {
   defaultValue: () => false,
 });
 
 /** The request headers a harness sends an MCP write's host, session and model in. */
 export const actorHeaders = {
-  host: "x-things-host",
-  session: "x-things-session",
-  model: "x-things-model",
+  host: "x-rotta-host",
+  session: "x-rotta-session",
+  model: "x-rotta-model",
 } as const;
 
 /** The tool-call `_meta` key Codex sends its turn's session id and model in. */
@@ -81,8 +81,8 @@ const headerOr = (value: string | undefined, fallback: string | undefined) =>
 /**
  * Who an MCP request's writes are recorded as: the user its `Identity` gives,
  * the agent its `clientInfo` names, without the version (`codex` for
- * `codex-mcp-client`), and the host, session and model its `X-Things-Host`,
- * `X-Things-Session` and `X-Things-Model` headers carry. Codex can't send a
+ * `codex-mcp-client`), and the host, session and model its `X-Rotta-Host`,
+ * `X-Rotta-Session` and `X-Rotta-Model` headers carry. Codex can't send a
  * session or model header, so without one the session and model come from the
  * `session_id` and `model` of the request's `x-codex-turn-metadata` `_meta`,
  * which Codex sends on each tool call. Each part is trimmed, and one that is
@@ -469,7 +469,7 @@ export const layerMcp = <E, R>(options: {
 }) =>
   Layer.mergeAll(
     McpServer.layerHttp({
-      name: "things",
+      name: "rotta",
       version: options.version,
       instructions: options.instructions(),
       path: "/mcp",

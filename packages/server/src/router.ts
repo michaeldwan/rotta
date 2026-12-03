@@ -1,4 +1,4 @@
-// The HTTP app: `/mcp`, serving the project the request's `X-Things-Project`
+// The HTTP app: `/mcp`, serving the project the request's `X-Rotta-Project`
 // header names, by its own name when the header names one of its aliases (a
 // request naming none gets a server offering only `prime`),
 // `/_/version`, `/_/status` (the version and the backups of each project and
@@ -12,7 +12,7 @@ import {
   type Meta,
   type ProjectActivity,
   ServerStatus,
-} from "@things/core/dashboard";
+} from "@rotta/core/dashboard";
 import { Cause, Duration, Effect, Layer, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Backups } from "./Backups.ts";
@@ -71,7 +71,7 @@ export interface AppOptions {
  * The server's routes as a router layer. Each project's MCP server is built on
  * the first request naming the project and released once no request has used
  * it for five minutes, so a name nobody uses again, a mistyped
- * THINGS_PROJECT say, doesn't hold one for the life of the server. Claude Code
+ * ROTTA_PROJECT say, doesn't hold one for the life of the server. Claude Code
  * keeps a stream open while connected, which keeps its server, and pi carries
  * on when its server is released between calls. A
  * project need not exist to be named: its server holds no database until the

@@ -1,5 +1,5 @@
 {
-  "name": "@things/dashboard",
+  "name": "@rotta/dashboard",
   "private": true,
   "type": "module",
   "imports": {
@@ -30,7 +30,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82",
     "@effect/vitest": "catalog:",
-    "@things/core": "workspace:*",
+    "@rotta/core": "workspace:*",
     "@types/node": "^26.6.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",

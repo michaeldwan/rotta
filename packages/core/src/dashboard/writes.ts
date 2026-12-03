@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { describeActor } from "../Actor.ts";
 import { Caller } from "../Caller.ts";
-import { ValidationError, type ThingsError } from "../errors.ts";
+import { ValidationError, type RottaError } from "../errors.ts";
 import { allFields, project } from "../fields.ts";
 import type { IdCounter } from "../IdCounter.ts";
 import { recordActor, type ActorId } from "../model/actors.ts";
@@ -68,7 +68,7 @@ export class StatusConflictError extends Schema.TaggedError<StatusConflictError>
 }
 
 /** How a dashboard write fails: a core refusal, an ambiguous id prefix, or a lost race. */
-export type WriteError = ThingsError | AmbiguousPrefixError | StatusConflictError;
+export type WriteError = RottaError | AmbiguousPrefixError | StatusConflictError;
 
 /** What a dashboard write runs on. */
 export type WriteServices = SqlClient | IdCounter | Caller;

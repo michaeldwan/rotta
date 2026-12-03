@@ -62,10 +62,10 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(supports-color@10.2.2)(zod@4.4.3)
-      '@things/core':
+      '@rotta/core':
         specifier: workspace:*
         version: link:../core
-      '@things/server':
+      '@rotta/server':
         specifier: workspace:*
         version: link:../server
       effect:
@@ -131,7 +131,7 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(vitest@5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
-      '@things/core':
+      '@rotta/core':
         specifier: workspace:*
         version: link:../core
       '@types/node':
@@ -149,7 +149,7 @@ importers:
 
   packages/server:
     dependencies:
-      '@things/core':
+      '@rotta/core':
         specifier: workspace:*
         version: link:../core
       effect:
@@ -183,13 +183,13 @@ importers:
       '@effect/sql-sqlite-do':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)
-      '@things/core':
+      '@rotta/core':
         specifier: workspace:*
         version: link:../core
-      '@things/dashboard':
+      '@rotta/dashboard':
         specifier: workspace:*
         version: link:../dashboard
-      '@things/server':
+      '@rotta/server':
         specifier: workspace:*
         version: link:../server
       cf:
@@ -241,7 +241,7 @@ importers:
       '@effect/sql-sqlite-do':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)
-      '@things/core':
+      '@rotta/core':
         specifier: workspace:*
         version: link:../../packages/core
       effect:

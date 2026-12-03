@@ -1,8 +1,8 @@
-# things -- agent instructions
+# rotta -- agent instructions
 
 ## What this is
 
-How to work in this codebase. How to use `things` comes from the MCP server's
+How to work in this codebase. How to use `rotta` comes from the MCP server's
 instructions and its `prime` tool. See `README.md` for the product thesis,
 `docs/how-it-works.md` for the model and cycle, and `docs/architecture.md` for the
 implementation.
@@ -43,13 +43,13 @@ project's backlog is the `things` project on the hosted server. Read task specs
 with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
-The CLI is `things push` and `things pull`, run from a checkout with
-`bin/things-dev`. They copy a whole project between a Worker and a local store
+The CLI is `rotta push` and `rotta pull`, run from a checkout with
+`bin/rotta-dev`. They copy a whole project between a Worker and a local store
 directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
 paths. `directory.db` holds the store's users, projects and aliases; its
 backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
-hosted rows a `things push --replace` replaced.
+hosted rows a `rotta push --replace` replaced.
 
 Without `--dir`, the store is the checkout's `storage/dev`
 (`packages/cli/src/environment.ts`); under vitest there is none. Opening an
@@ -64,7 +64,7 @@ and skipping absent agents without changing their integration files, and
 bounded task can forbid these actions on `main` too -- follow its boundaries.
 
 **Deploy from the separate deployment repo.** Follow the
-[Cloudflare setup skill](skills/things-cloudflare-setup/SKILL.md) and
+[Cloudflare setup skill](skills/rotta-cloudflare-setup/SKILL.md) and
 [deployment guide](docs/cloudflare.md). Get the human's approval before
 each Cloudflare account change, including deployment, Access and binding
 changes, and deletion. Confirm the account, Worker, hostname and affected
@@ -73,7 +73,7 @@ from the deployment repo to check the linked build. A hosted restore writes
 real data. Get approval for the target project and backup key before calling
 `BackupAdmin`.
 
-**`things push` and `things pull` write a real project.** A push creates a
+**`rotta push` and `rotta pull` write a real project.** A push creates a
 project on the server it names, or with `--replace` replaces one. A pull
 creates a local project, or with `--replace` replaces one's rows. Neither
 command runs against a deployed server without the human's go.
@@ -88,7 +88,7 @@ generated data. No account, backup or hosted data is involved.
 **Editing `packages/dashboard/src`? Use `mise run web-dev`.** It serves the
 Worker on port 8787, as `mise run worker-dev` does, and Vite HMR on
 `127.0.0.1:5173` in front of it, with the Worker's output in
-`packages/worker/.wrangler/things-dev-server.log`. Ctrl-C stops both. `--port`
+`packages/worker/.wrangler/rotta-dev-server.log`. Ctrl-C stops both. `--port`
 after `--` picks another Worker port. One run at a time serves a checkout's
 state: a second `web-dev`, `worker-dev` or `data:reset` refuses while the first
 is alive. A Worker or Vite a killed run left behind is stopped and replaced,
@@ -98,9 +98,9 @@ open page live, over the Vite proxy's WebSocket.
 
 `mise run worker-dev` serves the Worker alone, for MCP sessions. It keeps
 `cf dev`'s state in `packages/worker/.wrangler/state` across restarts. Every
-loopback request is the `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`,
+loopback request is the `ROTTA_DEV_EMAIL` in `packages/worker/.dev.vars`,
 which is written with `dev@example.com` when missing. Only an explicit
-`THINGS_DEV_AI=1` in its environment binds Workers AI for summaries, on the
+`ROTTA_DEV_AI=1` in its environment binds Workers AI for summaries, on the
 account `cf` is signed in to; without it, things have no summaries. Cron
 doesn't fire under `cf dev`.
 
@@ -123,14 +123,14 @@ scratch store:
 
 ```sh
 scratch="$(mktemp -d)"
-bin/things-dev pull things https://<hosted things> --dir "$scratch"
+bin/rotta-dev pull things https://<hosted rotta server> --dir "$scratch"
 ```
 
 Then, with `worker-dev` or `web-dev` running, push it over the generated
 `things`:
 
 ```sh
-bin/things-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace
+bin/rotta-dev push things http://127.0.0.1:8787 --dir "$scratch" --replace
 ```
 
 A push is refused when the branch has migrations the copy lacks.
@@ -138,36 +138,37 @@ A push is refused when the branch has migrations the copy lacks.
 
 ## MCP and harnesses
 
-The repo carries no MCP config. `mise.toml` sets `THINGS_PROJECT=things`; the
-Claude Code plugin and pi extension send it as `X-Things-Project` to
-`THINGS_MCP_URL`, which has no default: without it Claude Code reports the
+The repo carries no MCP config. `mise.toml` sets `ROTTA_PROJECT=things`; the
+Claude Code plugin and pi extension send it as `X-Rotta-Project` to
+`ROTTA_MCP_URL`, which has no default: without it Claude Code reports the
 server's missing variable, pi registers nothing, and `scripts/install-codex`
-refuses. Without `THINGS_PROJECT`, they and the Codex helper fall back to the repo's `things.project` git config, then the
-`origin` repository name -- `things` here (`docs/connect-agents.md`, "Choose
-a project"). No header means only `prime`; a pi session without a project
-registers no things integration. If tools are missing, check
+refuses. Without `ROTTA_PROJECT`, they and the Codex helper fall back to the repo's `rotta.project` git config, then the
+`origin` repository name (`docs/connect-agents.md`, "Choose a project"). This
+repo sets the project explicitly because its backlog keeps the name `things`.
+No header means only `prime`; a pi session without a project registers no
+rotta integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
 commands. The CLI has none.
 
-Claude Code tools are `mcp__plugin_things_things__*`; pi tools are
-`mcp__things__*`. `/things:plan`, `/things:execute` and `/things:triage` in
-Claude Code, and `/things-plan`, `/things-execute` and `/things-triage` in pi,
+Claude Code tools are `mcp__plugin_rotta_rotta__*`; pi tools are
+`mcp__rotta__*`. `/rotta:plan`, `/rotta:execute` and `/rotta:triage` in
+Claude Code, and `/rotta-plan`, `/rotta-execute` and `/rotta-triage` in pi,
 load procedures through MCP `prime`. The server also exposes `planning`,
 `execute` and `triage` MCP prompts. `.claude/settings.json` denies Bash calls
-to a `things` command on PATH; don't reach around that restriction.
+to a `rotta` command on PATH; don't reach around that restriction.
 
 A test session must explicitly use a dev MCP URL, such as `worker-dev`'s. From
 this worktree:
 
 ```sh
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   claude --plugin-dir harness/claude-code
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   pi -e ./harness/pi
-codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
+codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
 ```
 
-Without the URL override, Claude Code and pi use the `THINGS_MCP_URL` in your
+Without the URL override, Claude Code and pi use the `ROTTA_MCP_URL` in your
 environment, which is the hosted server's. Codex reads neither variable when
 it runs: without `-c` it uses the URL `scripts/install-codex` wrote, also the
 hosted server's, whatever the shell exports, and it finds the project from
@@ -175,7 +176,7 @@ git. Limit shell tools when testing agents.
 Check for extra MCP configurations pointing at the hosted server. `--strict-mcp-config`
 isn't a substitute -- it also drops Claude Code's plugin server. The worktree
 pi extension claims registration before an installed copy; only one registers.
-For delegated pi tests, verify that each worker loads the Things extension and
+For delegated pi tests, verify that each worker loads the rotta extension and
 uses the dev MCP URL.
 
 ## Project structure
@@ -184,15 +185,15 @@ uses the dev MCP URL.
   schemas, the model, migrations and derived SQL views. Host services provide
   `SqlClient`, `Clock`, `IdCounter`, `Caller` and configuration where needed.
   `src/snapshot.ts` reads a project's rows and loads them into another
-  database, for `things push`, `things pull` and the Worker's export and
+  database, for `rotta push`, `rotta pull` and the Worker's export and
   import.
 - `packages/server/` -- runtime-agnostic HTTP router, MCP tool registration,
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
   they use, on `node:sqlite` through `@effect/sql-sqlite-node`.
-- `packages/dashboard/` (`@things/dashboard`) -- the dashboard, on Effect UI.
-  Its build writes `dist/assets.js`, the `@things/dashboard/assets` module of
+- `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
+  Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of
   the built files, which the Worker bundles. Its README describes the app and its tests, and how the
   Effect UI snapshot is pinned and moved.
 - `prime/` -- the single source of MCP instructions and procedures, including
@@ -203,16 +204,16 @@ uses the dev MCP URL.
   `.agents/plugins/marketplace.json` makes the repo root its marketplace.
 - `tests/mcp/` -- black-box HTTP/MCP suite against the Worker under `cf dev`,
   on fresh local state per file.
-- `packages/worker/` (`@things/worker`) -- the Cloudflare host. It exports
-  `createWorker`, the Access middleware and `thingsWorker` for a separate
+- `packages/worker/` (`@rotta/worker`) -- the Cloudflare host. It exports
+  `createWorker`, the Access middleware and `rottaWorker` for a separate
   deployment repo to link. See `examples/cloudflare/`. The Worker uses the
   identity verified by Access, one SQLite Durable Object per project, and a
   Directory object running the core directory. `GET /_/export` and
   `POST /_/import` copy a whole project. Nightly snapshots go to private R2
   and the `BackupAdmin` service entrypoint restores projects.
   `mise run worker-dev` runs the package's local config with identity from
-  `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`. It applies only on
-  loopback. Only explicit `THINGS_DEV_AI=1` in worker-dev enables account-backed
+  `ROTTA_DEV_EMAIL` in `packages/worker/.dev.vars`. It applies only on
+  loopback. Only explicit `ROTTA_DEV_AI=1` in worker-dev enables account-backed
   AI. Scratch and test wrappers keep all bindings local.
   `scripts/dev.ts` runs the dev loop's tasks and `scripts/devData.ts` writes
   its generated data.
@@ -226,7 +227,7 @@ or model. Add MCP wiring coverage in `tests/mcp/` when the tool surface changes,
 and CLI process coverage in `packages/cli/test/` for push or pull. A case that
 edits a project's or the directory's storage directly runs in
 `packages/worker/test/`, through `runInDurableObject` or `onDirectory`.
-Shared core cases run on Node SQLite and workerd; use `@things/core/testing` for
+Shared core cases run on Node SQLite and workerd; use `@rotta/core/testing` for
 the common frontier fixture. IDs are opaque results in integration tests --
 pass them back rather than pinning their format. Don't snapshot error prose or
 whole tool outputs.
@@ -259,6 +260,7 @@ it at this repo's docs.
 
 ## Dogfooding
 
-When things or a bundled skill causes friction, fix it or file it in things.
+When rotta or a bundled skill causes friction, fix it or file it in this
+repo's backlog.
 Don't patch tool behavior through harness memory or per-machine agent rules.
 Memory is for genuine local facts, not workarounds that other agents won't see.

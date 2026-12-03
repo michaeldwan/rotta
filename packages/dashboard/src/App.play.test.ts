@@ -126,7 +126,7 @@ it.layer(at_("/"), { buildPerTest: true })("App as a Play on the projects page",
   it.effect("lists the store's projects, each linking to its page", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, props);
-      assert.strictEqual(play.root.head().title, "Projects · things");
+      assert.strictEqual(play.root.head().title, "Projects · rotta");
       yield* play
         .expect(HtmlLocator.role("link", { name: /^things/ }))
         .toHaveAttribute("href", "/things");

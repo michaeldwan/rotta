@@ -13,8 +13,8 @@ import {
   saveSummary,
   summarySource,
   type ThingId,
-} from "@things/core";
-import { projectActivity } from "@things/core/dashboard";
+} from "@rotta/core";
+import { projectActivity } from "@rotta/core/dashboard";
 import {
   expectedFrontier,
   expectedProjectCounts,
@@ -25,7 +25,7 @@ import {
   readFrontier,
   readListedFrontier,
   seedFrontierFixture,
-} from "@things/core/testing";
+} from "@rotta/core/testing";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect, Layer } from "effect";

@@ -19,7 +19,7 @@ export class DatabaseTooNewError extends Data.TaggedError("DatabaseTooNewError")
   readonly latest: number;
 }> {
   override get message() {
-    return `database has migration ${this.recorded}, newer than this build's latest migration ${this.latest}: open it with a newer build of things`;
+    return `database has migration ${this.recorded}, newer than this build's latest migration ${this.latest}: open it with a newer build of rotta`;
   }
 }
 
@@ -29,7 +29,7 @@ export type MigrationKey = readonly [id: number, name: string];
 /**
  * The database records a migration, at or below this build's latest, that
  * this build doesn't have: no migration with its id, or one with its id and
- * another name. Another build of things migrated it (another branch's
+ * another name. Another build of rotta migrated it (another branch's
  * migration, or one this build dropped). `migrate` refuses it rather than run
  * this build's later migrations on a schema they weren't written for.
  */
@@ -41,7 +41,7 @@ export class UnknownMigrationError extends Data.TaggedError("UnknownMigrationErr
 }> {
   override get message() {
     const list = this.unknown.map(([id, name]) => `${id} (${name})`).join(", ");
-    return `database has ${this.unknown.length === 1 ? "migration" : "migrations"} ${list}, which this build of things doesn't have (its latest migration is ${this.latest}): another build of things migrated it; open it with that build`;
+    return `database has ${this.unknown.length === 1 ? "migration" : "migrations"} ${list}, which this build of rotta doesn't have (its latest migration is ${this.latest}): another build of rotta migrated it; open it with that build`;
   }
 }
 

@@ -1,4 +1,4 @@
-import { Directory } from "@things/core";
+import { Directory } from "@rotta/core";
 import { describe, expect, it } from "vitest";
 import { listed, mcp, onDirectory, request, tool, toolResult } from "./helpers.ts";
 

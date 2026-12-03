@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Directory, IdCounter, migrate, migrations, UnknownMigrationError } from "@things/core";
+import { Directory, IdCounter, migrate, migrations, UnknownMigrationError } from "@rotta/core";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +15,7 @@ import {
 } from "../src/ProjectDatabase.ts";
 
 const tempDir = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), "things-db-"))),
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-db-"))),
   (dir) => Effect.sync(() => rmSync(dir, { recursive: true })),
 );
 

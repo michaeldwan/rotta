@@ -1,6 +1,6 @@
 // Generated dev data: writes projects through MCP, as agents would, into a
 // local Worker under `cf dev`, which signs every loopback request in as its
-// THINGS_DEV_EMAIL. The same seed and size write the same things, comments,
+// ROTTA_DEV_EMAIL. The same seed and size write the same things, comments,
 // edges and goal verdicts in the same order, so their ids match from run to
 // run; only timestamps and claim tokens differ.
 //
@@ -56,10 +56,10 @@ export const client = (base: string, project: string, agent: Agent) => {
         "mcp-protocol-version": protocolVersion,
         "mcp-method": "tools/call",
         "mcp-name": name,
-        "x-things-project": project,
-        ...(agent.model === undefined ? {} : { "x-things-model": agent.model }),
-        ...(agent.host === undefined ? {} : { "x-things-host": agent.host }),
-        ...(agent.session === undefined ? {} : { "x-things-session": agent.session }),
+        "x-rotta-project": project,
+        ...(agent.model === undefined ? {} : { "x-rotta-model": agent.model }),
+        ...(agent.host === undefined ? {} : { "x-rotta-host": agent.host }),
+        ...(agent.session === undefined ? {} : { "x-rotta-session": agent.session }),
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -79,7 +79,7 @@ export const client = (base: string, project: string, agent: Agent) => {
     const text = await response.text();
     if (response.status === 401) {
       throw new Error(
-        `${base} answered 401: the Worker signs loopback requests in only with THINGS_DEV_EMAIL set in packages/worker/.dev.vars`,
+        `${base} answered 401: the Worker signs loopback requests in only with ROTTA_DEV_EMAIL set in packages/worker/.dev.vars`,
       );
     }
     if (!response.ok) throw new Error(`${project} ${name}: HTTP ${response.status}: ${text}`);

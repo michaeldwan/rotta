@@ -1,7 +1,7 @@
 // Hosted summaries: the Workers AI generator, and the Project object's alarm
 // that runs it after a write. AI is a stand-in here (test/aiStub.js) that
 // answers "Summary of <title>" and returns no reply for a title with "[fail]".
-import { SummaryGenerator, summaryPrompt } from "@things/core";
+import { SummaryGenerator, summaryPrompt } from "@rotta/core";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";

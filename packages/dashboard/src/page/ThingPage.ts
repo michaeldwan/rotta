@@ -16,7 +16,7 @@ import {
 } from "#components/Thing";
 import { actorLongName, actorName, actorTitle } from "#domain/Actor";
 import type { Thing } from "#domain/Api";
-import type { Comment, Goal } from "@things/core/dashboard/schema";
+import type { Comment, Goal } from "@rotta/core/dashboard/schema";
 import { heldFor, timeAgo } from "#domain/Time";
 import {
   indexThings,
@@ -667,7 +667,7 @@ const Bar = (h: H, ctx: Context, thing: Thing, bar: ActionBar) => {
           ...Reasons(h, ctx, bar.reasons),
           " Nothing under a plan can start until it has approved goals. Plan it with an agent:",
         ],
-        [CommandToCopy(h, `/things:plan T${thing.id}`)],
+        [CommandToCopy(h, `/rotta:plan T${thing.id}`)],
       );
     case "Ready":
       return bar.built
@@ -682,12 +682,12 @@ const Bar = (h: H, ctx: Context, thing: Thing, bar: ActionBar) => {
                     : `${bar.goals} goals still need their checks run`
               }. Hand it to an agent:`,
             ],
-            [CommandToCopy(h, `/things:execute T${thing.id}`)],
+            [CommandToCopy(h, `/rotta:execute T${thing.id}`)],
           )
         : frame(
             ["Ready"],
             ["Nothing blocks it. Hand it to an agent:"],
-            [CommandToCopy(h, `/things:execute T${thing.id}`)],
+            [CommandToCopy(h, `/rotta:execute T${thing.id}`)],
           );
     case "Note":
       return frame(

@@ -46,8 +46,8 @@ export const ProjectsPageNoDeps = Html.component({
     return h.main.class("ppage").children(
       h.div.class("pin").children(
         h.header.children(
-          h.span.class("mark").attr("aria-hidden", "true").children("t"),
-          h.b("things"),
+          h.span.class("mark").attr("aria-hidden", "true").children("r"),
+          h.b("rotta"),
           h.span.class("srv").children(host),
           h.span.class("sp"),
           from !== null &&

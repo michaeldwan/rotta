@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { indexThings } from "#domain/Thing";
-import type { Goal } from "@things/core/dashboard/schema";
+import type { Goal } from "@rotta/core/dashboard/schema";
 import { actionBarFor, confirmText, reviewText } from "./actionBar.ts";
 import { at, row } from "./fixtures.ts";
 

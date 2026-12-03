@@ -10,7 +10,7 @@
 //   POST /_/import                 {project, snapshot, replace?}: makes a
 //                                  project's rows a snapshot's, creating the
 //                                  project when it's new
-//   /mcp                           the project X-Things-Project names, or with
+//   /mcp                           the project X-Rotta-Project names, or with
 //                                  none, the server that offers only `prime`
 //   /<project>/…                   that project's dashboard and API, with
 //                                  /<project>/-/api/changes the WebSocket
@@ -21,7 +21,7 @@
 //
 // Export and import copy a whole project, never merging: every project row
 // (things, edges, comments, goals, stamps, actors, claims, summaries and the
-// id counter), ids kept. A `Snapshot` (@things/core) is
+// id counter), ids kept. A `Snapshot` (@rotta/core) is
 //
 //   {migrations: [[id, name], …],
 //    sequences: [[<table>, <highest id handed out>], …],
@@ -66,12 +66,8 @@
 //                          or the request's Content-Length says its body
 //                          is over `importBodyLimit`, and it isn't read
 // Nothing is written when an import is refused.
-import { projectNameError, type Snapshot } from "@things/core";
-import {
-  parseDashboardPath,
-  projectHeader,
-  refuseWrite as refuseServerWrite,
-} from "@things/server";
+import { projectNameError, type Snapshot } from "@rotta/core";
+import { parseDashboardPath, projectHeader, refuseWrite as refuseServerWrite } from "@rotta/server";
 import { Effect } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { directory, hostedDirectory, isRefused, refused, type Refused } from "./Directory.ts";
@@ -105,7 +101,7 @@ export const withRequestErrors = async (run: () => Promise<Response>): Promise<R
 
 /**
  * A write from a page on another site, or with a body that isn't JSON:
- * `refuseWrite` from @things/server, the app's own guard, for the routes the
+ * `refuseWrite` from @rotta/server, the app's own guard, for the routes the
  * Worker answers itself.
  */
 const refuseWrite = (request: Request): Response | undefined => {

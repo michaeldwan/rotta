@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { type Snapshot, snapshotState } from "@things/core";
+import { type Snapshot, snapshotState } from "@rotta/core";
 import { Effect } from "effect";
 import { credentials } from "../src/signIn.ts";
 import { paths } from "../src/StoreDirectory.ts";
@@ -207,7 +207,7 @@ const fixture = async () => {
 
 type StandIn = Awaited<ReturnType<typeof standIn>>;
 
-/** `things push scratch-import https://worker.example`, signing in through the stand-in. */
+/** `rotta push scratch-import https://worker.example`, signing in through the stand-in. */
 const push = (dir: string, server: StandIn) =>
   Effect.runPromise(
     pushProject({ dir, project: "scratch-import", server: origin, replace: false, signIn: server }),
@@ -223,7 +223,7 @@ describe("browser sign-in", () => {
       server.requests.find((request) => request.path === "/register-cli")!.body,
     );
     expect(registration).toMatchObject({
-      client_name: "things CLI",
+      client_name: "rotta CLI",
       grant_types: ["authorization_code"],
       token_endpoint_auth_method: "none",
       scope: "things",

@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
-import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@things/core";
+import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@rotta/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
@@ -71,7 +71,7 @@ const layerClient = (filename: string, minimum = minimumSqliteVersion) =>
       const found = version?.version ?? "unknown";
       if (version === undefined || olderThan(found, minimum)) {
         return yield* new DatabaseOpenError({
-          message: `open ${filename}: SQLite ${found} is too old; things needs SQLite ${minimum} or newer`,
+          message: `open ${filename}: SQLite ${found} is too old; rotta needs SQLite ${minimum} or newer`,
         });
       }
       yield* sql`PRAGMA foreign_keys = ON`;
@@ -80,7 +80,7 @@ const layerClient = (filename: string, minimum = minimumSqliteVersion) =>
       const expected = filename === ":memory:" ? "memory" : "wal";
       if (mode !== expected) {
         return yield* new DatabaseOpenError({
-          message: `open ${filename}: PRAGMA journal_mode = WAL left journal mode ${mode ?? "unknown"}; things needs WAL, which SQLite can't use here (for example on a filesystem without shared memory)`,
+          message: `open ${filename}: PRAGMA journal_mode = WAL left journal mode ${mode ?? "unknown"}; rotta needs WAL, which SQLite can't use here (for example on a filesystem without shared memory)`,
         });
       }
       // Replaces the busy timeout the client sets when it opens.

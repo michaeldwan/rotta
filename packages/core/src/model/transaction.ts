@@ -37,7 +37,7 @@ export class PendingChecks extends Context.Service<
     /** Rows whose title, body or goal outcomes the write touched (their digests). */
     readonly content: Set<ThingId>;
   }
->()("@things/core/PendingChecks") {}
+>()("@rotta/core/PendingChecks") {}
 
 /**
  * What a host runs after each outermost write transaction commits, when it
@@ -47,7 +47,7 @@ export class PendingChecks extends Context.Service<
 export class CommitListener extends Context.Service<
   CommitListener,
   { readonly committed: Effect.Effect<void> }
->()("@things/core/CommitListener") {}
+>()("@rotta/core/CommitListener") {}
 
 /** Queue invariant 1 for a thing whose type or goals this write touched. */
 export const registerGoalTypeCheck = (id: ThingId) =>

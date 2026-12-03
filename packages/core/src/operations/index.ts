@@ -36,7 +36,7 @@ const operation =
     >;
 
 /**
- * One program per tool, keyed by tool name. Each fails with a ThingsError, or
+ * One program per tool, keyed by tool name. Each fails with a RottaError, or
  * a Refused: for show, tree, claim and release when every id was refused, and
  * for apply when an op was. Show, tree, claim and release succeed when some ids
  * worked, listing the rest in `errors`. `prime` is the host's: it renders

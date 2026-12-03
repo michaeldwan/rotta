@@ -1,7 +1,7 @@
-// What the Worker's two Durable Objects share to serve @things/server's app:
+// What the Worker's two Durable Objects share to serve @rotta/server's app:
 // each project's object for its project, and the Directory object for what
 // isn't one project's.
-import { ConfigFile } from "@things/core";
+import { ConfigFile } from "@rotta/core";
 import {
   type AppOptions,
   Identity,
@@ -10,8 +10,8 @@ import {
   PrimeText,
   type Store,
   StoreError,
-} from "@things/server";
-import { files } from "@things/dashboard/assets";
+} from "@rotta/server";
+import { files } from "@rotta/dashboard/assets";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import type { WorkerEnv } from "./env.ts";
@@ -19,7 +19,7 @@ import { primeFiles } from "./prime.generated.ts";
 export { version } from "./prime.generated.ts";
 
 /** The header the Worker names the request's user in. */
-export const userHeader = "x-things-user";
+export const userHeader = "x-rotta-user";
 
 /** A JSON response no cache keeps. */
 export const json = (body: unknown, status = 200) =>
@@ -31,14 +31,14 @@ export const failure = (status: number, code: string, error: string, detail?: un
 
 const decodeConfig = Schema.decodeUnknownSync(Schema.fromJsonString(ConfigFile));
 
-/** The store's config from THINGS_CONFIG; a missing or empty one is `{}`. */
+/** The store's config from ROTTA_CONFIG; a missing or empty one is `{}`. */
 export const readConfig = (env: WorkerEnv) =>
   Effect.try({
-    try: () => decodeConfig(env.THINGS_CONFIG?.trim() || "{}"),
-    catch: (cause) => new StoreError({ message: `parse THINGS_CONFIG: ${String(cause)}`, cause }),
+    try: () => decodeConfig(env.ROTTA_CONFIG?.trim() || "{}"),
+    catch: (cause) => new StoreError({ message: `parse ROTTA_CONFIG: ${String(cause)}`, cause }),
   });
 
-/** A request's user: the one the Worker names in each request it forwards (`X-Things-User`). */
+/** A request's user: the one the Worker names in each request it forwards (`X-Rotta-User`). */
 const layerIdentity = Layer.succeed(
   Identity,
   Identity.of({ user: (request) => Effect.succeed(request.headers[userHeader]) }),

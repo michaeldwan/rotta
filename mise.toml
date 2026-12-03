@@ -2,11 +2,12 @@
 node = "24"
 pnpm = "11.17.0"
 
-# This repo's things project. The Claude Code plugin and the pi extension send
-# it to the things server as the X-Things-Project header; a shell with mise
-# active passes it to both.
+# The project this repo's backlog lives in. Its name, `things`, is the
+# existing backlog project on the hosted server. The Claude Code plugin and the
+# pi extension send it to the rotta server as the X-Rotta-Project header; a
+# shell with mise active passes it to both.
 [env]
-THINGS_PROJECT = "things"
+ROTTA_PROJECT = "things"
 
 [settings]
 
@@ -50,10 +51,10 @@ run = "pnpm install"
 auto = true
 
 [tasks.web-build]
-description = "Build the dashboard (@things/dashboard, vite) into the assets module the Worker serves it from"
+description = "Build the dashboard (@rotta/dashboard, vite) into the assets module the Worker serves it from"
 # Builds packages/dashboard into packages/dashboard/dist/assets.js, the
-# @things/dashboard/assets module: each built file's bytes by its path.
-run = "pnpm --filter @things/dashboard run build"
+# @rotta/dashboard/assets module: each built file's bytes by its path.
+run = "pnpm --filter @rotta/dashboard run build"
 
 [tasks.web-dev]
 description = "The dashboard iteration loop: the Worker under cf dev on port 8787 (worker-dev), generating dev data first into fresh state, with vite in front on port 5173 (HMR on packages/dashboard/src). Ctrl-C stops both. Pass --port <port> after -- for another Worker port. Use this for any work on packages/dashboard/src."
@@ -67,7 +68,7 @@ run = "echo 'worktree ready — mise run web-dev serves the Worker with dev data
 
 [tasks.web-test]
 description = "Run the dashboard's Stories, Scenes and Plays (packages/dashboard, vitest with @effect/vitest)"
-run = "pnpm --filter @things/dashboard run test"
+run = "pnpm --filter @rotta/dashboard run test"
 
 [tasks."test:mcp"]
 description = "Typecheck and run the black-box MCP suite against the Worker under cf dev on fresh local state"
@@ -76,7 +77,7 @@ run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
 description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
-run = "pnpm --filter './packages/*' --filter '!@things/dashboard' --filter '!@things/worker' run test"
+run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@rotta/worker' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -85,16 +86,16 @@ run = "pnpm --dir tests/workerd test"
 [tasks."test:worker"]
 description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on its own vitest 4): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
 depends = ["web-build"]
-run = "pnpm --filter @things/worker run test"
+run = "pnpm --filter @rotta/worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
 description = "Install the linked Cloudflare example outside the workspace and run the MCP suite under cf dev"
 # The example's config builds its dependencies, including the dashboard and
 # embedded prime. Keep this ahead of any task that generates them in CI.
-run = "THINGS_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
+run = "ROTTA_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
 
 [tasks."worker-dev"]
-description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the THINGS_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. THINGS_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."
+description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the ROTTA_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. ROTTA_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."
 depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts worker"
 
@@ -151,7 +152,7 @@ depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts reset"
 
 [tasks.dogfood]
-description = "Install the things integrations for Claude Code, pi and Codex when available on PATH, from the main checkout"
+description = "Install the rotta integrations for Claude Code, pi and Codex when available on PATH, from the main checkout"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

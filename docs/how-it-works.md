@@ -1,6 +1,6 @@
 # How it works
 
-things keeps a project's work as a tree of plans, tasks and notes on a
+rotta keeps a project's work as a tree of plans, tasks and notes on a
 server. Agents read and write it over MCP, and you watch and steer it from the
 dashboard. Everything below follows one piece of work from idea to merge:
 adding an email signup form to a landing page.
@@ -37,7 +37,7 @@ scratch, that might be its own plan under plan 12, with its own goals.
 ### Where a thing stands
 
 Besides its status, every open task and plan has a frontier -- where it stands
-right now. things works it out from the tree on every read.
+right now. rotta works it out from the tree on every read.
 
 - **Ready** means nothing is in the way and an agent can start it.
 - **Blocked** means something is, and the thing says what. It might be waiting
@@ -100,7 +100,7 @@ or evidence, so the dashboard shows the history of each goal.
 ## Context
 
 Agents start every session knowing nothing, so whatever a task needs has to
-be written down somewhere it can reach. In things that's the plan above it.
+be written down somewhere it can reach. In rotta that's the plan above it.
 An agent picking up a task reads the task and then everything above it --
 their bodies, comments and links -- before it writes any code.
 
@@ -137,8 +137,8 @@ Talk the idea through with your agent as long as you like. Nothing gets filed
 until you ask for a plan. If the idea isn't ready to become work, it can stay
 a note.
 
-When it is, run `/things:plan` and say what you want. In pi it's `/things-plan`, and in
-Codex `$things:plan`; the same goes for execute and triage below.
+When it is, run `/rotta:plan` and say what you want. In pi it's `/rotta-plan`, and in
+Codex `$rotta:plan`; the same goes for execute and triage below.
 
 The agent comes back with a whole proposal in one message, built from what
 you've already settled in the conversation:
@@ -188,7 +188,7 @@ Planning ends with the plan's id, and the plan's first tasks are now ready.
 
 ### Execute
 
-Run `/things:execute T12`. You can give it several plans or tasks at once.
+Run `/rotta:execute T12`. You can give it several plans or tasks at once.
 
 Before claiming anything, the agent reads every goal and confirms it'll be
 able to run each verification once the work is done -- that it has the access
@@ -287,7 +287,7 @@ with no parent goes to the inbox, the project's pile of loose ideas.
 When you later plan the work a note describes, the note itself becomes the
 plan or task, keeping its history.
 
-`/things:triage` goes through the backlog with you: what's ready, what's
+`/rotta:triage` goes through the backlog with you: what's ready, what's
 stuck, what's in the inbox, what nobody has touched in two weeks, and what
 looks like a duplicate. It reads each thing before judging it, groups related
 ones, and brings you one group at a time with what it recommends doing. It

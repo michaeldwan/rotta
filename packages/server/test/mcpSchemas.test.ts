@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node";
-import { IdCounter, layerMigrate, tools, type ToolName } from "@things/core";
+import { IdCounter, layerMigrate, tools, type ToolName } from "@rotta/core";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { afterEach, assert, beforeEach, describe, it } from "vitest";
@@ -70,7 +70,7 @@ const request = async (method: string, params: Json, name?: string) => {
     new Request("http://127.0.0.1/mcp", {
       method: "POST",
       headers: {
-        "x-things-project": project,
+        "x-rotta-project": project,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "mcp-protocol-version": "2026-07-28",

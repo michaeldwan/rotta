@@ -7,22 +7,22 @@ import {
   compatibilityDate,
   compatibilityFlags,
   summaryModel,
-  thingsExports,
-  thingsTriggers,
+  rottaExports,
+  rottaTriggers,
 } from "./src/config.ts";
 
 export const localWorkerConfig = (ai = false) => ({
-  name: "things",
+  name: "rotta",
   entrypoint: fileURLToPath(new URL("./src/worker.ts", import.meta.url)),
   compatibilityDate,
   compatibilityFlags,
-  exports: thingsExports(),
+  exports: rottaExports(),
   env: {
     BACKUPS: backupBinding(),
-    THINGS_CONFIG: bindings.text("{}"),
+    ROTTA_CONFIG: bindings.text("{}"),
     ...(ai ? { AI: bindings.ai(), SUMMARY_MODEL: bindings.text(summaryModel) } : {}),
   },
-  triggers: thingsTriggers(),
+  triggers: rottaTriggers(),
   domains: [],
   workersDev: false,
   previewUrls: false,
@@ -34,5 +34,5 @@ export const localWorkerForMode = (mode: string | undefined, ai = false) => {
 };
 
 export default defineConfig({
-  worker: ({ mode }) => localWorkerForMode(mode, process.env["THINGS_DEV_AI"] === "1"),
+  worker: ({ mode }) => localWorkerForMode(mode, process.env["ROTTA_DEV_AI"] === "1"),
 });

@@ -34,7 +34,7 @@ export class SummaryGenerator extends Context.Service<
     readonly name: string;
     readonly generate: (source: SummarySource) => Effect.Effect<string, SummaryGenerationError>;
   }
->()("@things/core/SummaryGenerator") {}
+>()("@rotta/core/SummaryGenerator") {}
 
 /**
  * The most characters a generated summary may have, well past the few

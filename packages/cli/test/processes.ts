@@ -73,7 +73,7 @@ export interface Spawned {
 }
 
 /**
- * Runs `node` with `args`, without the test runner's `THINGS_*` variables,
+ * Runs `node` with `args`, without the test runner's `ROTTA_*` variables,
  * tracked so it ends with the test.
  */
 export const spawnNode = (
@@ -81,7 +81,7 @@ export const spawnNode = (
   options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
 ): Spawned => {
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("THINGS_")),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("ROTTA_")),
   );
   const child = track(
     spawn(process.execPath, args, {

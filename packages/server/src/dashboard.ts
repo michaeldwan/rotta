@@ -50,7 +50,7 @@
 // <project> is the name as it is, slashes included (`/scratch/demo/-/42`). A
 // project's alias redirects (307) to the same path under the project's own
 // name. A project with no database has no paths: the dashboard creates none. The
-// shapes are the core's (`@things/core/dashboard`), and responses are encoded
+// shapes are the core's (`@rotta/core/dashboard`), and responses are encoded
 // strictly: a field the schema doesn't name fails the response rather than
 // being dropped.
 //
@@ -61,9 +61,9 @@
 // failure answers ApiError, `{error, code, detail?}`, with the HTTP status the
 // code implies; a refusal from the core carries the code and message its MCP
 // tool gives.
-import { Caller, type IdCounter } from "@things/core";
+import { Caller, type IdCounter } from "@rotta/core";
 import type { SqlClient } from "effect/sql/SqlClient";
-import * as Dashboard from "@things/core/dashboard";
+import * as Dashboard from "@rotta/core/dashboard";
 import { Cause, Context, Duration, Effect, Layer, Option, RcMap, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Mime } from "effect/http";
 import { errorResponse } from "./guard.ts";
@@ -73,7 +73,7 @@ import { Store } from "./Store.ts";
 
 /**
  * The SPA's build, which the host provides: the Worker serves
- * `@things/dashboard/assets`. Without it the API still serves and the
+ * `@rotta/dashboard/assets`. Without it the API still serves and the
  * pages answer 503.
  */
 export class DashboardAssets extends Context.Service<
@@ -82,7 +82,7 @@ export class DashboardAssets extends Context.Service<
     /** A file of the build by its path in it (`index.html`, `_/assets/index-….js`), if there is one. */
     readonly read: (path: string) => Effect.Effect<Option.Option<Uint8Array>>;
   }
->()("@things/server/DashboardAssets") {}
+>()("@rotta/server/DashboardAssets") {}
 
 /** `DashboardAssets` over a build's files, each one's bytes by its path in the build. */
 export const layerDashboardAssets = (files: ReadonlyMap<string, Uint8Array>) =>

@@ -24,11 +24,11 @@ export const buildHost = async (): Promise<void> => {
   // also refuses a second build of the same project while one runs, unless
   // told to bypass that lock; each build writes the assets module through a
   // rename, so a concurrent one never reads half of it.
-  const site = await mkdtemp(join(tmpdir(), "things-worker-dashboard-"));
+  const site = await mkdtemp(join(tmpdir(), "rotta-worker-dashboard-"));
   try {
     await run("pnpm", [
       "--filter",
-      "@things/dashboard",
+      "@rotta/dashboard",
       "run",
       "build",
       "--outDir",

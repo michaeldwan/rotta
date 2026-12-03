@@ -1,8 +1,8 @@
-// How each harness finds a session's things project, against one table of
+// How each harness finds a session's rotta project, against one table of
 // cases: the Claude Code and Codex headers helpers, and pi's lookup. Each case
 // builds temporary git repositories under a git config of its own. The rule:
-// THINGS_PROJECT where the harness passes it (Claude Code and pi; Codex runs
-// its helper without it), else the repository's `things.project` git config,
+// ROTTA_PROJECT where the harness passes it (Claude Code and pi; Codex runs
+// its helper without it), else the repository's `rotta.project` git config,
 // else the repository name from the `origin` remote's URL, else no project. A
 // name the server would refuse as a project name is no project.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
@@ -15,11 +15,11 @@ import { tempDir as makeTempDir } from "./processes.ts";
 
 const harness = fileURLToPath(new URL("../../../harness/", import.meta.url));
 
-const tempDir = () => makeTempDir("things-project-");
+const tempDir = () => makeTempDir("rotta-project-");
 
 /**
- * An environment without the test runner's THINGS_* (mise sets
- * THINGS_PROJECT), GIT_* and CLAUDE_* variables, with a git config apart from
+ * An environment without the test runner's ROTTA_* (mise sets
+ * ROTTA_PROJECT), GIT_* and CLAUDE_* variables, with a git config apart from
  * the user's and a Claude Code config directory with no session files.
  */
 const environment = async (): Promise<Record<string, string>> => {
@@ -32,7 +32,7 @@ const environment = async (): Promise<Record<string, string>> => {
   );
   const inherited = Object.entries(process.env).filter(
     (entry): entry is [string, string] =>
-      entry[1] !== undefined && !/^(THINGS_|GIT_|CLAUDE_)/.test(entry[0]),
+      entry[1] !== undefined && !/^(ROTTA_|GIT_|CLAUDE_)/.test(entry[0]),
   );
   return {
     ...Object.fromEntries(inherited),
@@ -51,13 +51,13 @@ const fixtures = (env: Record<string, string>) => {
   return {
     /** A directory outside any repository. */
     directory: tempDir,
-    /** A repository with one commit, its `origin` at `origin` and `things.project` set to `config`. */
+    /** A repository with one commit, its `origin` at `origin` and `rotta.project` set to `config`. */
     repository: async (options: { readonly origin?: string; readonly config?: string } = {}) => {
       const dir = await tempDir();
       git(dir, "init", "--quiet");
       git(dir, "commit", "--quiet", "--allow-empty", "-m", "one");
       if (options.origin) git(dir, "remote", "add", "origin", options.origin);
-      if (options.config) git(dir, "config", "things.project", options.config);
+      if (options.config) git(dir, "config", "rotta.project", options.config);
       return dir;
     },
     /** A linked worktree of the repository `repo`, in a directory of its own. */
@@ -75,8 +75,8 @@ interface Case {
   readonly name: string;
   /** Makes the session's directory. */
   readonly session: (make: Fixtures) => Promise<string>;
-  /** THINGS_PROJECT, for the harnesses that pass it to the integration. */
-  readonly thingsProject?: string;
+  /** ROTTA_PROJECT, for the harnesses that pass it to the integration. */
+  readonly rottaProject?: string;
   /** The project found, or undefined for none. */
   readonly project: string | undefined;
 }
@@ -86,94 +86,94 @@ const origin = (url: string) => (make: Fixtures) => make.repository({ origin: ur
 const cases: ReadonlyArray<Case> = [
   {
     name: "an SSH origin with .git",
-    session: origin("git@github.com:michaeldwan/things.git"),
-    project: "things",
+    session: origin("git@github.com:michaeldwan/rotta.git"),
+    project: "rotta",
   },
   {
     name: "an SSH origin without .git",
-    session: origin("git@github.com:michaeldwan/things"),
-    project: "things",
+    session: origin("git@github.com:michaeldwan/rotta"),
+    project: "rotta",
   },
   {
     name: "an SSH origin with a trailing slash",
-    session: origin("git@github.com:michaeldwan/things/"),
-    project: "things",
+    session: origin("git@github.com:michaeldwan/rotta/"),
+    project: "rotta",
   },
   {
     name: "an SSH origin with .git and a trailing slash",
-    session: origin("git@github.com:michaeldwan/things.git/"),
-    project: "things",
+    session: origin("git@github.com:michaeldwan/rotta.git/"),
+    project: "rotta",
   },
   {
     name: "an HTTPS origin with .git",
-    session: origin("https://github.com/michaeldwan/things.git"),
-    project: "things",
+    session: origin("https://github.com/michaeldwan/rotta.git"),
+    project: "rotta",
   },
   {
     name: "an HTTPS origin without .git",
-    session: origin("https://github.com/michaeldwan/things"),
-    project: "things",
+    session: origin("https://github.com/michaeldwan/rotta"),
+    project: "rotta",
   },
   {
     name: "an HTTPS origin with a trailing slash",
-    session: origin("https://github.com/michaeldwan/things/"),
-    project: "things",
+    session: origin("https://github.com/michaeldwan/rotta/"),
+    project: "rotta",
   },
   {
     name: "an HTTPS origin with .git and trailing slashes",
-    session: origin("https://github.com/michaeldwan/things.git//"),
-    project: "things",
+    session: origin("https://github.com/michaeldwan/rotta.git//"),
+    project: "rotta",
   },
   {
     name: "a subdirectory of a repository with an origin",
     session: async (make) => {
-      const dir = join(await make.repository({ origin: "git@github.com:me/things.git" }), "src");
+      const dir = join(await make.repository({ origin: "git@github.com:me/rotta.git" }), "src");
       await mkdir(dir);
       return dir;
     },
-    project: "things",
+    project: "rotta",
   },
   {
-    name: "things.project overriding origin",
-    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
+    name: "rotta.project overriding origin",
+    session: (make) => make.repository({ origin: "git@github.com:me/rotta.git", config: "fizz" }),
     project: "fizz",
   },
   {
-    name: "things.project without an origin",
+    name: "rotta.project without an origin",
     session: (make) => make.repository({ config: "fizz" }),
     project: "fizz",
   },
   {
     name: "a worktree of a repository with an origin",
     session: async (make) =>
-      make.worktree(await make.repository({ origin: "git@github.com:me/things.git" })),
-    project: "things",
+      make.worktree(await make.repository({ origin: "git@github.com:me/rotta.git" })),
+    project: "rotta",
   },
   {
-    name: "a worktree of a repository with things.project",
+    name: "a worktree of a repository with rotta.project",
     session: async (make) =>
       make.worktree(
-        await make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
+        await make.repository({ origin: "git@github.com:me/rotta.git", config: "fizz" }),
       ),
     project: "fizz",
   },
   {
-    name: "a repository with neither things.project nor an origin",
+    name: "a repository with neither rotta.project nor an origin",
     session: (make) => make.repository(),
     project: undefined,
   },
   {
-    name: "a things.project of several segments",
+    name: "a rotta.project of several segments",
     session: (make) => make.repository({ config: "scratch/demo" }),
     project: "scratch/demo",
   },
   {
-    name: "a non-ASCII things.project",
-    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "café" }),
+    name: "a non-ASCII rotta.project",
+    session: (make) => make.repository({ origin: "git@github.com:me/rotta.git", config: "café" }),
     project: undefined,
   },
   {
-    name: "a things.project with a reserved segment",
+    name: "a rotta.project with a reserved segment",
     session: (make) => make.repository({ config: "scratch/_" }),
     project: undefined,
   },
@@ -193,42 +193,42 @@ const cases: ReadonlyArray<Case> = [
     project: undefined,
   },
   {
-    name: "THINGS_PROJECT overriding things.project and origin",
-    session: (make) => make.repository({ origin: "git@github.com:me/things.git", config: "fizz" }),
-    thingsProject: "buzz",
+    name: "ROTTA_PROJECT overriding rotta.project and origin",
+    session: (make) => make.repository({ origin: "git@github.com:me/rotta.git", config: "fizz" }),
+    rottaProject: "buzz",
     project: "buzz",
   },
   {
-    name: "THINGS_PROJECT outside any repository",
+    name: "ROTTA_PROJECT outside any repository",
     session: (make) => make.directory(),
-    thingsProject: "buzz",
+    rottaProject: "buzz",
     project: "buzz",
   },
   {
-    name: "a non-ASCII THINGS_PROJECT",
+    name: "a non-ASCII ROTTA_PROJECT",
     session: (make) => make.directory(),
-    thingsProject: "café",
+    rottaProject: "café",
     project: undefined,
   },
   {
-    name: "a THINGS_PROJECT with an empty segment",
+    name: "a ROTTA_PROJECT with an empty segment",
     session: (make) => make.directory(),
-    thingsProject: "scratch//demo",
+    rottaProject: "scratch//demo",
     project: undefined,
   },
 ];
 
-/** The X-Things-Project header in a helper's output, or undefined without one. */
+/** The X-Rotta-Project header in a helper's output, or undefined without one. */
 const projectHeader = (result: SpawnSyncReturns<string>) => {
   assert.strictEqual(result.status, 0, result.stderr);
   const headers = JSON.parse(result.stdout) as Record<string, string>;
-  return headers["X-Things-Project"];
+  return headers["X-Rotta-Project"];
 };
 
 interface Harness {
   readonly name: string;
-  /** Whether the harness passes THINGS_PROJECT to its integration. */
-  readonly passesThingsProject: boolean;
+  /** Whether the harness passes ROTTA_PROJECT to its integration. */
+  readonly passesRottaProject: boolean;
   /** The project found for a session in `dir`. */
   readonly project: (dir: string, env: Record<string, string>) => string | undefined;
 }
@@ -238,7 +238,7 @@ const harnesses: ReadonlyArray<Harness> = [
     // Claude Code runs the helper in the plugin's directory, so the helper reads
     // the session's directory from its parent's: here a node process in it.
     name: "the Claude Code headers helper",
-    passesThingsProject: true,
+    passesRottaProject: true,
     project: (dir, env) =>
       projectHeader(
         spawnSync(
@@ -257,9 +257,9 @@ process.exit(result.status ?? 1);`,
       ),
   },
   {
-    // Codex runs the helper in the session's directory, without THINGS_PROJECT.
+    // Codex runs the helper in the session's directory, without ROTTA_PROJECT.
     name: "the Codex headers helper",
-    passesThingsProject: false,
+    passesRottaProject: false,
     project: (dir, env) =>
       projectHeader(
         spawnSync(join(harness, "codex", "scripts", "project-header"), {
@@ -271,18 +271,18 @@ process.exit(result.status ?? 1);`,
   },
   {
     name: "pi's projectFor",
-    passesThingsProject: true,
+    passesRottaProject: true,
     project: (dir, env) => projectFor(dir, env),
   },
 ];
 
 for (const target of harnesses) {
   describe(target.name, () => {
-    const applicable = cases.filter((c) => target.passesThingsProject || !c.thingsProject);
+    const applicable = cases.filter((c) => target.passesRottaProject || !c.rottaProject);
     it.each(applicable)("$name", async (c) => {
       const env = await environment();
       const dir = await c.session(fixtures(env));
-      const sessionEnv = c.thingsProject ? { ...env, THINGS_PROJECT: c.thingsProject } : env;
+      const sessionEnv = c.rottaProject ? { ...env, ROTTA_PROJECT: c.rottaProject } : env;
       assert.strictEqual(target.project(dir, sessionEnv), c.project);
     });
   });

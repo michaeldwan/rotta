@@ -1,5 +1,5 @@
 {
-  "name": "@things/worker",
+  "name": "@rotta/worker",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,9 +13,9 @@
   },
   "dependencies": {
     "@effect/sql-sqlite-do": "catalog:",
-    "@things/core": "workspace:*",
-    "@things/dashboard": "workspace:*",
-    "@things/server": "workspace:*",
+    "@rotta/core": "workspace:*",
+    "@rotta/dashboard": "workspace:*",
+    "@rotta/server": "workspace:*",
     "cf": "1.0.0-beta.12",
     "effect": "catalog:"
   },

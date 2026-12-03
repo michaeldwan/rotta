@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { describeCause } from "./describeCause.ts";
 
 /**
- * Why a backup was taken: `manual` by `things push` for the rows it sends,
+ * Why a backup was taken: `manual` by `rotta push` for the rows it sends,
  * `periodic` by the local server earlier builds ran, `premigrate`
- * before migrating a database that existed, `prepull` by `things pull
+ * before migrating a database that existed, `prepull` by `rotta pull
  * --replace` before it replaces the project's rows. A `prepull` backup is the
  * only copy of the rows a pull replaced, so retention leaves it alone
  * (`prune`): it lasts until someone deletes it.
