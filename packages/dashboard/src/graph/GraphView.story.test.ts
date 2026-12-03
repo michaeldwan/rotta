@@ -86,7 +86,7 @@ describe("GraphView", () => {
       s.send(M.PannedViewport({ dx: 10, dy: 0 }));
       const view = s.model.view;
       assert.strictEqual(view?.k, 0.8);
-      // R2's centre was in the viewport's centre before the pan.
+      // T2's centre was in the viewport's centre before the pan.
       assert.closeTo((view?.x ?? 0) - 10 + 2112 * 0.8, 500, 1e-9);
       s.send(M.PressedKey({ key: "fit" }));
       assert.strictEqual(s.model.view?.k, 0.238);

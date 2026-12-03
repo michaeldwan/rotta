@@ -73,7 +73,7 @@ describe("ThingPage", () => {
         .toHaveText(/Needs review.*1 of 1 goals achieved, 1 of 1 tasks done.*1 note filed/)
         .click(HtmlLocator.role("button", { name: "Close plan…" }))
         .expect(bar)
-        .toHaveText(/Close R1 as done\?.*Its 1 open note moves to the inbox\./)
+        .toHaveText(/Close T1 as done\?.*Its 1 open note moves to the inbox\./)
         .click(HtmlLocator.role("button", { name: "Keep open" }))
         .expect(bar)
         .toHaveText(/Needs review/)
@@ -98,10 +98,10 @@ describe("ThingPage", () => {
         row(4, { parent_ids: [1] }),
       ]);
       s.expect(bar)
-        .toHaveText(/1 goal to approve.*1 goal is not approved; R4 under it is open\./)
-        .expect(Locator.inside(bar, HtmlLocator.role("link", { name: "R4" })))
+        .toHaveText(/1 goal to approve.*1 goal is not approved; T4 under it is open\./)
+        .expect(Locator.inside(bar, HtmlLocator.role("link", { name: "T4" })))
         .toHaveAttribute("href", "/things/-/4")
-        .click(Locator.inside(bar, HtmlLocator.role("link", { name: "R4" })))
+        .click(Locator.inside(bar, HtmlLocator.role("link", { name: "T4" })))
         .sent(Shell, ShellAction.RequestedOpenThing({ id: 4 }))
         .expect(HtmlLocator.role("button", { name: "Approve it" }))
         .toExist()
@@ -118,11 +118,11 @@ describe("ThingPage", () => {
       });
       const s = yield* page(thing, [row(1, { type: "plan", frontier: "blocked" })]);
       s.expect(bar)
-        .toHaveText(/No goals yet.*\/rotta:plan R1/)
-        .click(HtmlLocator.role("button", { name: "Copy /rotta:plan R1" }))
+        .toHaveText(/No goals yet.*\/rotta:plan T1/)
+        .click(HtmlLocator.role("button", { name: "Copy /rotta:plan T1" }))
         .expectExact(CopyText)
-        .resolve(CopyText, ThingArticleMessage.SucceededCopyText({ what: "/rotta:plan R1" }))
-        .sent(Shell, ShellAction.RequestedToast({ toast: infoToast("Copied /rotta:plan R1") }));
+        .resolve(CopyText, ThingArticleMessage.SucceededCopyText({ what: "/rotta:plan T1" }))
+        .sent(Shell, ShellAction.RequestedToast({ toast: infoToast("Copied /rotta:plan T1") }));
     }),
   );
 
@@ -132,7 +132,7 @@ describe("ThingPage", () => {
       Effect.gen(function* () {
         const task = detail(2, { type: "task" });
         const s = yield* page(task, [row(2)]);
-        s.expect(bar).toHaveText(/Ready.*Nothing blocks it.*\/rotta:execute R2/);
+        s.expect(bar).toHaveText(/Ready.*Nothing blocks it.*\/rotta:execute T2/);
         const plan = detail(1, { goals: [goal(1)] });
         const built = yield* page(plan, [
           row(1, { type: "plan" }),
@@ -203,7 +203,7 @@ describe("ThingPage", () => {
         frontier_reasons: [{ type: "open_blocker", thing_id: 3 }],
       });
       const s = yield* page(blocked, [row(2, { frontier: "blocked" }), row(3)]);
-      s.expect(bar).toHaveText(/Blocked.*R3 must finish first\./);
+      s.expect(bar).toHaveText(/Blocked.*T3 must finish first\./);
       const closed = yield* page(detail(2, { type: "task", status: "done", frontier: "done" }), [
         row(2, { status: "done", frontier: "done" }),
       ]);
@@ -266,14 +266,14 @@ describe("ThingPage", () => {
           .click(HtmlLocator.role("button", { name: /1 closed/ }))
           .expect(outline)
           .toHaveText(/Second.*1 closed.*Old work.*done/)
-          .click(HtmlLocator.role("button", { name: "Expand R5" }))
+          .click(HtmlLocator.role("button", { name: "Expand T5" }))
           .expect(outline)
           .toHaveText(/First.*Inner plan.*Deep work.*Second/)
           .type(search, "deep")
           .expect(Locator.inside(work, HtmlLocator.role("status")))
           .toHaveText("1 match, open first")
           .expect(Locator.inside(outline, Locator.className("path")))
-          .toHaveText(/^in R5 Inner plan$/)
+          .toHaveText(/^in T5 Inner plan$/)
           .expect(Locator.inside(outline, Locator.tag("mark")))
           .toHaveText("Deep")
           .keydown(search, "Escape")
@@ -284,7 +284,7 @@ describe("ThingPage", () => {
 
   it.effect("scene: a thing with no links and nothing under it has neither section", () =>
     Effect.gen(function* () {
-      const s = yield* page(detail(2, { type: "task", body: "See R3 and <id>." }), [
+      const s = yield* page(detail(2, { type: "task", body: "See T3 and <id>." }), [
         row(2),
         row(3),
       ]);
@@ -294,9 +294,9 @@ describe("ThingPage", () => {
         .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: /Open in graph/ }))
         .toBeAbsent()
-        .expect(Locator.text("See R3 and <id>."))
+        .expect(Locator.text("See T3 and <id>."))
         .toExist()
-        .expect(HtmlLocator.role("link", { name: "R3" }))
+        .expect(HtmlLocator.role("link", { name: "T3" }))
         .toHaveAttribute("href", "/things/-/3")
         .fireDocument("keydown", { key: "r" })
         .expectExact(HtmlCommand.Focus)

@@ -97,7 +97,7 @@ it:
 ```
 
 You go back and forth until the goals say what you expect, then approve. The
-plan is filed on the server under an id like `R12`. A fresh agent that never
+plan is filed on the server under an id like `T12`. A fresh agent that never
 saw your conversation reviews it for gaps and verifications that can't run,
 while they're still cheap to fix.
 
@@ -105,7 +105,7 @@ while they're still cheap to fix.
 
 #### Execute
 
-Run `/rotta:execute R12`. The session you ran it in coordinates. Tasks that
+Run `/rotta:execute T12`. The session you ran it in coordinates. Tasks that
 don't depend on each other build in parallel, each by a fresh agent in its own
 git worktree, and the coordinator merges each one into the run's branch as it
 finishes. When the tasks are done it runs the project's checks and then every

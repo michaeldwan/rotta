@@ -104,10 +104,10 @@ describe("reasonsOf", () => {
     );
     assert.deepStrictEqual(reasons.map(reasonText), [
       "2 goals are not approved",
-      "R10 above it has unapproved goals",
-      "R11 above it has no goals",
-      "R3 and R4 under it are open",
-      "R7 must finish first",
+      "T10 above it has unapproved goals",
+      "T11 above it has no goals",
+      "T3 and T4 under it are open",
+      "T7 must finish first",
     ]);
     assert.deepStrictEqual(reasons[1]!.parts[0], { ref: 10 });
   });
@@ -121,7 +121,7 @@ describe("reasonsOf", () => {
         })),
       }),
     );
-    assert.deepStrictEqual(reasons.map(reasonText), ["R1, R2, R3 and 2 more must finish first"]);
+    assert.deepStrictEqual(reasons.map(reasonText), ["T1, T2, T3 and 2 more must finish first"]);
   });
 
   it("joins reasons into a sentence", () => {
@@ -135,7 +135,7 @@ describe("reasonsOf", () => {
         }),
       ),
     );
-    assert.strictEqual(sentence, "It has no goals; R9 must finish first.");
+    assert.strictEqual(sentence, "It has no goals; T9 must finish first.");
   });
 
   it("has none for a closed thing or a note", () => {

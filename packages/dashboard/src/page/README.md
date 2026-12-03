@@ -15,7 +15,7 @@ phone it covers the list while a thing is open (the shell adds `.detail` to
 - **Files**: `actionBar.ts` decides which bar a thing gets; `outline.ts`
   orders and filters the Work outline and groups Links; `markdown.ts` draws
   Markdown with Effect UI's parser (no HTML reaches the page) and turns
-  `R12` and `#12` (and the older `T12`) into links.
+  `T12` and `#12` into links.
 
 ## Reading data
 

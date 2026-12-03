@@ -316,7 +316,7 @@ export const ThingArticle = ArticleDef.make({
     ClickedBack: ($) => $.send(Shell, ShellAction.RequestedCloseThing()),
     ClickedThing: ($, { id }) => $.send(Shell, ShellAction.RequestedOpenThing({ id })),
     ClickedCopyId: ($) =>
-      $.run(CopyText.make({ text: `R${$.props.thingId}`, what: `R${$.props.thingId}` })),
+      $.run(CopyText.make({ text: `T${$.props.thingId}`, what: `T${$.props.thingId}` })),
     ClickedCopyLink: ($) =>
       $.run(
         CopyLink.make({
@@ -443,7 +443,7 @@ export const ThingArticle = ArticleDef.make({
           h.p
             .class("none")
             .attr("role", "alert")
-            .children(`R${h.props.thingId} couldn't be loaded.`),
+            .children(`T${h.props.thingId} couldn't be loaded.`),
         ],
         onSuccess: ({ value: thing }) => {
           const list = AsyncResult.value(h.queries.things);
@@ -481,13 +481,13 @@ const ThingLink = (h: H, ctx: Context, id: number) =>
       { preventDefault: true },
     );
 
-const Ref = (h: H, ctx: Context, id: number, text = `R${id}`) =>
+const Ref = (h: H, ctx: Context, id: number, text = `T${id}`) =>
   ThingLink(h, ctx, id).class("ref").children(text);
 
 const Text = (h: H, ctx: Context, source: string) =>
   MarkdownText(h, source, { exists: ctx.exists, ref: (id, text) => Ref(h, ctx, id, text) });
 
-/** Reasons as one sentence, each reference a link: "2 goals are not approved; R804 under it is open." */
+/** Reasons as one sentence, each reference a link: "2 goals are not approved; T804 under it is open." */
 const Reasons = (h: H, ctx: Context, reasons: ReadonlyArray<Reason>) => {
   const out: Array<View.Input<ThingArticleMessage>> = [];
   reasons.forEach((reason, i) => {
@@ -527,7 +527,7 @@ const Crumbs = (h: H, id: number, thing: Thing | undefined, ctx?: Context) => {
         .class("idc")
         .attr("title", "Copy the id")
         .on("click", Msg.ClickedCopyId())
-        .children(`R${id}`),
+        .children(`T${id}`),
       thing === undefined
         ? null
         : h.span.children(
@@ -619,7 +619,7 @@ const Bar = (h: H, ctx: Context, thing: Thing, bar: ActionBar) => {
       );
     case "ConfirmClose":
       return frame(
-        [`Close R${thing.id} as done?`],
+        [`Close T${thing.id} as done?`],
         [confirmText(bar.openNotes)],
         [
           Button(h, "Keep open", Msg.ClickedKeepOpen()),
@@ -667,7 +667,7 @@ const Bar = (h: H, ctx: Context, thing: Thing, bar: ActionBar) => {
           ...Reasons(h, ctx, bar.reasons),
           " Nothing under a plan can start until it has approved goals. Plan it with an agent:",
         ],
-        [CommandToCopy(h, `/rotta:plan R${thing.id}`)],
+        [CommandToCopy(h, `/rotta:plan T${thing.id}`)],
       );
     case "Ready":
       return bar.built
@@ -682,12 +682,12 @@ const Bar = (h: H, ctx: Context, thing: Thing, bar: ActionBar) => {
                     : `${bar.goals} goals still need their checks run`
               }. Hand it to an agent:`,
             ],
-            [CommandToCopy(h, `/rotta:execute R${thing.id}`)],
+            [CommandToCopy(h, `/rotta:execute T${thing.id}`)],
           )
         : frame(
             ["Ready"],
             ["Nothing blocks it. Hand it to an agent:"],
-            [CommandToCopy(h, `/rotta:execute R${thing.id}`)],
+            [CommandToCopy(h, `/rotta:execute T${thing.id}`)],
           );
     case "Note":
       return frame(
@@ -991,7 +991,7 @@ const RowMeta = (h: H, thing: ListThing) => {
           : state === "blocked"
             ? h.span.class("lbl").children("Blocked")
             : null,
-      h.span.class("mono").children(`R${thing.id}`),
+      h.span.class("mono").children(`T${thing.id}`),
     );
 };
 
@@ -1016,7 +1016,7 @@ const OutlineRow = (
           ? h.button
               .class("car")
               .attr("aria-expanded", `${open}`)
-              .attr("aria-label", `${open ? "Collapse" : "Expand"} R${thing.id}`)
+              .attr("aria-label", `${open ? "Collapse" : "Expand"} T${thing.id}`)
               .on("click", Msg.ToggledOutlineRow({ id: thing.id }))
               .children(Chevron(h, open))
           : h.span,

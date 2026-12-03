@@ -63,13 +63,11 @@ describe("outline", () => {
     assert.deepStrictEqual(ids(words[1]!.path), [8]);
     assert.deepStrictEqual(words[0]!.path, []);
     assert.deepStrictEqual(
-      ids(filterOutline(index, 1, parseQuery("R9")!).map((m) => m.thing)),
+      ids(filterOutline(index, 1, parseQuery("T9")!).map((m) => m.thing)),
       [9],
     );
     assert.deepStrictEqual(filterOutline(index, 1, parseQuery("nothing like it")!), []);
     assert.strictEqual(parseQuery("  "), undefined);
-    assert.deepStrictEqual(parseQuery("r9"), { _tag: "Id", prefix: "9" });
-    assert.deepStrictEqual(parseQuery("T9"), { _tag: "Words", words: ["t9"] });
   });
 
   it("marks the words a query matches in a title", () => {

@@ -83,7 +83,7 @@ describe("ListPane", () => {
   it.effect("Needs you: groups each plan by what to do, and counts exactly its rows", () =>
     Effect.gen(function* () {
       const s = yield* scene("needs-you");
-      // The nested plan under R4 waits on a person too.
+      // The nested plan under T4 waits on a person too.
       s.expect(heading(/^Needs you\s*4$/))
         .toExist()
         .expect(Locator.className("r"))
@@ -122,7 +122,7 @@ describe("ListPane", () => {
           .toHaveText(/1 inside ready/)
           .expect(row(7))
           .toBeAbsent()
-          .click(HtmlLocator.role("button", { name: "Expand R4" }))
+          .click(HtmlLocator.role("button", { name: "Expand T4" }))
           .expect(row(7))
           .toExist()
           .expect(row(5))
@@ -160,7 +160,7 @@ describe("ListPane", () => {
         .expect(row(6))
         .toHaveText(/pi/)
         .expect(row(6))
-        .toHaveText(/in R4 Big plan/);
+        .toHaveText(/in T4 Big plan/);
       const ready = yield* scene("ready");
       ready
         .expect(heading(/^Ready\s*1$/))
@@ -187,8 +187,8 @@ describe("ListPane", () => {
         .click(HtmlLocator.role("button", { name: "all 3" }))
         .expect(HtmlLocator.role("toolbar"))
         .toBeAbsent()
-        .change(HtmlLocator.role("checkbox", { name: "Select R10" }), { checked: true })
-        .change(HtmlLocator.role("checkbox", { name: "Select R11" }), { checked: true })
+        .change(HtmlLocator.role("checkbox", { name: "Select T10" }), { checked: true })
+        .change(HtmlLocator.role("checkbox", { name: "Select T11" }), { checked: true })
         .expect(HtmlLocator.role("toolbar"))
         .toHaveText(/2 selected/)
         .click(HtmlLocator.role("button", { name: "Move under a plan…" }))
@@ -226,7 +226,7 @@ describe("ListPane", () => {
         const s = yield* scene("inbox", things, 9);
         s.resolve(HtmlCommand.ScrollIntoView, { found: true })
           .fireDocument("keydown", { key: " " })
-          .expect(HtmlLocator.role("checkbox", { name: "Select R9" }))
+          .expect(HtmlLocator.role("checkbox", { name: "Select T9" }))
           .toBeChecked()
           .fireDocument("keydown", { key: "m" })
           .sent(

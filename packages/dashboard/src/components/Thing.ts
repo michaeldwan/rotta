@@ -38,9 +38,9 @@ export const InsideCue = <M>(h: Html.H<M>, index: ThingIndex, thing: ListThing) 
     h.span.key(cue.tone).class("cue", cue.tone).children(cue.text),
   );
 
-/** A thing's id as a reference, `R12`, in the mono face. */
+/** A thing's id as a reference, `T12`, in the mono face. */
 export const ThingId = <M>(h: Html.H<M>, id: number) =>
-  h.span.class("mono", "tid").children(`R${id}`);
+  h.span.class("mono", "tid").children(`T${id}`);
 
 /**
  * A reason's words, each reference drawn by `ref`: a link in a row or on the

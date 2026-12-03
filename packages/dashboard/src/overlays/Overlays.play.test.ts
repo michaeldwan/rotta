@@ -139,21 +139,21 @@ it.layer(at_("/things/-/2"), { buildPerTest: true })("the palette", (it) => {
 
       yield* play.type(input, "ship");
       yield* settleSearch;
-      // R2 is open and under R1, the plan being viewed; the others come after.
-      yield* play.expect(Locator.inside(group("Under R1"), option(/^R2 /))).toExist();
-      yield* play.expect(Locator.inside(group("Everywhere else"), option(/^R5 /))).toExist();
+      // T2 is open and under T1, the plan being viewed; the others come after.
+      yield* play.expect(Locator.inside(group("Under T1"), option(/^T2 /))).toExist();
+      yield* play.expect(Locator.inside(group("Everywhere else"), option(/^T5 /))).toExist();
       yield* play
-        .expect(Locator.inside(group("Everywhere else"), option(/^R4 .*, Done$/)))
+        .expect(Locator.inside(group("Everywhere else"), option(/^T4 .*, Done$/)))
         .toExist();
       // Five things match and the server sent three.
       yield* play
         .expect(Locator.text("Showing the first 3 matches. Add words to narrow them."))
         .toExist();
-      yield* play.expect(option(/^R2 /)).toHaveAttribute("aria-selected", "true");
+      yield* play.expect(option(/^T2 /)).toHaveAttribute("aria-selected", "true");
 
       // Down to the next match, and Enter opens it.
       yield* play.keydown(input, "ArrowDown");
-      yield* play.expect(option(/^R5 /)).toHaveAttribute("aria-selected", "true");
+      yield* play.expect(option(/^T5 /)).toHaveAttribute("aria-selected", "true");
       yield* play.expect(input).toHaveAttribute("aria-activedescendant", "palette-option-1");
       yield* play.keydown(input, "Enter");
       yield* play.expect(palette).toBeAbsent();
@@ -215,7 +215,7 @@ it.layer(at_("/things"), { buildPerTest: true })("the global keys", (it) => {
       yield* play.click(HtmlLocator.role("button", { name: "Save" }));
       // Saving creates it, says so in the toast, and opens it.
       yield* play
-        .expect(Locator.inside(Locator.className("toast"), Locator.text("Saved R100 under R1")))
+        .expect(Locator.inside(Locator.className("toast"), Locator.text("Saved T100 under T1")))
         .toExist();
       yield* play.expect(capture).toBeAbsent();
       yield* play

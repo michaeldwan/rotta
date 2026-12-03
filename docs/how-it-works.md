@@ -19,15 +19,15 @@ Everything in a project is a thing, and there are three kinds.
 
 Every thing has a title, a body in Markdown, comments, and a status: `open`,
 `done` or `canceled`. Ids are plain numbers, counted per project and never
-reused. The dashboard writes them as `R12`.
+reused. The dashboard writes them as `T12`.
 
 Here's the signup work once it's planned:
 
 ```
-R12  plan  Email signup on the landing page
-├─ R13  task  Store subscribers
-├─ R14  task  Subscribe endpoint            (after R13)
-└─ R15  task  Signup form on the landing page
+T12  plan  Email signup on the landing page
+├─ T13  task  Store subscribers
+├─ T14  task  Subscribe endpoint            (after T13)
+└─ T15  task  Signup form on the landing page
 ```
 
 A plan inside a plan is for work that could have been asked for and verified
@@ -188,7 +188,7 @@ Planning ends with the plan's id, and the plan's first tasks are now ready.
 
 ### Execute
 
-Run `/rotta:execute R12`. You can give it several plans or tasks at once.
+Run `/rotta:execute T12`. You can give it several plans or tasks at once.
 
 Before claiming anything, the agent reads every goal and confirms it'll be
 able to run each verification once the work is done -- that it has the access
@@ -213,12 +213,12 @@ Subagents write down what they notice that's outside their task, as notes
 under the plan. Say the form's subagent files these two:
 
 ```
-R12  plan  Email signup on the landing page
-├─ R13  task  Store subscribers                  done
-├─ R14  task  Subscribe endpoint                 ready
-├─ R15  task  Signup form on the landing page    done
-├─ R16  note  Endpoint keeps trailing spaces in addresses
-└─ R17  note  Landing page has no privacy policy link
+T12  plan  Email signup on the landing page
+├─ T13  task  Store subscribers                  done
+├─ T14  task  Subscribe endpoint                 ready
+├─ T15  task  Signup form on the landing page    done
+├─ T16  note  Endpoint keeps trailing spaces in addresses
+└─ T17  note  Landing page has no privacy policy link
 ```
 
 The agent goes through the open notes at the start, after each merge, and

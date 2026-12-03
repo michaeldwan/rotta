@@ -32,7 +32,7 @@ which `TestHost` doesn't run, so a Play closes an overlay another way.
 - The palette's results: `SearchThings` (`#queries/SearchThings`), the
   server's `api/search`. A blank query returns the things changed most
   recently; otherwise at most 50 matches and `has_more`. The palette sends
-  `R12` as `12`, and lists what is under the plan being viewed (the root of
+  `T12` as `12`, and lists what is under the plan being viewed (the root of
   the open thing's tree, from `ThingList`) first.
 - Plans for capture and the move picker: `ThingList` (`capturePlans`).
 - Help's rows: `keysByGroup()` from `#shell/keymap`, every key every area

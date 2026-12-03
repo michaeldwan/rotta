@@ -48,11 +48,11 @@ describe("Write", () => {
     );
     assert.strictEqual(
       doneText(closePlan, done({ movedNotes: [4, 5] })),
-      "Closed R9. 2 open notes moved to the inbox",
+      "Closed T9. 2 open notes moved to the inbox",
     );
     assert.strictEqual(
       doneText(WriteRequest.cases.Move.make({ things: [open(1)], parent: 7 }), done()),
-      "Moved R1 under R7",
+      "Moved T1 under T7",
     );
     assert.strictEqual(
       doneText(
@@ -65,7 +65,7 @@ describe("Write", () => {
         }),
         done({ things: [note(40)] }),
       ),
-      "Saved R40 in the inbox",
+      "Saved T40 in the inbox",
     );
   });
 
@@ -78,7 +78,7 @@ describe("Write", () => {
     });
     assert.strictEqual(
       refusedText(cancel, conflict),
-      "R2 changed underneath this page: it is done now, not open. Nothing was written.",
+      "T2 changed underneath this page: it is done now, not open. Nothing was written.",
     );
     const refusal = new WriteRefused({
       message: "a task needs a parent",
@@ -86,7 +86,7 @@ describe("Write", () => {
     });
     assert.strictEqual(
       refusedText(WriteRequest.cases.MakeTask.make({ things: [open(1)], parent: null }), refusal),
-      "Couldn't make R1 a task: a task needs a parent",
+      "Couldn't make T1 a task: a task needs a parent",
     );
   });
 
@@ -101,7 +101,7 @@ describe("Write", () => {
     const planUndo = undoOf(closePlan, done({ movedNotes: [4, 5] }))!;
     assert.strictEqual(
       undoneText(planUndo, done({ things: [{ ...note(9), type: "plan" }] })),
-      "Undone. Reopened R9. Its 2 open notes stay in the inbox.",
+      "Undone. Reopened T9. Its 2 open notes stay in the inbox.",
     );
     // A reopen leaves what the close also closed under it closed, so there's no Undo.
     assert.strictEqual(undoOf(closePlan, done({ cascaded: [10] })), null);

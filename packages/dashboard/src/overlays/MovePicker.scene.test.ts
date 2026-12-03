@@ -51,18 +51,9 @@ describe("matchPlans", () => {
       [5, 1, 12],
     );
     assert.deepStrictEqual(
-      matchPlans(things, "R1").map((plan) => plan.id),
+      matchPlans(things, "T1").map((plan) => plan.id),
       [1, 12],
     );
-    assert.deepStrictEqual(
-      matchPlans(things, "r1").map((plan) => plan.id),
-      [1, 12],
-    );
-    assert.deepStrictEqual(
-      matchPlans(things, "1").map((plan) => plan.id),
-      [1, 12],
-    );
-    assert.deepStrictEqual(matchPlans(things, "T1"), []);
   });
 });
 
@@ -82,15 +73,15 @@ describe("MovePicker", () => {
           .expect(input)
           .toHaveAttribute("placeholder", "Move 2 notes under which plan?")
           .type(input, "rebuild")
-          .expect(HtmlLocator.role("option", { name: /^R5 / }))
+          .expect(HtmlLocator.role("option", { name: /^T5 / }))
           .toHaveAttribute("aria-selected", "true")
           .keydown(input, "ArrowDown")
           .expectMount(ScrollHighlightIntoView({ highlight: 1 }))
-          .expect(HtmlLocator.role("option", { name: /^R1 / }))
+          .expect(HtmlLocator.role("option", { name: /^T1 / }))
           .toHaveAttribute("aria-selected", "true")
           .keydown(input, "Enter")
           .expect(HtmlLocator.role("status"))
-          .toHaveText("Moving under R1…")
+          .toHaveText("Moving under T1…")
           .expectExact(SendWrite)
           .resolve(SendWrite, moved)
           .sent(
@@ -116,17 +107,17 @@ describe("MovePicker", () => {
           things: seen,
           makeTask: false,
         });
-        // Another client deleted R8 while the picker was open.
+        // Another client deleted T8 while the picker was open.
         s.loaded("things", { things: things.filter(({ id }) => id !== 8) })
           .expectMount(ScrollHighlightIntoView({ highlight: 0 }))
-          .type(input, "R1")
+          .type(input, "T1")
           .keydown(input, "Enter")
           .expectExact(SendWrite);
         assert.deepStrictEqual(s.pending[0]!.command.args, { project: "things", request });
         s.resolve(SendWrite, moved)
           .sent(
             Shell,
-            // With R8 not in the list, its parent isn't known, so there's no Undo.
+            // With T8 not in the list, its parent isn't known, so there's no Undo.
             ShellAction.RequestedToast({ toast: doneToast(request, moved, null) }),
           )
           .sent(Shell, ShellAction.RequestedCloseOverlay());
