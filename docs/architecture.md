@@ -1,6 +1,6 @@
 # Architecture
 
-things is one Cloudflare Worker. Agents reach it over MCP at `/mcp`, people
+rotta is one Cloudflare Worker. Agents reach it over MCP at `/mcp`, people
 reach the dashboard at `/`, and every request goes through Cloudflare Access
 first. Behind the Worker, each project is a SQLite Durable Object and one more
 Durable Object holds the directory of people and projects.
@@ -16,18 +16,18 @@ in the catalog in `pnpm-workspace.yaml`.
 
 ## Packages
 
-| Path                                                 | Package               | What it owns                                                                                                       |
-| ---------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `packages/core`                                      | `@things/core`        | The model: schema, migrations, SQL views, every operation, tool input and output schemas, snapshots, the directory |
-| `packages/server`                                    | `@things/server`      | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
-| `packages/worker`                                    | `@things/worker`      | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
-| `packages/dashboard`                                 | `@things/dashboard`   | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `@michaeldwan/things` | `things push` and `things pull`, which copy a project between a Worker and local SQLite files                      |
-| `prime/`                                             |                       | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` |                       | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
-| `tests/mcp`                                          |                       | Black-box MCP and HTTP suite against the Worker under `cf dev`                                                     |
-| `tests/workerd`                                      |                       | The core's schema, directory and snapshots on Durable Object SQLite                                                |
-| `examples/cloudflare`                                |                       | The deployment app a real deployment copies                                                                        |
+| Path                                                 | Package            | What it owns                                                                                                       |
+| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `packages/core`                                      | `@rotta/core`      | The model: schema, migrations, SQL views, every operation, tool input and output schemas, snapshots, the directory |
+| `packages/server`                                    | `@rotta/server`    | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
+| `packages/worker`                                    | `@rotta/worker`    | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
+| `packages/dashboard`                                 | `@rotta/dashboard` | The dashboard, an Effect UI app built into a module of static files                                                |
+| `packages/cli`                                       | `@rotta/cli`       | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
+| `prime/`                                             |                    | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
+| `harness/claude-code`, `harness/codex`, `harness/pi` |                    | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
+| `tests/mcp`                                          |                    | Black-box MCP and HTTP suite against the Worker under `cf dev`                                                     |
+| `tests/workerd`                                      |                    | The core's schema, directory and snapshots on Durable Object SQLite                                                |
+| `examples/cloudflare`                                |                    | The deployment app a real deployment copies                                                                        |
 
 How they depend on each other:
 
@@ -51,7 +51,7 @@ what the core needs as services: `SqlClient`, `IdCounter`
 `Caller.ts`), and optionally a `SummaryGenerator` and a `CommitListener`.
 
 The dashboard depends on the core only for the API's schemas
-(`@things/core/dashboard/schema`), so the browser bundle decodes exactly what
+(`@rotta/core/dashboard/schema`), so the browser bundle decodes exactly what
 the server encodes.
 
 ## A request, start to finish
@@ -73,7 +73,7 @@ route()                     packages/worker/src/routing.ts
       └── /mcp naming a project, /<project>/… ──► Project object "<project>"
                                                   │
                                                   ▼
-                                      layerApp from @things/server
+                                      layerApp from @rotta/server
                                       over this project's SQLite
 ```
 
@@ -81,14 +81,14 @@ route()                     packages/worker/src/routing.ts
 (`packages/server/src/Auth.ts`). Deployments use `access()`
 (`packages/worker/src/access.ts`), which asks Access's execution context for
 the verified identity and accepts the request only when it has a non-blank
-email. The email, trimmed and lowercased, is the user. Anything else gets a 401. `noAuth` exists too, and `thingsWorker` warns when a deployment uses a
+email. The email, trimmed and lowercased, is the user. Anything else gets a 401. `noAuth` exists too, and `rottaWorker` warns when a deployment uses a
 middleware that allows anonymous requests. For local development, a request
-to a loopback host is the user named in `THINGS_DEV_EMAIL`, and the deploy
+to a loopback host is the user named in `ROTTA_DEV_EMAIL`, and the deploy
 config refuses to bind that variable.
 
 **Routing.** `route()` registers the user in the directory on their first
 request in each isolate, then dispatches by path. Before forwarding a request
-it sets `X-Things-User` to the authenticated user, overwriting whatever the
+it sets `X-Rotta-User` to the authenticated user, overwriting whatever the
 client sent. For a project, it resolves the name the client used -- the
 project's own name, an alias, or either in another case -- to the project's
 own name through the `Directory` object, then calls
@@ -121,7 +121,7 @@ gives the app a project's database, and reaches the directory:
 guard and, when the host sets one, a `Host` check (the Worker doesn't) -- and
 then routes:
 
-- `/mcp` goes to the MCP server for the project in `X-Things-Project`
+- `/mcp` goes to the MCP server for the project in `X-Rotta-Project`
   (`headerProject` in `packages/server/src/project.ts`). Each project's
   server is built on first use and kept in an `RcMap` until it's been idle
   for five minutes. A request with no project header gets the prime-only
@@ -275,14 +275,14 @@ every row the write touches records it. The parts come from different
 places:
 
 - **user** -- the email Access verified. The Worker puts it in
-  `X-Things-User`, and the app's `Identity` service
+  `X-Rotta-User`, and the app's `Identity` service
   (`packages/server/src/Identity.ts`, provided in
   `packages/worker/src/app.ts`) reads it back.
 - **agent** -- the MCP client's `clientInfo.name`, without its version, with
   `codex-mcp-client` recorded as `codex` (`agentOfClient` in
   `packages/core/src/Actor.ts`). Dashboard writes record agent `web`.
-- **host, session, model** -- the `X-Things-Host`, `X-Things-Session` and
-  `X-Things-Model` headers the harness sends. Codex can't send per-session
+- **host, session, model** -- the `X-Rotta-Host`, `X-Rotta-Session` and
+  `X-Rotta-Model` headers the harness sends. Codex can't send per-session
   headers, so without them the session and model come from the
   `x-codex-turn-metadata` `_meta` on each tool call.
 
@@ -370,7 +370,7 @@ templates:
 client's `clientInfo` (`claude-code`, `codex` or `pi`, anything else renders
 the neutral text) and the deployment's config from `Store.config`. The
 config, `models`, `hooks` and per-harness overrides, comes from the
-deployment's `config` option and reaches the Worker as the `THINGS_CONFIG`
+deployment's `config` option and reaches the Worker as the `ROTTA_CONFIG`
 text binding. It fills the model tiers and the `after_task` and `after_run`
 prompts into `executing` and `implementing`, and the planning topic names the
 harness's question tool. Rendering doesn't HTML-escape.
@@ -381,7 +381,7 @@ writes every `.md` under `prime/` into `packages/worker/src/prime.generated.ts`
 and the checkout's short commit. Every build, typecheck and test of the Worker
 runs it first.
 
-Prime ships to every project that uses things, so it never points at this
+Prime ships to every project that uses rotta, so it never points at this
 repo's docs. `packages/server/test/primeContent.test.ts` pins the
 instructions under Claude Code's 2048-character limit and checks the topics,
 the header's index and tool coverage; `prime.test.ts` renders every topic for
@@ -412,7 +412,7 @@ the `AI` binding and the model named in `SUMMARY_MODEL`, recorded as
 over 1000 characters, is a failure. A failure goes in `summary_attempts`
 and waits before it's tried again: five minutes, doubling each time up to six
 hours. With no `AI` binding or no model, nothing is summarized -- that's the
-case under `mise run worker-dev` unless `THINGS_DEV_AI=1` is set.
+case under `mise run worker-dev` unless `ROTTA_DEV_AI=1` is set.
 
 ## Migrations
 
@@ -478,9 +478,9 @@ installs from pkg.pr.new snapshots, all pinned to one upstream commit.
 
 **Build.** `vite build` writes the site to `dist/site`, then
 `scripts/assetsModule.ts` writes `dist/assets.js`, the
-`@things/dashboard/assets` module: every built file's bytes by its path.
+`@rotta/dashboard/assets` module: every built file's bytes by its path.
 The Worker imports that module and serves it through `DashboardAssets` --
-`index.html` for every page, and assets under `/_/assets/`. `thingsWorker`
+`index.html` for every page, and assets under `/_/assets/`. `rottaWorker`
 rebuilds the dashboard from the linked checkout into a temporary directory on
 every `cf` build (`packages/worker/scripts/buildHost.ts`), so a deployment
 always ships the checkout's current dashboard.
@@ -523,7 +523,7 @@ for `/_/me`, `/_/export` and `/_/import`.
 ## Push and pull
 
 `packages/cli` is a small CLI with two commands, run from a checkout as
-`bin/things-dev`. `push` copies a project from a local store to a Worker, and
+`bin/rotta-dev`. `push` copies a project from a local store to a Worker, and
 `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
@@ -568,12 +568,12 @@ A loopback server needs no sign-in, so the commands work against
 ## Deploying and running locally
 
 A deployment is a small app outside this repo that links
-`@things/worker` from a checkout. `examples/cloudflare` is the template:
+`@rotta/worker` from a checkout. `examples/cloudflare` is the template:
 `worker.ts` calls `createWorker(options)` and exports `Project`, `Directory`
 and `BackupAdmin`, and `cloudflare.config.ts` calls
-`thingsWorker(options, "./worker.ts")`
+`rottaWorker(options, "./worker.ts")`
 (`packages/worker/src/config.ts`). That config declares both Durable Objects
-with SQLite storage, the `BACKUPS` R2 binding, `THINGS_CONFIG`, the nightly
+with SQLite storage, the `BACKUPS` R2 binding, `ROTTA_CONFIG`, the nightly
 cron and, in `--mode deploy` or `--mode dev-ai`, Workers AI. Keep the Durable
 Object class names and storage type the same across deployments -- they're
 how a deploy finds its existing data.
@@ -601,7 +601,7 @@ New behavior gets its test where the behavior lives: a model rule in
 `packages/core/test/`, a change to the tool surface in `tests/mcp/` too, and a
 case that edits a project's or the directory's storage directly in
 `packages/worker/test/` through `runInDurableObject`. Shared fixtures for the
-frontier are in `@things/core/testing`. `tests/mcp/launcher.ts` starts a fresh
+frontier are in `@rotta/core/testing`. `tests/mcp/launcher.ts` starts a fresh
 Worker with fresh state for each test file; never point a test at a real
 deployment.
 

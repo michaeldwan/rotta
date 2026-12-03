@@ -1,13 +1,13 @@
-# Running things on Cloudflare
+# Running rotta on Cloudflare
 
-things runs as a Cloudflare Worker on your own account. This guide sets one up
+rotta runs as a Cloudflare Worker on your own account. This guide sets one up
 by hand, connects your agents to it, and covers running it afterward: updates,
 people, backups and moving projects between servers.
 
 ## What a deployment is
 
 A deployment is one Worker at a hostname you choose, such as
-`things.example.com`. It serves the dashboard at `/` and agents at `/mcp`.
+`rotta.example.com`. It serves the dashboard at `/` and agents at `/mcp`.
 Behind it:
 
 - **Projects.** Each project is its own Durable Object -- a small Cloudflare
@@ -29,17 +29,17 @@ Everyone your Access policy lets in can read and write every project on the
 deployment. If you need separate groups that can't see each other's work, run a
 separate deployment for each, with its own Worker name and hostname.
 
-Until things is published as a package, a deployment lives in its own small
-git repo next to your clone of things. That repo's `package.json` links
-`@things/worker` from the clone, and every build takes the dashboard and the
+Until rotta is published as a package, a deployment lives in its own small
+git repo next to your clone of rotta. That repo's `package.json` links
+`@rotta/worker` from the clone, and every build takes the dashboard and the
 agent instructions from the clone as it is at that moment. The clone's commit
 is the version you deploy.
 
 ## Set it up
 
 You can have an agent do this with you instead: open your agent in the clone
-and ask it to set up things on Cloudflare following
-`skills/things-cloudflare-setup/SKILL.md`. It takes the same steps as below and
+and ask it to set up rotta on Cloudflare following
+`skills/rotta-cloudflare-setup/SKILL.md`. It takes the same steps as below and
 asks you before each change to your account.
 
 ### What you need
@@ -48,21 +48,21 @@ asks you before each change to your account.
   [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) and
   [R2](https://developers.cloudflare.com/r2/get-started/) turned on. Each
   takes you through a checkout, and neither charges you on its free plan.
-  things runs within Cloudflare's free plans.
+  rotta runs within Cloudflare's free plans.
 - A hostname for the server in a zone on that account. If `example.com` is on
-  the account, `things.example.com` works. To use a workers.dev address
+  the account, `rotta.example.com` works. To use a workers.dev address
   instead, see [`domain`](#domain).
 - An Access identity provider that everyone you're letting in can sign in
   with. One-time PIN, where Access emails a code, works for any address.
 - [mise](https://mise.jdx.dev) and git.
-- A Worker name, such as `things`, and the email address of each person who
+- A Worker name, such as `rotta`, and the email address of each person who
   should get in.
 
-### 1. Clone and install things
+### 1. Clone and install rotta
 
 ```sh
-git clone https://github.com/michaeldwan/things ~/src/things
-cd ~/src/things
+git clone https://github.com/michaeldwan/rotta ~/src/rotta
+cd ~/src/rotta
 mise settings experimental=true
 mise install
 mise exec -- pnpm install --frozen-lockfile
@@ -76,10 +76,10 @@ links to it and every build reads from it.
 Make a repo next to the clone and copy the example into it:
 
 ```sh
-mkdir ~/src/things-deployment
-cd ~/src/things-deployment
+mkdir ~/src/rotta-deployment
+cd ~/src/rotta-deployment
 git init -b main
-cp ~/src/things/examples/cloudflare/* .
+cp ~/src/rotta/examples/cloudflare/* .
 mise use node@24 pnpm@11.17.0
 ```
 
@@ -89,37 +89,37 @@ for this repo. The `pnpm` commands from here on need mise
 so that this repo's pnpm is the one on your PATH. If it isn't, put
 `mise exec --` in front of each one. You now have:
 
-| File                   | What it does                                                       |
-| ---------------------- | ------------------------------------------------------------------ |
-| `things.ts`            | Your deployment's settings                                         |
-| `worker.ts`            | The Worker itself, built from `@things/worker`                     |
-| `cloudflare.config.ts` | Tells `cf`, Cloudflare's CLI, how to build and deploy the Worker   |
-| `package.json`         | Links `@things/worker` from the clone and pins `cf` and `wrangler` |
-| `pnpm-workspace.yaml`  | Lets pnpm run the build scripts `esbuild` and `workerd` need       |
+| File                   | What it does                                                      |
+| ---------------------- | ----------------------------------------------------------------- |
+| `rotta.ts`             | Your deployment's settings                                        |
+| `worker.ts`            | The Worker itself, built from `@rotta/worker`                     |
+| `cloudflare.config.ts` | Tells `cf`, Cloudflare's CLI, how to build and deploy the Worker  |
+| `package.json`         | Links `@rotta/worker` from the clone and pins `cf` and `wrangler` |
+| `pnpm-workspace.yaml`  | Lets pnpm run the build scripts `esbuild` and `workerd` need      |
 
 Edit two lines of `package.json`. Give it your own name, and point
-`@things/worker` at the clone's `packages/worker`, relative to this repo:
+`@rotta/worker` at the clone's `packages/worker`, relative to this repo:
 
 ```json
-  "name": "things-deployment",
+  "name": "rotta-deployment",
 ```
 
 ```json
-    "@things/worker": "link:../things/packages/worker"
+    "@rotta/worker": "link:../rotta/packages/worker"
 ```
 
 It has to be `link:`. A `file:` dependency copies the package without the rest
 of the clone it builds from. Leave the `cf` and `wrangler` versions as the
 example pins them.
 
-Edit `things.ts` with your Worker name and hostname:
+Edit `rotta.ts` with your Worker name and hostname:
 
 ```ts
-import { access } from "@things/worker/access";
+import { access } from "@rotta/worker/access";
 
 export const options = {
-  name: "things",
-  domain: "things.example.com",
+  name: "rotta",
+  domain: "rotta.example.com",
   auth: access(),
 };
 ```
@@ -133,7 +133,7 @@ Add a `.gitignore`, install, and commit:
 printf '%s\n' node_modules/ .cloudflare/ .wrangler/ '.env*' '.dev.vars*' > .gitignore
 pnpm install
 git add -A
-git commit -m "Set up things deployment"
+git commit -m "Set up rotta deployment"
 ```
 
 Push it to a private remote if you want one.
@@ -170,7 +170,7 @@ Create the policy, with one email rule per person:
 
 ```sh
 pnpm exec cf zero-trust access policies create \
-  --name 'things' --decision allow \
+  --name 'rotta' --decision allow \
   --include '[{"email":{"email":"alice@example.com"}},{"email":{"email":"bob@example.com"}}]'
 ```
 
@@ -181,9 +181,9 @@ and the policy ID:
 
 ```json
 {
-  "name": "things",
+  "name": "rotta",
   "type": "self_hosted",
-  "domain": "things.example.com",
+  "domain": "rotta.example.com",
   "session_duration": "336h",
   "policies": [{ "id": "<policy id>", "precedence": 1 }],
   "oauth_configuration": {
@@ -199,7 +199,7 @@ and the policy ID:
 ```
 
 ```sh
-pnpm exec cf zero-trust access applications create --body "$(cat ~/things-access-app.json)"
+pnpm exec cf zero-trust access applications create --body "$(cat ~/rotta-access-app.json)"
 ```
 
 What the settings do:
@@ -245,7 +245,7 @@ so your hostname is the only way in.
 Signed out first. Without following redirects:
 
 ```sh
-origin=https://things.example.com
+origin=https://rotta.example.com
 curl -sS -D - -o /dev/null -H 'Accept: text/html' "$origin/"
 curl -sS -D - -o /dev/null -H 'Accept: application/json' "$origin/"
 curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$origin/mcp"
@@ -253,18 +253,18 @@ curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$or
 
 The first should be a 302 to the Access sign-in page. The other two should be
 401 with a `WWW-Authenticate` header that points at OAuth metadata on your
-hostname -- that's what agents and `things pull` use to start signing in. Keep
+hostname -- that's what agents and `rotta pull` use to start signing in. Keep
 `text/event-stream` in the last request's `Accept` header, the way an agent
 sends it. A 401 without `WWW-Authenticate` comes from the Worker itself, which
 means Access isn't in front of it.
 
-Then sign in at `https://things.example.com/` in a browser. The project list
+Then sign in at `https://rotta.example.com/` in a browser. The project list
 is empty until an agent writes to a project. Two more pages check the rest:
 
 - `/_/me` shows who the Worker thinks you are: `{"user":"alice@example.com"}`.
 - `/_/health` shows the version, such as
   `{"ok":true,"version":"2026.10.1 (c130f9d)"}`. The part in parentheses is the
-  clone's commit; compare it with `git -C ~/src/things rev-parse --short HEAD`.
+  clone's commit; compare it with `git -C ~/src/rotta rev-parse --short HEAD`.
   A `-dirty` suffix means the clone had uncommitted changes when you built.
 
 ## Connect your agents
@@ -272,7 +272,7 @@ is empty until an agent writes to a project. Two more pages check the rest:
 Point your agents at the server's `/mcp` in your shell profile:
 
 ```sh
-export THINGS_MCP_URL=https://things.example.com/mcp
+export ROTTA_MCP_URL=https://rotta.example.com/mcp
 ```
 
 Each agent signs in through Access in a browser the first time it connects.
@@ -281,7 +281,7 @@ how each repo picks its project.
 
 ## Configure
 
-Everything about a deployment is in `things.ts`. A change takes effect on the
+Everything about a deployment is in `rotta.ts`. A change takes effect on the
 next deploy.
 
 | Option         | What it sets                                          |
@@ -317,7 +317,7 @@ summaries on the dashboard.
 
 ### `config`
 
-`config` shapes how agents run a plan with `/things:execute`. It has three
+`config` shapes how agents run a plan with `/rotta:execute`. It has three
 parts:
 
 - **`models`** sets the model for each tier of subagent: `small` for
@@ -336,11 +336,11 @@ For example, Claude Code subagents on Haiku, Sonnet or Opus by tier, a review
 after every task and over the whole run, and no per-task review on pi:
 
 ```ts
-import { access } from "@things/worker/access";
+import { access } from "@rotta/worker/access";
 
 export const options = {
-  name: "things",
-  domain: "things.example.com",
+  name: "rotta",
+  domain: "rotta.example.com",
   auth: access(),
   config: {
     hooks: {
@@ -365,14 +365,14 @@ Move the clone to the new commit, then build and deploy from the deployment
 repo:
 
 ```sh
-cd ~/src/things
+cd ~/src/rotta
 git switch main
 git pull --ff-only
 mise install
 mise exec -- pnpm install --frozen-lockfile
 
-cd ~/src/things-deployment
-git diff --no-index ~/src/things/examples/cloudflare/package.json package.json
+cd ~/src/rotta-deployment
+git diff --no-index ~/src/rotta/examples/cloudflare/package.json package.json
 pnpm install
 pnpm exec cf deploy --mode deploy --dry-run
 pnpm exec cf deploy --mode deploy
@@ -440,16 +440,16 @@ machine with `wrangler dev`, which reaches the deployed one through a remote
 service binding.
 
 Make a directory for it outside the deployment repo, such as
-`~/things-restore`, with two files.
+`~/rotta-restore`, with two files.
 `wrangler.jsonc`, with `service` set to your Worker's name:
 
 ```jsonc
 {
-  "name": "things-restore",
+  "name": "rotta-restore",
   "main": "worker.js",
   "compatibility_date": "2026-08-15",
   "services": [
-    { "binding": "ADMIN", "service": "things", "entrypoint": "BackupAdmin", "remote": true },
+    { "binding": "ADMIN", "service": "rotta", "entrypoint": "BackupAdmin", "remote": true },
   ],
 }
 ```
@@ -481,8 +481,8 @@ Run it from the deployment repo, so it uses the Wrangler pinned there, signed
 in to the same account and listening only on your machine:
 
 ```sh
-cd ~/src/things-deployment
-pnpm exec wrangler dev -c ~/things-restore/wrangler.jsonc --ip 127.0.0.1 --port 8788
+cd ~/src/rotta-deployment
+pnpm exec wrangler dev -c ~/rotta-restore/wrangler.jsonc --ip 127.0.0.1 --port 8788
 ```
 
 If Wrangler says you aren't signed in, run `pnpm exec wrangler login` first.
@@ -523,26 +523,26 @@ if the upgrade lost any. The directory's nightly copies are for reading in the
 same way; a restore only takes projects.
 
 Cloudflare also keeps 30 days of point-in-time recovery for each Durable
-Object's storage. things has no command that uses it.
+Object's storage. rotta has no command that uses it.
 
 ## Move a project in or out
 
-`things pull` copies a project from a server into a SQLite file on your
-machine, and `things push` copies one up. Use them to move a project between
+`rotta pull` copies a project from a server into a SQLite file on your
+machine, and `rotta push` copies one up. Use them to move a project between
 deployments, or to keep a copy you can look at. Until there's a package, run
-them from the clone with `bin/things-dev`, and give `--dir` a scratch
+them from the clone with `bin/rotta-dev`, and give `--dir` a scratch
 directory of your own.
 
 ```sh
-cd ~/src/things
-bin/things-dev pull acme/web https://things.example.com --dir ~/things-scratch
+cd ~/src/rotta
+bin/rotta-dev pull acme/web https://rotta.example.com --dir ~/rotta-scratch
 ```
 
-That writes `~/things-scratch/projects/acme+web.db` -- a `/` in the name
+That writes `~/rotta-scratch/projects/acme+web.db` -- a `/` in the name
 becomes `+`. To send it to another server:
 
 ```sh
-bin/things-dev push acme/web https://things-team.example.com --dir ~/things-scratch
+bin/rotta-dev push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 ```
 
 The whole project moves with its ids: plans, tasks, notes, goals, comments,
@@ -551,7 +551,7 @@ keeps the project's name unless you give `--as <name>`.
 
 A destination that already has things is refused unless you add `--replace`.
 `push --replace` saves the server's current rows under
-`~/things-scratch/backups/@hosted/` first and prints the path; pushing that
+`~/rotta-scratch/backups/@hosted/` first and prints the path; pushing that
 file with `--snapshot` and `--replace` puts them back. Both ends have to be at
 the same database version, and the error says which one to update.
 
@@ -566,8 +566,8 @@ You can run your deployment's exact build on your machine. It needs an email
 to sign every local request in as, in `.dev.vars`:
 
 ```sh
-cd ~/src/things-deployment
-echo 'THINGS_DEV_EMAIL=alice@example.com' > .dev.vars
+cd ~/src/rotta-deployment
+echo 'ROTTA_DEV_EMAIL=alice@example.com' > .dev.vars
 pnpm exec cf dev --mode dev
 ```
 

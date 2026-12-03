@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report it privately through
-[GitHub's vulnerability reporting](https://github.com/michaeldwan/things/security/advisories/new)
+[GitHub's vulnerability reporting](https://github.com/michaeldwan/rotta/security/advisories/new)
 for this repo. Please don't open a public issue for it.
 
 ## Who can reach what

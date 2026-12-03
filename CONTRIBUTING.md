@@ -18,8 +18,8 @@ mise settings experimental=true
 Then fork the repo, clone your fork and set it up:
 
 ```sh
-git clone https://github.com/<you>/things
-cd things
+git clone https://github.com/<you>/rotta
+cd rotta
 mise install
 mise run setup
 ```
@@ -37,13 +37,13 @@ projects: `things`, `acme/web` and `inbox`. The dashboard is at
 `http://127.0.0.1:8787/` and MCP at `http://127.0.0.1:8787/mcp`.
 `mise run worker-dev -- --port 8788` picks another port. Ctrl-C stops it.
 
-Every request runs as the `THINGS_DEV_EMAIL` in `packages/worker/.dev.vars`,
+Every request runs as the `ROTTA_DEV_EMAIL` in `packages/worker/.dev.vars`,
 which is written with `dev@example.com` the first time. The data lives in
 `packages/worker/.wrangler/state` and survives restarts, so anything you or an
 agent writes stays until you reset it.
 
 Things have no summaries locally. To try them, start it with
-`THINGS_DEV_AI=1 mise run worker-dev`. That binds Workers AI on the Cloudflare
+`ROTTA_DEV_AI=1 mise run worker-dev`. That binds Workers AI on the Cloudflare
 account `cf` is signed in to, and the requests run on that account.
 
 ### Work on the dashboard
@@ -55,7 +55,7 @@ mise run web-dev
 This runs the same Worker with Vite in front of it at `http://127.0.0.1:5173`,
 hot-reloading `packages/dashboard/src`, and opens the page. Writes from the
 page or from an agent show up on an open page as they happen. The Worker's
-output goes to `packages/worker/.wrangler/things-dev-server.log`. Ctrl-C stops
+output goes to `packages/worker/.wrangler/rotta-dev-server.log`. Ctrl-C stops
 both.
 
 Read the [dashboard's README](packages/dashboard/README.md) before you write
@@ -84,14 +84,14 @@ mise run data:reset -- --size large --seed 7
 
 ### Look at a real project
 
-If you run your own things, you can copy one of your projects into the dev
+If you run your own rotta server, you can copy one of your projects into the dev
 server. Pull it into a scratch store, then push it while `worker-dev` or
 `web-dev` is running:
 
 ```sh
 scratch="$(mktemp -d)"
-bin/things-dev pull <project> https://things.example.com --dir "$scratch"
-bin/things-dev push <project> http://127.0.0.1:8787 --dir "$scratch"
+bin/rotta-dev pull <project> https://rotta.example.com --dir "$scratch"
+bin/rotta-dev push <project> http://127.0.0.1:8787 --dir "$scratch"
 ```
 
 The pull signs you in through your browser. Add `--replace` to the push to
@@ -104,17 +104,17 @@ back.
 ## Try a change with an agent
 
 Start `worker-dev`, then start your agent from the checkout with the dev
-server's URL. The integrations have no default server, and a `THINGS_MCP_URL`
+server's URL. The integrations have no default server, and a `ROTTA_MCP_URL`
 in your shell profile points at your own deployment, so set it for the session.
-Check too that no other MCP configuration your agent loads names a `things`
+Check too that no other MCP configuration your agent loads names a `rotta`
 server on your deployment, or the session's writes land there.
 
 Claude Code and pi load the integration straight from the checkout:
 
 ```sh
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   claude --plugin-dir harness/claude-code
-THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
+ROTTA_PROJECT=things ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
   pi -e ./harness/pi
 ```
 
@@ -123,12 +123,12 @@ Codex uses the integration you've installed (see
 the session:
 
 ```sh
-codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
+codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
 ```
 
 Codex copies the plugin when it's installed. To try changes to
-`harness/codex`, run `scripts/install-codex` again. It rewrites the `things`
-server in `~/.codex/config.toml` with `THINGS_MCP_URL`, or in
+`harness/codex`, run `scripts/install-codex` again. It rewrites the `rotta`
+server in `~/.codex/config.toml` with `ROTTA_MCP_URL`, or in
 `$CODEX_HOME/config.toml` when that's set.
 
 ## Checks and tests
@@ -142,7 +142,7 @@ mise run ci         # what CI runs
 
 CI runs on every pull request: the MCP suite against the linked Cloudflare
 example, installed outside the workspace the way a deployment repo links
-things, then `lint`, `test` one suite at a time, and `fmt-check`. `mise run ci`
+rotta, then `lint`, `test` one suite at a time, and `fmt-check`. `mise run ci`
 runs the same sequence.
 
 | Task            | Runs                                | Covers                                                                      |
@@ -156,14 +156,14 @@ runs the same sequence.
 To run one file, pass its path to vitest in that package:
 
 ```sh
-pnpm --filter @things/core exec vitest run test/claims.test.ts
+pnpm --filter @rotta/core exec vitest run test/claims.test.ts
 pnpm --dir tests/mcp exec vitest run claims
 ```
 
 ### Where a new test goes
 
 - **Core behavior:** `packages/core/test/`, directly against the operation or
-  the model. `@things/core/testing` has the shared frontier fixture.
+  the model. `@rotta/core/testing` has the shared frontier fixture.
 - **Tool surface:** add coverage in `tests/mcp/` too. Start servers with
   `launcher.ts`. `createClient(url, project)` in `client.ts` gives you `tool`
   for setup calls that should succeed, `callTool` to read a refusal, and
@@ -219,7 +219,7 @@ within that.
 instructions sent when an agent connects, and each topic the `prime` tool
 serves is `<topic>.md`, with an optional `<topic>.<harness>.md` appended for
 one harness and shared pieces in `partials/`. They ship to every project that
-uses things, so write them for any repo: the steps, the calls, the refusals,
+uses rotta, so write them for any repo: the steps, the calls, the refusals,
 and only the rules a capable agent would otherwise miss. Don't link to this
 repo's docs from them.
 
@@ -244,7 +244,7 @@ Run `mise run ci` first. In the description, say what changed and why, in
 plain sentences, for a reviewer who hasn't seen your branch. Include anything
 you checked by hand, like a dashboard change you tried in `web-dev`.
 
-Write commit subjects as what things does now, in the imperative -- "Expire claims that their holder stops renewing", "Run the dev loop
+Write commit subjects as what rotta does now, in the imperative -- "Expire claims that their holder stops renewing", "Run the dev loop
 on the Worker with generated data". The body says what changed in behavior and
 why, in short paragraphs. Pull requests are squash-merged, so the title
 becomes the commit on `main`: write it the same way.
