@@ -12,7 +12,7 @@ const fit = {
   bin: { rotta: "./dist/main.js" },
   exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } },
   dependencies: { effect: "4.1.6" },
-  peerDependencies: { cf: "1.0.0-beta.12" },
+  peerDependencies: { cf: "1.0.0-rc.7" },
 };
 const files = ["dist/main.js", "dist/index.js", "dist/index.d.ts", "package.json"];
 

@@ -53,7 +53,7 @@ async function pnpmInstall(dir: string, env: NodeJS.ProcessEnv, what: string): P
 /**
  * Installs the example in `dir` as a separate deployment repo would be, except
  * that its dependency on the worker package is the packed tarball, then
- * dry-runs its deploy.
+ * typechecks it against the packed declarations and dry-runs its deploy.
  */
 export async function installExample(
   dir: string,
@@ -62,7 +62,8 @@ export async function installExample(
 ): Promise<void> {
   const source = fileURLToPath(new URL("../../examples/cloudflare/", import.meta.url));
   for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name === "pnpm-workspace.yaml")) {
+    const copied = ["pnpm-workspace.yaml", "tsconfig.json"];
+    if (entry.isFile() && (entry.name.endsWith(".ts") || copied.includes(entry.name))) {
       await copyFile(join(source, entry.name), join(dir, entry.name));
     }
   }
@@ -81,13 +82,18 @@ export async function installExample(
   await writeFile(join(dir, "package.json"), JSON.stringify(pkg));
   await pnpmInstall(dir, env, "the Cloudflare example");
 
-  try {
-    await exec("pnpm", ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"], { cwd: dir, env });
-  } catch (error) {
-    const { stdout, stderr } = error as { stdout?: string; stderr?: string };
-    throw new Error(`Building the Cloudflare example failed:\n${stdout ?? ""}\n${stderr ?? ""}`, {
-      cause: error,
-    });
+  for (const [what, args] of [
+    ["Typechecking", ["exec", "tsc"]],
+    ["Building", ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"]],
+  ] as const) {
+    try {
+      await exec("pnpm", args, { cwd: dir, env });
+    } catch (error) {
+      const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+      throw new Error(`${what} the Cloudflare example failed:\n${stdout ?? ""}\n${stderr ?? ""}`, {
+        cause: error,
+      });
+    }
   }
 }
 

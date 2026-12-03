@@ -103,8 +103,9 @@ Codex installed it, to send the session's project with each connection.
 
 **A custom `CODEX_HOME`.** If your Codex config lives somewhere other than
 `~/.codex`, put that directory's absolute path in place of
-`"${CODEX_HOME:-$HOME/.codex}"`, such as
-`'/home/alice/codex/plugins/cache/rotta/rotta/*/scripts/project-header'`.
+`${CODEX_HOME:-$HOME/.codex}`, inside the double quotes, such as
+`'"/home/alice/codex"/plugins/cache/rotta/rotta/*/scripts/project-header'`.
+The quotes keep a path with spaces in one piece; the `*` stays outside them.
 Codex runs the helper without `CODEX_HOME` in its environment, so the
 `${CODEX_HOME:-...}` part always means `~/.codex`.
 

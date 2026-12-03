@@ -168,7 +168,7 @@ the account, or a free workers.dev address.
 Turning on Zero Trust and R2 takes you through a checkout, and you aren't
 charged for either.
 
-**How to set it up.** Your deployment is a small repo of your own: five short
+**How to set it up.** Your deployment is a small repo of your own: six short
 files that depend on `@michaeldwan/rotta-worker` at a release version. The
 quickest way is to have your agent do it. Open it in an empty directory and
 ask it to set up rotta on Cloudflare following

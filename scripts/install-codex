@@ -127,7 +127,7 @@ fi
 # The plugin: re-point the `rotta` marketplace at this checkout, then install.
 # The helper just written lives in the installed plugin, so if a step fails the
 # config is put back as it was.
-trap 'restore; echo "install-codex: installing the plugin failed, so $config is left as it was" >&2' ERR
+trap 'restore; echo "install-codex: installing the plugin failed, so $config is left as it was. A rotta plugin installed before may have been removed with its headers helper; run this again to install it." >&2' ERR
 # `codex plugin marketplace list` prints a header line, then each marketplace's
 # name and root.
 root="$(codex plugin marketplace list |

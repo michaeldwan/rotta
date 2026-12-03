@@ -68,10 +68,11 @@ cd ~/rotta-deployment
 git init -b main
 ```
 
-Add these five files.
+Add these six files.
 
 `package.json` depends on the worker package and pins the `cf` and `wrangler`
-CLIs it's built and deployed with:
+CLIs it's built and deployed with, and the TypeScript and Workers types that
+check your files against the package:
 
 ```json
 {
@@ -82,15 +83,17 @@ CLIs it's built and deployed with:
     "@michaeldwan/rotta-worker": "2026.10.1"
   },
   "devDependencies": {
-    "cf": "1.0.0-beta.12",
-    "wrangler": "4.147.0"
+    "@cloudflare/workers-types": "5.20260930.2",
+    "cf": "1.0.0-rc.7",
+    "typescript": "7.0.2",
+    "wrangler": "4.171.0"
   }
 }
 ```
 
 Use the latest release, which `npm view @michaeldwan/rotta-worker version`
 prints. Keep it exact, with no `^`, so what you deploy only changes when you
-change it. The `cf` and `wrangler` versions each release is tested with are in
+change it. The development dependencies each release is tested with are in
 `examples/cloudflare/package.json` at its tag:
 `https://github.com/michaeldwan/rotta/blob/v<version>/examples/cloudflare/package.json`.
 
@@ -138,6 +141,26 @@ import { defineConfig } from "cf/config";
 import { options } from "./rotta.ts";
 
 export default defineConfig({ worker: rottaWorker(options, "./worker.ts") });
+```
+
+`tsconfig.json` lets your editor and `pnpm exec tsc` check the files against
+the package's types:
+
+```json
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": ["*.ts"]
+}
 ```
 
 The same files are in
@@ -388,7 +411,7 @@ pnpm exec cf deploy --mode deploy
 ```
 
 `pnpm add` changes the version in `package.json` and the lockfile together.
-Before deploying, compare your `cf` and `wrangler` versions with
+Before deploying, compare your development dependencies with
 `examples/cloudflare/package.json` at the new release's tag. If they moved,
 change yours to match and run `pnpm install`. After the deploy, run the
 [checks](#6-check-it) again, check that `/_/health` reports the new version,

@@ -201,9 +201,11 @@ describe("push and pull", { timeout: 60_000 }, () => {
       expect(printedVersion.stdout.trim()).toBe(`rotta ${version}`);
 
       const store = await scratchStore();
-      const pulled = await rotta(["pull", "fixture", origin], store);
-      expect(pulled.code).not.toBe(0);
-      expect(pulled.stderr).toContain("--dir");
+      for (const command of ["pull", "push"]) {
+        const result = await rotta([command, "fixture", origin], store);
+        expect(result.code, command).not.toBe(0);
+        expect(result.stderr, command).toContain("--dir");
+      }
     },
   );
 });
