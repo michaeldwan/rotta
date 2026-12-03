@@ -28,7 +28,7 @@ cp ../things/examples/cloudflare/* .
 - In `things.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. Things' config disables preview URLs and disables workers.dev when you specify a custom domain.
 - Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `thingsWorker()` builds the dashboard (`packages/dashboard`) and embeds prime from the linked checkout during the build.
 
-Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development.
+Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development, with `THINGS_DEV_EMAIL` set in the deployment repo's `.dev.vars`; without it every route but `/_/health` returns 401.
 
 ## Protect the hostname before deploying
 
@@ -93,7 +93,7 @@ Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me`
 
 ## Connect agents
 
-Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. [Integration installation](../../README.md#claude-code) · [Project selection](../../README.md#project-selection-and-integrations)
+Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. [Connecting agents and choosing a project](../../docs/connect-agents.md)
 
 - **Claude Code.** Install the things plugin from its marketplace. Start Claude Code with `THINGS_MCP_URL` and `THINGS_PROJECT` set in its environment. In `/mcp`, select the plugin's things server and authenticate in the browser.
 - **pi.** Install the things pi package, or start pi with `-e /absolute/path/to/things/harness/pi`. Set `THINGS_MCP_URL` and `THINGS_PROJECT` in the launch environment. In the interactive `/mcp` menu, choose `things` and sign in. A project `.pi/mcp.json` entry named `things` takes precedence over the extension. Check for one if pi connects to the wrong server.
@@ -101,11 +101,15 @@ Start each agent from the repo whose project it should see. Use the full `https:
 
 Use `prime` to confirm the client resolved the expected project. Connecting and reading leave the project list alone. A project's first write creates it.
 
+## Move a project in
+
+After approval, follow [Move a project in or out](../../docs/cloudflare.md#move-a-project-in-or-out) from a machine where the human can finish browser sign-in. Use a scratch project for a rehearsal.
+
 ## Redeploy and clean up
 
 Update the linked checkout to the newer clean `main` commit, reinstall its dependencies with the frozen lockfile, and bring the deployment repo's tool pins into line with the example if they changed. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, verify the new commit and read an existing project to confirm its data is still there.
 
-Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](../../docs/CLOUDFLARE.md#recover-from-a-migration)
+Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](../../docs/cloudflare.md#recover-from-a-bad-upgrade)
 
 ## Clean up a throwaway deployment
 

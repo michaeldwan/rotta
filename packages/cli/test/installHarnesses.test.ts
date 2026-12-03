@@ -109,6 +109,8 @@ const setup = async (available: readonly string[], existing = true, executable =
         PATH: bin,
         HOME: home,
         CODEX_HOME: codexHome,
+        // scripts/install-codex refuses without a server URL.
+        THINGS_MCP_URL: "https://things.example.com/mcp",
         CLAUDE_CONFIG_DIR: state,
         PI_CODING_AGENT_DIR: join(home, ".pi/agent"),
         XDG_CONFIG_HOME: join(home, ".config"),
@@ -210,6 +212,15 @@ describe("dogfood harness installation", () => {
       assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
     });
   }
+
+  it("changes nothing without THINGS_MCP_URL when codex is available", async () => {
+    const flow = await setup(harnesses, false);
+    const result = flow.run({ THINGS_MCP_URL: "" });
+    assert.notStrictEqual(result.status, 0);
+    assert.include(result.stderr, "THINGS_MCP_URL");
+    assert.deepStrictEqual(await flow.calls(), []);
+    assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
+  });
 
   it("installs fresh integrations when successful listings report absence", async () => {
     const flow = await setup(harnesses, false);

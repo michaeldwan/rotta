@@ -1,44 +1,41 @@
 # pi-things
 
-A [pi](https://pi.dev) package for the [things](https://github.com/michaeldwan/things) task tracker. A session's project is `THINGS_PROJECT` when set, for example in the repo's `mise.toml`:
+The things extension for pi. In a repo with a things project, it adds:
 
-```toml
-[env]
-THINGS_PROJECT = "my-project"
-```
+- the `things` MCP server, at `THINGS_MCP_URL`, with the session's project
+- `/things-plan`, `/things-execute <id>...` and `/things-triage`
+- the `things-plan`, `things-execute` and `things-triage` skills, so asking in
+  plain words loads the same procedures
 
-Without it, the extension looks in the session's git repository: its `things.project` git config (`git config things.project my-project`), else the repository name from the `origin` remote's URL, such as `things` for `git@github.com:me/things.git`. pi inherits `THINGS_PROJECT` from a shell with mise active. With a project, the extension adds:
-
-- **MCP server** — `things`, at `THINGS_MCP_URL` (default `http://127.0.0.1:7720/mcp`), sending the project as the `X-Things-Project` header and the writer's host, session and model (below), with a `description` pi lists it by in the system prompt. Its tools are named `mcp__things__<tool>`.
-- **Commands** — `/things-plan`, `/things-execute <id> [<id>...]` and `/things-triage`, prompt templates under `prompts/`.
-- **Skills** — `things-plan`, `things-execute` and `things-triage` under `skills/`, so the model can load a procedure when a request matches, or you can force one with `/skill:<name>`.
-
-Each command and skill tells the model to load its procedure from the server's `prime` tool. Without a project the extension adds nothing. The repo needs no `.pi/mcp.json`; a `things` server in one takes precedence over the extension's.
-
-Besides the project, the server gets three headers that say who made each write:
-
-- `X-Things-Host`: `THINGS_HOST` when set, else the machine's hostname up to its first dot -- the domain can change with the network.
-- `X-Things-Session`: pi's session id.
-- `X-Things-Model`: the current model as `provider/id`, for example `anthropic/claude-sonnet-4-5`.
-
-Each value keeps printable ASCII only, up to 200 characters, and an empty one isn't sent. pi sets headers when it connects, so the extension registers the server once the session starts, then again when the session or model changes (`/new`, `/resume`, `/model`), which reconnects it.
-
-`index.ts` works out the project from the session's directory, with `projectFor` in `project.ts`, when the session starts and when pi discovers resources. It registers the server with `pi.registerMcpServer` from its `session_start` and `model_select` handlers, and the skills and prompts through a `resources_discover` handler rather than the manifest's `skills` and `prompts` keys, which would add them to every session.
+Each command and skill tells the agent to load its procedure from the server's
+`prime` tool.
 
 ## Install
 
-Install a release from the repo's tag; the root `package.json` points pi at this directory:
+From a clone of things:
 
-```bash
-pi install git:github.com/michaeldwan/things@v<version>
+```sh
+pi install ~/src/things/harness/pi
 ```
 
-To update, run it again with the new tag. The things README covers the private-repo login this needs.
+pi loads the extension from the clone, so after a `git pull` start a new
+session or run `/reload`. To try it for one session without installing, start
+pi with `pi -e ~/src/things/harness/pi`.
 
-From a checkout, install it in place; pi loads it from the path without copying, so an edit takes effect at the next session or `/reload`:
+Tell it where your server is in your shell profile. Without `THINGS_MCP_URL`
+the extension adds nothing and says so when the session starts:
 
-```bash
-pi install /path/to/things/harness/pi
+```sh
+export THINGS_MCP_URL=https://things.example.com/mcp
 ```
 
-`mise run dogfood` does this from the main checkout. To try a branch for one session against a dev server: `THINGS_MCP_URL=http://127.0.0.1:7719/mcp pi -e ./harness/pi`.
+Start pi in a repo, run `/mcp`, choose `things` and sign in through Cloudflare
+Access in your browser.
+
+The session's project is `THINGS_PROJECT`, else the repo's `things.project`
+git config, else the name of the repo `origin` points at. A session with no
+project gets no things server and no commands. Writes record your machine,
+pi's session id and the model you're running.
+
+The [agents guide](../../docs/connect-agents.md) covers choosing a project, what each
+write records and updating.

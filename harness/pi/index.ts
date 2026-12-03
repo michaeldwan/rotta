@@ -3,14 +3,14 @@
  *
  * A session's project is `THINGS_PROJECT` when set; else, in the session's
  * directory, the `things.project` git config, else the repository name from
- * the `origin` remote's URL. With a project, the extension registers the
- * `things` MCP server, at `THINGS_MCP_URL` (default
- * `http://127.0.0.1:7720/mcp`) with the project in the `X-Things-Project`
- * header, and adds the things procedures: the `things-plan`, `things-execute`
+ * the `origin` remote's URL. With a project and `THINGS_MCP_URL` set, the
+ * extension registers the `things` MCP server at that URL, with the project
+ * in the `X-Things-Project` header, and adds the things procedures: the `things-plan`, `things-execute`
  * and `things-triage` skills, and the `/things-plan`, `/things-execute` and
  * `/things-triage` commands (prompt templates). Each tells the model to load
  * its procedure from the server's `prime` tool. Without a project it registers
- * nothing.
+ * nothing. With a project and no `THINGS_MCP_URL` it registers nothing and says
+ * so once, since there's no server to find without it.
  *
  * The server records who made each write from `X-Things-Host`, the machine
  * (`THINGS_HOST`, else the hostname up to its first dot), `X-Things-Session`,
@@ -38,7 +38,10 @@ import { projectFor } from "./project.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-const DEFAULT_MCP_URL = "http://127.0.0.1:7720/mcp";
+/** The things server's MCP URL, `THINGS_MCP_URL`, or undefined when unset or blank. */
+function serverUrl(): string | undefined {
+  return process.env.THINGS_MCP_URL?.trim() || undefined;
+}
 
 /** Each `skills/<name>/SKILL.md` next to this file. */
 function skillPaths(): string[] {
@@ -94,9 +97,21 @@ export default function (pi: ExtensionAPI) {
 
   // Registering again reconnects the server, so only a change registers.
   let registered: string | undefined;
+  let warned = false;
   const register = (ctx: ExtensionContext, model: ModelRef) => {
     const project = headerValue(projectFor(ctx.cwd));
     if (!project) return;
+    const url = serverUrl();
+    if (!url) {
+      if (!warned) {
+        warned = true;
+        ctx.ui.notify(
+          "things: THINGS_MCP_URL isn't set, so this session has no things server or commands. Set it to your server's MCP URL and start a new session.",
+          "warning",
+        );
+      }
+      return;
+    }
     const headers: Record<string, string> = { "X-Things-Project": project };
     const parts = {
       "X-Things-Host": host(),
@@ -109,7 +124,7 @@ export default function (pi: ExtensionAPI) {
     registered = key;
     pi.registerMcpServer("things", {
       type: "http",
-      url: process.env.THINGS_MCP_URL || DEFAULT_MCP_URL,
+      url,
       // pi lists the server in its system prompt with this sentence, and tool
       // search ranks the server's tools by it.
       description:
@@ -121,6 +136,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => register(ctx, ctx.model));
   pi.on("model_select", (event, ctx) => register(ctx, event.model));
   pi.on("resources_discover", (event) =>
-    projectFor(event.cwd) ? { skillPaths: skillPaths(), promptPaths: promptPaths() } : {},
+    projectFor(event.cwd) && serverUrl()
+      ? { skillPaths: skillPaths(), promptPaths: promptPaths() }
+      : {},
   );
 }

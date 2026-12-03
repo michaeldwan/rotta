@@ -13,6 +13,8 @@ import { tempDir as makeTempDir } from "./processes.ts";
 const script = fileURLToPath(new URL("../../../scripts/install-codex", import.meta.url));
 const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 const helper = join(checkout, "harness", "codex", "scripts", "project-header");
+/** The THINGS_MCP_URL each run gets unless it passes its own. */
+const serverUrl = "https://things.example.com/mcp";
 
 const tempDir = () => makeTempDir("things-install-codex-");
 
@@ -65,6 +67,7 @@ const setup = async (
     const result = spawnSync(script, [checkout], {
       env: {
         ...inherited,
+        THINGS_MCP_URL: serverUrl,
         HOME: home,
         CODEX_HOME: codexHome,
         STUB_STATE: state,
@@ -89,7 +92,7 @@ const setup = async (
   };
 };
 
-const thingsTable = (url = "http://127.0.0.1:7720/mcp") =>
+const thingsTable = (url = serverUrl) =>
   `[mcp_servers.things]\nurl = "${url}"\nhttp_headers_helper = "${helper}"\n`;
 
 describe("scripts/install-codex", () => {
@@ -103,6 +106,16 @@ describe("scripts/install-codex", () => {
       "plugin add things@things",
     ]);
     assert.strictEqual(await codex.read(), thingsTable());
+  });
+
+  it("refuses without THINGS_MCP_URL, leaving the config as it was", async () => {
+    const before = 'model = "gpt-5.5"\n';
+    const codex = await setup({ config: before });
+    const { result, calls } = await codex.run({ THINGS_MCP_URL: "" });
+    assert.notStrictEqual(result.status, 0);
+    assert.match(result.stderr, /THINGS_MCP_URL/);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(await codex.read(), before);
   });
 
   it("writes THINGS_MCP_URL after the tables already there", async () => {
@@ -208,7 +221,12 @@ describe("scripts/install-codex", () => {
   it("refuses a directory that isn't a things checkout before running codex", async () => {
     const elsewhere = await tempDir();
     const result = spawnSync(script, [elsewhere], {
-      env: { ...process.env, CODEX_HOME: join(elsewhere, "codex-home"), PATH: "/usr/bin:/bin" },
+      env: {
+        ...process.env,
+        THINGS_MCP_URL: serverUrl,
+        CODEX_HOME: join(elsewhere, "codex-home"),
+        PATH: "/usr/bin:/bin",
+      },
       encoding: "utf8",
     });
     assert.strictEqual(result.status, 1);
