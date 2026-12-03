@@ -26,7 +26,9 @@ describe("markdown", () => {
       { ref: 12, text: "R12" },
       ", (",
       { ref: 34, text: "#34" },
-      "), T7 and R404 but not xR5",
+      "), ",
+      { ref: 7, text: "T7" },
+      " and R404 but not xR5",
     ]);
   });
 });

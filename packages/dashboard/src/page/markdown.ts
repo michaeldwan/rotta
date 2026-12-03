@@ -7,7 +7,8 @@ import { type Html, Markdown, MarkdownParser } from "@effect/ui/html";
 // rendered: the parser refuses it, and the text is parsed again with each
 // `<` outside code escaped, so it shows as written. Link and image URLs are
 // limited to relative, http(s), mailto and tel by the parser. `R12` and
-// `#12` become links to things that exist.
+// `#12` become links to things that exist, and so does `T12`, the prefix
+// ids had before the rename, which older text still uses.
 
 type Document = Markdown.Document;
 
@@ -61,14 +62,14 @@ export const parseText = (source: string): Document | undefined => {
   return document;
 };
 
-/** A piece of text with its thing references split out: `R12` or `#12` after a space, a bracket or the start. */
+/** A piece of text with its thing references split out: `R12`, `T12` or `#12` after a space, a bracket or the start. */
 export const splitRefs = (
   text: string,
   exists: (id: number) => boolean,
 ): ReadonlyArray<string | { readonly ref: number; readonly text: string }> => {
   const parts: Array<string | { readonly ref: number; readonly text: string }> = [];
   let at = 0;
-  for (const found of text.matchAll(/(^|[\s([])([R#])(\d+)\b/g)) {
+  for (const found of text.matchAll(/(^|[\s([])([RT#])(\d+)\b/g)) {
     const id = Number(found[3]);
     if (!exists(id)) continue;
     const start = found.index + found[1]!.length;
