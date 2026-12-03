@@ -347,8 +347,9 @@ blocks what. `⌘K` searches titles and ids, and `?` lists every key.
 From the page you can approve goals, close a reviewed plan, reopen something,
 comment, capture a note, task or plan (`C`), move notes from the inbox under a
 plan, turn a note into a task, cancel things, and release a stuck claim.
-Closing a plan with open notes left under it moves them to the inbox. Closes
-and cancels can be undone from the toast. If a thing's status changed after
+Closing a plan with open notes left under it moves them to the inbox. A close
+or cancel can be undone from the toast, unless it also closed things under
+it. Undoing a plan's close reopens the plan and leaves its notes in the inbox. If a thing's status changed after
 your page loaded, your change is refused and nothing is written.
 
 Things with a body get a short generated summary of one to three sentences,

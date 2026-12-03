@@ -106,6 +106,8 @@ back.
 Start `worker-dev`, then start your agent from the checkout with the dev
 server's URL. The integrations have no default server, and a `THINGS_MCP_URL`
 in your shell profile points at your own deployment, so set it for the session.
+Check too that no other MCP configuration your agent loads names a `things`
+server on your deployment, or the session's writes land there.
 
 Claude Code and pi load the integration straight from the checkout:
 

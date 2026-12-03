@@ -84,7 +84,10 @@ mise use node@24 pnpm@11.17.0
 ```
 
 The last line pins the same Node and pnpm the clone uses, in a `mise.toml`
-for this repo. You now have:
+for this repo. The `pnpm` commands from here on need mise
+[activated in your shell](https://mise.jdx.dev/getting-started.html#activate-mise),
+so that this repo's pnpm is the one on your PATH. If it isn't, put
+`mise exec --` in front of each one. You now have:
 
 | File                   | What it does                                                       |
 | ---------------------- | ------------------------------------------------------------------ |
@@ -94,27 +97,20 @@ for this repo. You now have:
 | `package.json`         | Links `@things/worker` from the clone and pins `cf` and `wrangler` |
 | `pnpm-workspace.yaml`  | Lets pnpm run the build scripts `esbuild` and `workerd` need       |
 
-Edit `package.json`. Give it your own name, and point `@things/worker` at the
-clone's `packages/worker`, relative to this repo:
+Edit two lines of `package.json`. Give it your own name, and point
+`@things/worker` at the clone's `packages/worker`, relative to this repo:
 
 ```json
-{
   "name": "things-deployment",
-  "private": true,
-  "type": "module",
-  "dependencies": {
+```
+
+```json
     "@things/worker": "link:../things/packages/worker"
-  },
-  "devDependencies": {
-    "cf": "1.0.0-beta.12",
-    "wrangler": "4.147.0"
-  }
-}
 ```
 
 It has to be `link:`. A `file:` dependency copies the package without the rest
-of the clone it builds from. Keep the `cf` and `wrangler` versions the example
-pins.
+of the clone it builds from. Leave the `cf` and `wrangler` versions as the
+example pins them.
 
 Edit `things.ts` with your Worker name and hostname:
 
@@ -443,7 +439,8 @@ your account can call. You call it from a small Worker you run on your own
 machine with `wrangler dev`, which reaches the deployed one through a remote
 service binding.
 
-Make a directory for it outside the deployment repo with two files.
+Make a directory for it outside the deployment repo, such as
+`~/things-restore`, with two files.
 `wrangler.jsonc`, with `service` set to your Worker's name:
 
 ```jsonc
@@ -462,24 +459,38 @@ Make a directory for it outside the deployment repo with two files.
 ```js
 export default {
   async fetch(request, env) {
+    if (
+      request.url !== "http://127.0.0.1:8788/restore" ||
+      request.method !== "POST" ||
+      request.headers.get("content-type") !== "application/json"
+    ) {
+      return new Response(null, { status: 404 });
+    }
     const { project, key } = await request.json();
     return Response.json(await env.ADMIN.restoreProject(project, key));
   },
 };
 ```
 
-Run it, signed in to the same account:
+The check at the top matters. This Worker can overwrite a live project, and a
+web page open in your browser can send requests to a port on your machine. It
+can't send one with a JSON content type without the Worker's permission, so
+only a deliberate request like the `curl` below gets through.
+
+Run it from the deployment repo, so it uses the Wrangler pinned there, signed
+in to the same account and listening only on your machine:
 
 ```sh
-cd ~/things-restore
-npx wrangler@4.147.0 login
-npx wrangler@4.147.0 dev
+cd ~/src/things-deployment
+pnpm exec wrangler dev -c ~/things-restore/wrangler.jsonc --ip 127.0.0.1 --port 8788
 ```
+
+If Wrangler says you aren't signed in, run `pnpm exec wrangler login` first.
 
 Then, from another terminal, name the project and the backup's key:
 
 ```sh
-curl -sS http://localhost:8787 -H 'content-type: application/json' \
+curl -sS http://127.0.0.1:8788/restore -H 'content-type: application/json' \
   -d '{"project":"acme/web","key":"backups/projects/acme%2Fweb/2026-11-30T03:00:00.000Z-scheduled.json"}'
 ```
 

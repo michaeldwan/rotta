@@ -167,7 +167,10 @@ description and `bound_digest`, the goal's digest when the stamp was written.
 The latest stamp is the one with the highest id. The `goals_current` view
 reads a goal whose digest no longer matches its latest stamp's as declared,
 which is how editing a goal's text voids its approval and putting the text
-back restores it. SHA-256 is written in plain JavaScript there so the digest
+back restores it. An `unmet` stamp is the exception: it never approves
+anything, so under one the view compares the goal with the latest stamp that
+isn't `unmet`. The goal reads approved when that stamp is `approved` or
+`achieved` and its digest matches, and declared otherwise. SHA-256 is written in plain JavaScript there so the digest
 is computed synchronously inside the write transaction.
 
 **Comments and history.** `comments` holds each comment's body, and for a

@@ -167,10 +167,11 @@ THINGS_PROJECT=things THINGS_MCP_URL=http://127.0.0.1:8787/mcp \
 codex -c 'mcp_servers.things.url="http://127.0.0.1:8787/mcp"'
 ```
 
-Without the URL override, each uses the `THINGS_MCP_URL` in your environment, which is the hosted
-server's. Codex reads neither variable when it
-runs: its server URL is the one `scripts/install-codex` wrote, and it finds the
-project from git. Limit shell tools when testing agents.
+Without the URL override, Claude Code and pi use the `THINGS_MCP_URL` in your
+environment, which is the hosted server's. Codex reads neither variable when
+it runs: without `-c` it uses the URL `scripts/install-codex` wrote, also the
+hosted server's, whatever the shell exports, and it finds the project from
+git. Limit shell tools when testing agents.
 Check for extra MCP configurations pointing at the hosted server. `--strict-mcp-config`
 isn't a substitute -- it also drops Claude Code's plugin server. The worktree
 pi extension claims registration before an installed copy; only one registers.
