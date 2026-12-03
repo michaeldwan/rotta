@@ -1,4 +1,4 @@
-things tracks notes, tasks, and plans. Load procedures with `prime`.
+rotta tracks notes, tasks, and plans. Load procedures with `prime`.
 
 ## Tools
 
