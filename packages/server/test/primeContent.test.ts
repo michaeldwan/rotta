@@ -9,7 +9,7 @@ import {
   renderInstructions,
   renderNoProject,
   renderTopic,
-  ThingsToolkit,
+  RottaToolkit,
   harnesses,
   topics,
 } from "../src/index.ts";
@@ -31,7 +31,7 @@ describe("the MCP instructions", () => {
 
   it("name every tool the server serves", () => {
     const instructions = renderInstructions(primeText, { project: "things", isNew: false });
-    const names = Object.keys(ThingsToolkit.tools);
+    const names = Object.keys(RottaToolkit.tools);
     assert.include(names, "prime");
     for (const name of names) assert.include(instructions, `\`${name}\``, name);
   });

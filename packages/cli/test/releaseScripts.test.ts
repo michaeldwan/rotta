@@ -12,7 +12,7 @@ import { notReleaseTags, releaseTags } from "./releaseTags.ts";
 
 const scripts = fileURLToPath(new URL("../../../scripts/", import.meta.url));
 
-const tempDir = () => makeTempDir("things-release-");
+const tempDir = () => makeTempDir("rotta-release-");
 
 /** The files whose top-level version a release sets. */
 const versioned = [

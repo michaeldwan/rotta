@@ -36,5 +36,5 @@ export {
   layerProjectServer,
   layerRegistrations,
   PrimeToolkit,
-  ThingsToolkit,
+  RottaToolkit,
 } from "./tools.ts";

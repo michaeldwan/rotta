@@ -83,7 +83,7 @@ const toolOf = (name: ToolName) => {
 
 const operationNames = Object.keys(operations) as ReadonlyArray<OperationName>;
 
-export const ThingsToolkit = Toolkit.make(
+export const RottaToolkit = Toolkit.make(
   ...[...operationNames, "prime" as const].map((name) => toolOf(name)),
 );
 
@@ -100,7 +100,7 @@ type Handler = (input: unknown) => Effect.Effect<unknown, ToolRefusal, McpSchema
  * when the write created it. A first write the directory refuses the project's
  * name for (taken since the request named it) is a validation refusal.
  */
-export const layerHandlers = ThingsToolkit.toLayer(
+export const layerHandlers = RottaToolkit.toLayer(
   Effect.gen(function* () {
     const database = yield* ProjectDatabase;
     const identity = yield* Identity;
@@ -138,7 +138,7 @@ export const layerHandlers = ThingsToolkit.toLayer(
 
 /** Registers the tools and prompts on a project's `McpServer`. */
 export const layerRegistrations = Layer.mergeAll(
-  Layer.effectDiscard(registerToolkit(ThingsToolkit)),
+  Layer.effectDiscard(registerToolkit(RottaToolkit)),
   Layer.effectDiscard(registerPrompts),
 ).pipe(Layer.provide(layerHandlers));
 
