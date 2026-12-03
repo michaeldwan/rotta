@@ -213,6 +213,15 @@ describe("dogfood harness installation", () => {
     });
   }
 
+  it("changes nothing without THINGS_MCP_URL when codex is available", async () => {
+    const flow = await setup(harnesses, false);
+    const result = flow.run({ THINGS_MCP_URL: "" });
+    assert.notStrictEqual(result.status, 0);
+    assert.include(result.stderr, "THINGS_MCP_URL");
+    assert.deepStrictEqual(await flow.calls(), []);
+    assert.strictEqual(await readFile(flow.config, "utf8"), flow.originalConfig);
+  });
+
   it("installs fresh integrations when successful listings report absence", async () => {
     const flow = await setup(harnesses, false);
     const result = flow.run();

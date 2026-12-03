@@ -4,6 +4,13 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 
+# scripts/install-codex refuses without a server URL. Check before the other
+# harnesses change, so a missing URL leaves every integration as it was.
+if [ -x "$(command -v codex)" ] && [ -z "${THINGS_MCP_URL:-}" ]; then
+  echo "install-harnesses: THINGS_MCP_URL isn't set, and the Codex integration needs it. Set it to your things server's MCP URL, such as https://things.example.com/mcp, and run this again." >&2
+  exit 1
+fi
+
 if [ -x "$(command -v claude)" ]; then
   # Local marketplaces load this checkout in place. Re-point an existing
   # marketplace first; removing it uninstalls its plugin.
