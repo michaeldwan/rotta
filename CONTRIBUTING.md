@@ -160,8 +160,9 @@ mise run ci         # what CI runs
 
 CI runs on every pull request. First it packs the worker and the CLI as
 they'd be published, installs `examples/cloudflare` and the CLI from those
-tarballs outside the workspace, and runs the MCP suite against the example
-under `cf dev`, with a push and pull through the packed CLI. Then `lint`,
+tarballs outside the workspace, typechecks the example and dry-runs its
+deploy. Against a build of the example, it runs the deployment smoke test and
+the push and pull tests, through the packed CLI. Then `lint`,
 `test` one suite at a time, and `fmt-check`. `mise run ci` runs the same
 sequence. `examples/cloudflare` depends on the worker at its release version,
 and the example job fails when the two differ.
@@ -329,7 +330,9 @@ exists. So the first time, each package is published by hand, once:
    doesn't yet show that trusted publishing works.
 5. On npmjs.com, open each package's **Settings** and add a trusted
    publisher: GitHub Actions, this repository, and the workflow file
-   `release.yml`. A new trusted publisher expires if it hasn't published
+   `release.yml`. Under **Allowed actions**, allow `npm publish`: the
+   workflow publishes directly, and without it npm allows only staged
+   publishing. A new trusted publisher expires if it hasn't published
    within 2 days, so add them right before you cut the next release.
 6. Cut the next release with `mise run release`, and check that its publish
    job published all three packages. That is the first publish through the

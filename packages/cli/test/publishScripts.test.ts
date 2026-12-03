@@ -81,7 +81,12 @@ describe("packages", () => {
   it("are each versioned by scripts/release and checked by scripts/check-release-tag", () => {
     for (const script of ["release", "check-release-tag"]) {
       const text = readFileSync(new URL(`../../../scripts/${script}`, import.meta.url), "utf8");
-      for (const dir of packages) assert.include(text, `${dir}/package.json`, script);
+      // The scripts' code, without the comments that also name the files.
+      const code = text
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("#"))
+        .join("\n");
+      for (const dir of packages) assert.include(code, `${dir}/package.json`, script);
     }
   });
 });

@@ -433,6 +433,25 @@ forward: an older build refuses a database a newer one has upgraded, so
 rolling the Worker back to an earlier version leaves upgraded projects
 unreadable. See [Recover from a bad upgrade](#recover-from-a-bad-upgrade).
 
+### Move a linked deployment to the package
+
+A deployment repo set up before the worker was published depends on a clone
+of this repo through a `link:` dependency, such as
+`"@rotta/worker": "link:../rotta/packages/worker"`, and imports from that
+name. Adding the package alone leaves those imports, and the link, in place,
+so the next deploy still builds from the clone. Move it over once:
+
+1. Remove the linked dependency with `pnpm remove <its name>`, and add the
+   package with `pnpm add --save-exact @michaeldwan/rotta-worker@<version>`.
+2. Replace `worker.ts` and `cloudflare.config.ts` with the ones in
+   [step 1](#1-create-the-deployment-repo), and add its `tsconfig.json` and
+   development dependencies.
+3. In your settings file, import `access` from
+   `@michaeldwan/rotta-worker/access`, and name the file `rotta.ts`, which
+   `worker.ts` and `cloudflare.config.ts` import. Keep its `name` as it was.
+
+Then dry-run and deploy as above. The deployment no longer needs the clone.
+
 ## Add and remove people
 
 People are the email rules in your Access policy. To add someone, add an email
