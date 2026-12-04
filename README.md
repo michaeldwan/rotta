@@ -10,6 +10,15 @@ Here's the TLDR process:
 2. **Execute (`/rotta:execute`):** Parallel subagents build the task graph in isolated worktrees until the goals are verified. The plan adapts to changes in execution as long as the goals remain the same.
 3. **Review:** Come back to finished work. Test it out, provide feedback, ask questions, and ship when ready.
 
+<details>
+<summary><strong>Ask your agent if this fits how you work</strong></summary>
+
+```text
+Look at https://github.com/michaeldwan/rotta (read README.md, docs/how-it-works.md, and the procedures in prime/). Then check my recent sessions and tell me honestly whether this workflow is worth trying for how I actually work -- where would it have helped, where would it just add overhead, and what are the catches?
+```
+
+</details>
+
 ## Why I built this
 
 Coding agents are quite good at reaching a goal over hours or days if they have clear
@@ -156,6 +165,18 @@ needs a clone of this repo.
 You need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io), git, a
 Cloudflare account, and one of Claude Code, pi, or Codex.
 
+<details>
+<summary><strong>Fastest path: paste this into your agent</strong></summary>
+
+Open your agent in a new empty directory (for example `~/rotta-deployment`) and
+paste:
+
+```text
+Set up rotta on my Cloudflare account and help me connect my agent, following https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md. Ask me for my Worker name, hostname, and allowed email addresses first, and get my approval before making any change to my Cloudflare account or local agent config.
+```
+
+</details>
+
 ### 1. Deploy the server
 
 A deployment is one Cloudflare Worker at a hostname you choose, sitting behind
@@ -168,12 +189,9 @@ your allowlist can read and write every project on that deployment.
 - **What it costs:** Free. rotta fits within Cloudflare's free plans. Enabling
   Zero Trust and R2 walks you through a $0 checkout.
 - **How to set it up:** Your deployment is a small 6-file repo of your own that
-  depends on `@michaeldwan/rotta-worker`. The fastest way is to have your agent
-  do it: open an empty directory and ask it to set up rotta on Cloudflare
-  following
-  [skills/rotta-cloudflare-setup/SKILL.md](https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md).
-  It asks for approval before every change to your account. To set it up by
-  hand, follow the [Cloudflare guide](docs/cloudflare.md).
+  depends on `@michaeldwan/rotta-worker`. Use the agent prompt above (backed by
+  [skills/rotta-cloudflare-setup/SKILL.md](https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md)),
+  or do it by hand with the [Cloudflare guide](docs/cloudflare.md).
 
 <details>
 <summary><strong>Or try it locally first (no Cloudflare account)</strong></summary>
@@ -186,6 +204,12 @@ and start the Worker:
 ```sh
 echo 'ROTTA_DEV_EMAIL=you@example.com' > .dev.vars
 pnpm exec cf dev --mode dev
+```
+
+Or paste this into your agent in an empty directory:
+
+```text
+Create a local-only rotta deployment repo following step 1 of https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#1-create-the-deployment-repo, set ROTTA_DEV_EMAIL in .dev.vars, and start it with `pnpm exec cf dev --mode dev`. Skip Cloudflare Access and do not deploy.
 ```
 
 The dashboard runs at `http://127.0.0.1:8787/` and MCP at
