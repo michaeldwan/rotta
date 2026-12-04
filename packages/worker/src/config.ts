@@ -1,5 +1,4 @@
 import { bindings, exports, triggers, type ConfigContext, type WorkerConfig } from "cf/config";
-import { buildHost } from "../scripts/buildHost.ts";
 import type { WorkerOptions } from "./options.ts";
 
 export const compatibilityDate = "2026-08-15";
@@ -42,8 +41,10 @@ export const rottaRouting = (domain: WorkerOptions["domain"]) => {
   return { domains: workersDev ? [] : [domain], workersDev, previewUrls: false };
 };
 
-// Use the linked checkout's assets and prime text even when cf runs from
-// an outside app and the checkout has not been built yet.
+/**
+ * A deployment's Worker config. The published package embeds the dashboard and
+ * prime text already; a linked checkout builds them first (linkedConfig.ts).
+ */
 export const rottaWorker =
   (
     options: WorkerOptions,
@@ -58,7 +59,6 @@ export const rottaWorker =
     if (deploy && options.auth.allowsAnonymous) {
       console.warn("Warning: this deployment accepts requests without authentication.");
     }
-    await buildHost();
     return {
       name: options.name,
       entrypoint,

@@ -1,4 +1,4 @@
-import { createWorker } from "@rotta/worker";
+import { createWorker } from "@michaeldwan/rotta-worker";
 import { options } from "./rotta.ts";
 
 const rotta = createWorker(options);

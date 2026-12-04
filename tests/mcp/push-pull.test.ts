@@ -1,9 +1,10 @@
 // Transfers between the local test Worker and scratch SQLite files.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createClient } from "./client.js";
+import { exampleHost } from "./example.js";
 import { startServer, rotta, type TestServer } from "./launcher.js";
 import { tableRows } from "./rows.js";
 
@@ -170,5 +171,51 @@ describe("push and pull", { timeout: 60_000 }, () => {
     ]);
     expect(tableRows(database(local, "alpha"))).toEqual(expected);
     expect(tableRows(printed(pulled.stdout)["saved"] as string)).toEqual(before);
+  });
+
+  test("a project pulled and pushed back with --replace is unchanged", async () => {
+    const before = await show(remote, "fixture", ids);
+    const store = await scratchStore();
+    const pulled = await rotta(["pull", "fixture", origin, "--dir", store], store);
+    expect(pulled.code, pulled.stderr).toBe(0);
+    const rows = tableRows(database(store, "fixture"));
+
+    const pushed = await rotta(["push", "fixture", origin, "--replace", "--dir", store], store);
+    expect(pushed.code, pushed.stderr).toBe(0);
+    expect(await show(remote, "fixture", ids)).toEqual(before);
+    const again = await scratchStore();
+    const repulled = await rotta(["pull", "fixture", origin, "--dir", again], again);
+    expect(repulled.code, repulled.stderr).toBe(0);
+    expect(tableRows(database(again, "fixture"))).toEqual(rows);
+  });
+
+  // The packed CLI is the one a user installs, with no checkout around it.
+  test.runIf(exampleHost)(
+    "the packed CLI reports its release version and needs --dir",
+    async () => {
+      const { version } = JSON.parse(
+        await readFile(new URL("../../packages/cli/package.json", import.meta.url), "utf8"),
+      ) as { version: string };
+      const printedVersion = await run(["--version"]);
+      expect(printedVersion.code, printedVersion.stderr).toBe(0);
+      expect(printedVersion.stdout.trim()).toBe(`rotta ${version}`);
+
+      const store = await scratchStore();
+      for (const command of ["pull", "push"]) {
+        const result = await rotta([command, "fixture", origin], store);
+        expect(result.code, command).not.toBe(0);
+        expect(result.stderr, command).toContain("--dir");
+      }
+    },
+  );
+
+  // A server off loopback loads the sign-in module, which the build emits as
+  // its own file. Sign-in reaches the server before opening a browser, so a
+  // host that never resolves stops it there.
+  test.runIf(exampleHost)("the packed CLI loads sign-in for a hosted server", async () => {
+    const store = await scratchStore();
+    const result = await rotta(["pull", "fixture", "https://rotta.invalid", "--dir", store], store);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("sign in to https://rotta.invalid: the server didn't answer");
   });
 });

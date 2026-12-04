@@ -2,19 +2,23 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { inject } from "vitest";
 import { createClient, type Actor } from "./client.js";
+import { exampleHost } from "./example.js";
 import { hostedUser, inheritedEnv, seedProjects, testRuntime } from "./hosted.js";
 
-const cli = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
+const source = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
 
-/** Runs the CLI without inheriting the caller's store or server settings. */
+/**
+ * Runs the CLI without inheriting the caller's store or server settings: the
+ * packed CLI against the example, else the checkout's source.
+ */
 export function rotta(cliArgs: string[], cwd: string, env: Record<string, string> = {}) {
+  // The installed command, as a user runs it, or the source under this Node.
+  const [command, args] = exampleHost
+    ? [inject("installedCli"), cliArgs]
+    : [process.execPath, [source, ...cliArgs]];
   return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
-    execFile(
-      process.execPath,
-      [cli, ...cliArgs],
-      { cwd, env: { ...inheritedEnv(), ...env } },
-      (error, stdout, stderr) =>
-        resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
+    execFile(command, args, { cwd, env: { ...inheritedEnv(), ...env } }, (error, stdout, stderr) =>
+      resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
     ),
   );
 }

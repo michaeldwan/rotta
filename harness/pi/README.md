@@ -12,15 +12,12 @@ Each command and skill tells the agent to load its procedure from the server's
 
 ## Install
 
-From a clone of rotta:
-
 ```sh
-pi install ~/src/rotta/harness/pi
+pi install npm:pi-rotta
 ```
 
-pi loads the extension from the clone, so after a `git pull` start a new
-session or run `/reload`. To try it for one session without installing, start
-pi with `pi -e ~/src/rotta/harness/pi`.
+To update, run `pi update npm:pi-rotta`, then start a new session or run
+`/reload`.
 
 Tell it where your server is in your shell profile. Without `ROTTA_MCP_URL`
 the extension adds nothing and says so when the session starts:
@@ -37,5 +34,5 @@ git config, else the name of the repo `origin` points at. A session with no
 project gets no rotta server and no commands. Writes record your machine,
 pi's session id and the model you're running.
 
-The [agents guide](../../docs/connect-agents.md) covers choosing a project, what each
-write records and updating.
+The [agents guide](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md)
+covers choosing a project, what each write records and updating.

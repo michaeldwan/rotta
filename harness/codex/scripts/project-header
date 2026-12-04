@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The http_headers_helper for the rotta MCP server in ~/.codex/config.toml.
+# The http_headers_helper for the rotta MCP server in Codex's config.toml,
+# run from the installed plugin in Codex's plugin cache.
 # Codex runs it once per connection, with no arguments, in the session's
 # directory, and sends the JSON object it prints as request headers:
 #

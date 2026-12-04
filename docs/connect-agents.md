@@ -6,15 +6,8 @@ and triage, and tells the server which project the session works in and who's
 making each change. Any other MCP client can connect too -- see
 [Other MCP clients](#other-mcp-clients).
 
-Everything here installs from a clone of rotta, as in the
-[README](../README.md#get-started):
-
-```sh
-git clone https://github.com/michaeldwan/rotta ~/src/rotta
-cd ~/src/rotta
-mise settings experimental=true
-mise install
-```
+Each integration installs from the rotta repo on GitHub or from npm. None
+needs a copy of the repo.
 
 ## Install
 
@@ -29,93 +22,106 @@ The server sits behind Cloudflare Access, so you sign in once per agent: the
 agent opens the Access login in your browser and you sign in with an email
 your Access policy allows.
 
-<details>
-<summary><strong>Claude Code</strong></summary>
+To try rotta against a [deployment repo run locally](cloudflare.md#run-the-deployment-repo-locally),
+use `http://127.0.0.1:8787/mcp` instead. It needs no sign-in.
+
+### Claude Code
 
 ```sh
-claude plugin marketplace add ~/src/rotta
+claude plugin marketplace add michaeldwan/rotta
 claude plugin install rotta@rotta
 ```
 
-This adds the clone as a plugin marketplace named `rotta` and installs its
-`rotta` plugin. Start Claude Code from a shell where `ROTTA_MCP_URL` is set,
-run `/mcp`, pick the `rotta` server and sign in.
-
-To update, pull the clone, refresh the marketplace and the plugin, then restart
-Claude Code:
+This adds the repo as a plugin marketplace named `rotta` and installs its
+`rotta` plugin. `michaeldwan/rotta` clones over SSH when you have GitHub SSH
+keys set up. Without them, use the HTTPS URL:
 
 ```sh
-git -C ~/src/rotta pull
+claude plugin marketplace add https://github.com/michaeldwan/rotta.git
+```
+
+Start Claude Code from a shell where `ROTTA_MCP_URL` is set, run `/mcp`,
+pick the `rotta` server and sign in.
+
+To update, refresh the marketplace, update the plugin, then restart Claude
+Code:
+
+```sh
 claude plugin marketplace update rotta
 claude plugin update rotta@rotta
 ```
 
-</details>
-
-<details>
-<summary><strong>pi</strong></summary>
+### pi
 
 ```sh
-pi install ~/src/rotta/harness/pi
+pi install npm:pi-rotta
 ```
 
-pi loads the extension from the clone. Start pi in a repo, run `/mcp`, choose
-`rotta` and sign in.
+This installs the [`pi-rotta`](../harness/pi/README.md) package from npm.
+Start pi in a repo, run `/mcp`, choose `rotta` and sign in.
 
 The extension only connects a session that has a project. In a session
 without one there's no `rotta` server and no `/rotta-*` commands -- see
 [Choose a project](#choose-a-project).
 
-To update, pull the clone, then start a new session or run `/reload`:
+To update, run this, then start a new session or run `/reload`:
 
 ```sh
-git -C ~/src/rotta pull
+pi update npm:pi-rotta
 ```
 
-To try the extension for one session without installing it, start pi with
-`pi -e ~/src/rotta/harness/pi`.
+You can install from GitHub instead, with
+`pi install https://github.com/michaeldwan/rotta`, and update with
+`pi update https://github.com/michaeldwan/rotta`.
 
-</details>
+### Codex
 
-<details>
-<summary><strong>Codex</strong></summary>
-
-Run the install script from the clone, then sign in:
+Install the plugin, which adds the `$rotta:*` skills:
 
 ```sh
-cd ~/src/rotta
-scripts/install-codex
+codex plugin marketplace add michaeldwan/rotta
+codex plugin add rotta@rotta
+```
+
+Codex doesn't read `ROTTA_MCP_URL`, and the plugin can't name your server,
+so add the server to `~/.codex/config.toml` yourself, with your hostname:
+
+```toml
+[mcp_servers.rotta]
+url = "https://rotta.example.com/mcp"
+http_headers_helper = '"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/rotta/rotta/*/scripts/project-header'
+```
+
+Then sign in:
+
+```sh
 codex mcp login rotta
 ```
 
-The script needs `codex` and `node` on your PATH. It adds a
-`[mcp_servers.rotta]` entry to `~/.codex/config.toml` (or
-`$CODEX_HOME/config.toml`) and installs the `rotta` plugin from the clone.
-The rest of your Codex config stays as it was. If Codex can't load the file
-afterward, the script puts the old one back and prints Codex's error.
+`http_headers_helper` runs the plugin's `scripts/project-header` from where
+Codex installed it, to send the session's project with each connection.
 
-Codex stores the server URL in that entry, so the script reads
-`ROTTA_MCP_URL` when it runs and Codex ignores the variable after that. To
-switch servers, run the script again with the new URL:
+**A custom `CODEX_HOME`.** If your Codex config lives somewhere other than
+`~/.codex`, put that directory's absolute path in place of
+`${CODEX_HOME:-$HOME/.codex}`, inside the double quotes, such as
+`'"/home/alice/codex"/plugins/cache/rotta/rotta/*/scripts/project-header'`.
+The quotes keep a path with spaces in one piece; the `*` stays outside them.
+Codex runs the helper without `CODEX_HOME` in its environment, so the
+`${CODEX_HOME:-...}` part always means `~/.codex`.
 
-```sh
-ROTTA_MCP_URL=https://rotta-team.example.com/mcp scripts/install-codex
-```
-
-Codex gets its request headers from a script in the clone,
-`harness/codex/scripts/project-header`, so keep the clone where it is. If you
-move it, run `scripts/install-codex` again from the new place.
-
-To update, pull the clone and run the script again. Codex installs a plugin by
-copying it, so running the script is what picks up the new version:
+To switch servers, change `url` in `config.toml`. For one session, pass it
+on the command line instead:
 
 ```sh
-cd ~/src/rotta
-git pull
-scripts/install-codex
+codex -c 'mcp_servers.rotta.url="https://rotta-team.example.com/mcp"'
 ```
 
-</details>
+To update, refresh the marketplace, which installs the plugin's new version
+in place of the old one:
+
+```sh
+codex plugin marketplace upgrade rotta
+```
 
 ## Check the connection
 
@@ -129,9 +135,10 @@ the agent has no rotta tools at all, check that `ROTTA_MCP_URL` was set in
 the shell you started the agent from and that you've signed in. Without the
 variable, Claude Code's `/mcp` lists the `rotta` server as failed with
 "Missing environment variables: ROTTA_MCP_URL", pi shows a warning when the
-session starts and adds no `rotta` server or commands, and
-`scripts/install-codex` stops before changing anything. In pi, also
-check that the repo has a project.
+session starts and adds no `rotta` server or commands. Codex reads its URL
+from `config.toml` instead, so check the `[mcp_servers.rotta]` entry there
+and run `codex mcp login rotta` again. In pi, also check that the repo has a
+project.
 
 ## Commands
 

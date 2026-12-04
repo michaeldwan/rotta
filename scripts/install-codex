@@ -2,9 +2,11 @@
 # Installs the Codex integration from a rotta checkout, in CODEX_HOME (default
 # ~/.codex):
 #
-# - the `rotta` MCP server at ROTTA_MCP_URL, which has to be set, with
-#   harness/codex/scripts/project-header from the checkout as its headers
-#   helper, which names the session's project.
+# - the `rotta` MCP server at ROTTA_MCP_URL, which has to be set, with the
+#   installed plugin's scripts/project-header as its headers helper, which
+#   names the session's project. The helper is found in Codex's plugin cache,
+#   not in the checkout, so the config is the same one a user without a
+#   checkout writes.
 # - the `rotta` plugin, with the rotta:plan, rotta:execute and rotta:triage
 #   skills, from the checkout as the `rotta` marketplace. Codex installs a
 #   plugin by copying it, so this adds it again to pick up changes.
@@ -16,15 +18,19 @@ set -euo pipefail
 
 repo="$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd -P)"
 url="${ROTTA_MCP_URL:-}"
-helper="$repo/harness/codex/scripts/project-header"
+plugin="$repo/harness/codex"
 home="${CODEX_HOME:-$HOME/.codex}"
+# Codex runs the helper with HOME but without CODEX_HOME, so a CODEX_HOME other
+# than ~/.codex is written into the helper by its path.
+default_home=false
+if [ "$home" = "$HOME/.codex" ] || [ "$home" -ef "$HOME/.codex" ]; then default_home=true; fi
 
 if [ -z "$url" ]; then
   echo "install-codex: ROTTA_MCP_URL isn't set. Set it to your rotta server's MCP URL, such as https://rotta.example.com/mcp, and run this again." >&2
   exit 1
 fi
-if [ ! -x "$helper" ]; then
-  echo "install-codex: $repo isn't a rotta checkout: no $helper" >&2
+if [ ! -x "$plugin/scripts/project-header" ]; then
+  echo "install-codex: $repo isn't a rotta checkout: no $plugin/scripts/project-header" >&2
   exit 1
 fi
 if [ ! -x "$(command -v codex)" ]; then
@@ -46,9 +52,22 @@ backup="$(mktemp)"
 trap 'rm -f "$backup"' EXIT
 existed=false
 if [ -f "$config" ]; then cp "$config" "$backup" && existed=true; fi
-node - "$config" "$url" "$helper" <<'JS'
+restore() {
+  if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
+}
+node - "$config" "$url" "$home" "$default_home" <<'JS'
 const fs = require("node:fs");
-const [config, url, helper] = process.argv.slice(2);
+const path = require("node:path");
+const [config, url, home, defaultHome] = process.argv.slice(2);
+
+// The headers helper, run by Codex as a shell command line in the session's
+// directory: the installed plugin's scripts/project-header. Codex copies an
+// installed plugin to plugins/cache/rotta/rotta/<version>/ and keeps only
+// that version, so the `*` matches one copy. If it matched more, the first
+// would run, with the rest as its arguments, which it ignores.
+const quote = (s) => (/^[\w\/.,+:@%=-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+const cache = defaultHome === "true" ? '"${CODEX_HOME:-$HOME/.codex}"' : quote(path.resolve(home));
+const helper = `${cache}/plugins/cache/rotta/rotta/*/scripts/project-header`;
 
 // A table header line, `[a.b]` or `[[a.b]]`; and one of the rotta server's
 // tables, its keys bare or quoted.
@@ -93,18 +112,22 @@ kept.splice(
   0,
   "[mcp_servers.rotta]",
   `url = ${JSON.stringify(url)}`,
-  `http_headers_helper = ${JSON.stringify(helper)}`,
+  // A TOML literal string, unless the helper holds a single quote.
+  `http_headers_helper = ${helper.includes("'") ? JSON.stringify(helper) : `'${helper}'`}`,
 );
 fs.writeFileSync(config, kept.join("\n") + "\n", { mode: 0o600 });
 JS
 if ! error="$(codex mcp get rotta 2>&1 >/dev/null)"; then
-  if [ "$existed" = true ]; then cp "$backup" "$config"; else rm -f "$config"; fi
+  restore
   echo "install-codex: codex can't load $config with the rotta server written, so it's left as it was. If it defines the rotta server another way, such as an inline table under [mcp_servers], remove that and run this again. codex said:" >&2
   printf '%s\n' "$error" >&2
   exit 1
 fi
 
 # The plugin: re-point the `rotta` marketplace at this checkout, then install.
+# The helper just written lives in the installed plugin, so if a step fails the
+# config is put back as it was.
+trap 'restore; echo "install-codex: installing the plugin failed, so $config is left as it was. A rotta plugin installed before may have been removed with its headers helper; run this again to install it." >&2' ERR
 # `codex plugin marketplace list` prints a header line, then each marketplace's
 # name and root.
 root="$(codex plugin marketplace list |
@@ -117,3 +140,4 @@ if [ "$root" != "$repo" ]; then
   codex plugin marketplace add "$repo"
 fi
 codex plugin add rotta@rotta
+trap - ERR

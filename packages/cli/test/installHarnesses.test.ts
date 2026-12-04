@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
 import { tempDir } from "./processes.ts";
@@ -182,7 +182,11 @@ describe("dogfood harness installation", () => {
         if (available.includes("codex")) {
           assert.include(config, flow.originalConfig);
           assert.include(config, "[mcp_servers.rotta]");
-          assert.include(config, join(checkout, "harness/codex/scripts/project-header"));
+          assert.include(
+            config,
+            `http_headers_helper = '${join(dirname(flow.config), "plugins/cache/rotta/rotta/*/scripts/project-header")}'`,
+          );
+          assert.notInclude(config, join(checkout, "harness/codex"));
         } else assert.strictEqual(config, flow.originalConfig);
         if (run === 0) configAfterFirst = config;
         else {

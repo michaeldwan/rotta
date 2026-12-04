@@ -6,9 +6,11 @@
   "include": [
     "*.ts",
     "../src/config.ts",
+    "../src/linkedConfig.ts",
     "test",
     "../cloudflare.config.ts",
     "../wrangler.config.ts",
+    "../tsdown.config.ts",
     "../vitest.scripts.config.ts"
   ]
 }

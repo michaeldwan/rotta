@@ -2,8 +2,13 @@
 // Worker reports (packages/worker/scripts/primeModule.ts).
 import { execFileSync } from "node:child_process";
 
-/** A release tag, `vYYYY.M.N` with an optional `-suffix`; its version is the name without the `v`. */
-const releaseTag = /^v(\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?)$/;
+/**
+ * A release tag, `vYYYY.M.N` with an optional `-suffix` npm accepts as a
+ * prerelease: dot-separated identifiers, numeric ones without a leading zero.
+ * Its version is the name without the `v`.
+ */
+const releaseTag =
+  /^v(\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?)$/;
 
 /** What a build of the CLI reports about itself. */
 export interface BuildVersion {

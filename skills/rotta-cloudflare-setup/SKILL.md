@@ -1,11 +1,11 @@
 ---
 name: rotta-cloudflare-setup
-description: Set up or redeploy a rotta server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, linking a rotta checkout, configuring Access and Managed OAuth, or connecting agents.
+description: Set up or redeploy a rotta server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, creating the deployment repo from the @michaeldwan/rotta-worker package, configuring Access and Managed OAuth, updating to a new release, or connecting agents.
 ---
 
 # Deploy rotta on Cloudflare
 
-Use [the linked Cloudflare example](../../examples/cloudflare/) for the deployment files. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. rotta records their lowercased Access email as the author.
+The deployment is a small repo of its own that depends on the `@michaeldwan/rotta-worker` npm package at an exact release version. It needs no checkout of rotta. One Worker serves the dashboard, MCP and project transfers. Every person the Access policy admits can read and write every project. rotta records their lowercased Access email as the author.
 
 Get the human's approval before each account change, including enabling services, creating or changing Access policy or app configuration, deploying or redeploying the Worker and its bindings and routes, and deleting resources. State the account, what will change and which resources it affects. Have the human complete interactive sign-ins.
 
@@ -13,22 +13,15 @@ Get the human's approval before each account change, including enabling services
 
 Agree on a Worker name, hostname, Cloudflare account and the exact emails allowed in. For a fresh deployment, confirm the name and hostname are unused. A custom hostname must be in a Cloudflare zone in the chosen account. For workers.dev, use `<worker-name>.<account-subdomain>.workers.dev` with the account subdomain from Workers & Pages.
 
-Use a clean `main` checkout of rotta with `mise` installed. Run `mise install` and `mise exec -- pnpm install --frozen-lockfile` there. Use the Node and pnpm versions from the checkout's [mise.toml](../../mise.toml) in the deployment repo too.
+Use Node 24 and pnpm. If the human uses mise, `mise use node@24 pnpm` in the deployment repo sets both up.
 
-Initialize a separate local Git repo and copy the contents of `examples/cloudflare/` into it. For sibling directories named `rotta` and `rotta-deployment`:
+Create the deployment repo in an empty directory the human chooses, with `git init -b main`. Write the six files from step 1 of the [Cloudflare guide](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#1-create-the-deployment-repo): `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `rotta.ts`, `worker.ts` and `cloudflare.config.ts`. The same files are in [examples/cloudflare](https://github.com/michaeldwan/rotta/tree/main/examples/cloudflare).
 
-```sh
-mkdir ../rotta-deployment
-cd ../rotta-deployment
-git init -b main
-cp ../rotta/examples/cloudflare/* .
-```
-
-- In `package.json`, set the deployment's package name, keep it private, and change `@rotta/worker` to `link:../rotta/packages/worker` for this layout. Adjust the path for other layouts. `file:` copies the package without its workspace dependencies and catalog. Keep the example's `cf` and `wrangler` versions and `pnpm-workspace.yaml`.
+- In `package.json`, set the deployment's package name and keep it private. Don't write dependency versions by hand: after the files are written, run `pnpm add --save-exact @michaeldwan/rotta-worker` and `pnpm add --save-dev --save-exact cf wrangler typescript @cloudflare/workers-types`. Keep `pnpm-workspace.yaml` as given.
 - In `rotta.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. rotta's config disables preview URLs and disables workers.dev when you specify a custom domain.
-- Keep `cloudflare.config.ts` and `worker.ts` wired as in the example. `rottaWorker()` builds the dashboard (`packages/dashboard`) and embeds prime from the linked checkout during the build.
+- Keep `cloudflare.config.ts` and `worker.ts` as given. The package ships the built dashboard and agent instructions, so the build compiles only the Worker.
 
-Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Run `pnpm install` and keep the resulting lockfile with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Record the linked checkout's `git rev-parse HEAD` so you can compare its prefix with the deployed version. Use `pnpm exec cf dev --mode dev` for local development, with `ROTTA_DEV_EMAIL` set in the deployment repo's `.dev.vars`; without it every route but `/_/health` returns 401.
+Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` in the deployment repo. Commit the lockfile the `pnpm add` commands wrote with the deployment files. Use a private remote if the human wants one. Run `pnpm exec cf deploy --mode deploy --dry-run` from the deployment repo. Use `pnpm exec cf dev --mode dev` for a local run, with `ROTTA_DEV_EMAIL` set in the deployment repo's `.dev.vars`; without it every route but `/_/health` returns 401. A local run starts with no projects.
 
 ## Protect the hostname before deploying
 
@@ -89,27 +82,27 @@ curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$or
 
 The browser request returns a 302 to Access login. The root JSON request and the MCP request return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Keep `text/event-stream` in the MCP request's `Accept` header so Access handles it as Streamable HTTP. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients.
 
-Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to compare the reported commit with the linked checkout. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
+Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to check that the reported version is the `@michaeldwan/rotta-worker` version in `package.json`. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
 
 ## Connect agents
 
-Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. [Connecting agents and choosing a project](../../docs/connect-agents.md)
+Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. Follow [Connect agents](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md) for the install and sign-in commands and for choosing a project. Get approval before changing an agent's existing rotta setup.
 
-- **Claude Code.** Install the rotta plugin from its marketplace. Start Claude Code with `ROTTA_MCP_URL` and `ROTTA_PROJECT` set in its environment. In `/mcp`, select the plugin's rotta server and authenticate in the browser.
-- **pi.** Install the rotta pi package (`pi-rotta`), or start pi with `-e /absolute/path/to/rotta/harness/pi`. Set `ROTTA_MCP_URL` and `ROTTA_PROJECT` in the launch environment. In the interactive `/mcp` menu, choose `rotta` and sign in. A project `.pi/mcp.json` entry named `rotta` takes precedence over the extension. Check for one if pi connects to the wrong server.
-- **Codex.** For a persistent change, run `ROTTA_MCP_URL=https://<hostname>/mcp /absolute/path/to/rotta/scripts/install-codex /absolute/path/to/rotta`. This replaces the existing `rotta` MCP entry in the user's Codex config, so get approval before repointing a user's existing setup. If the integration is already installed, use `-c 'mcp_servers.rotta.url="https://<hostname>/mcp"'` on both login and launch for a temporary override. Use `codex mcp login rotta` for OAuth. The project header comes from the session repo's `git config rotta.project <project>` or its `origin` repo name. Codex reads the URL from its config and skips `ROTTA_PROJECT`.
+- **Claude Code.** `claude plugin marketplace add michaeldwan/rotta`, then `claude plugin install rotta@rotta`. Start Claude Code with `ROTTA_MCP_URL` set. In `/mcp`, select the plugin's rotta server and authenticate in the browser.
+- **pi.** `pi install npm:pi-rotta`. Start pi with `ROTTA_MCP_URL` set. In the interactive `/mcp` menu, choose `rotta` and sign in. A project `.pi/mcp.json` entry named `rotta` takes precedence over the extension. Check for one if pi connects to the wrong server.
+- **Codex.** `codex plugin marketplace add michaeldwan/rotta`, then `codex plugin add rotta@rotta`. Add the `[mcp_servers.rotta]` entry from the guide to the user's Codex `config.toml`, with the URL and the plugin-cache `http_headers_helper`. Codex runs the helper without `CODEX_HOME`, so with a custom `CODEX_HOME` write that directory's absolute path into the helper, double-quoted, with the `*` outside the quotes. Use `codex mcp login rotta` for OAuth. The project header comes from the session repo's `git config rotta.project <project>` or its `origin` repo name. Codex reads the URL from its config and ignores `ROTTA_MCP_URL` and `ROTTA_PROJECT`.
 
 Use `prime` to confirm the client resolved the expected project. Connecting and reading leave the project list alone. A project's first write creates it.
 
 ## Move a project in
 
-After approval, follow [Move a project in or out](../../docs/cloudflare.md#move-a-project-in-or-out) from a machine where the human can finish browser sign-in. Use a scratch project for a rehearsal.
+After approval, follow [Move a project in or out](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-project-in-or-out), which runs `npx rotta` with `--dir`, from a machine where the human can finish browser sign-in. Use a scratch project for a rehearsal.
 
-## Redeploy and clean up
+## Update to a new release
 
-Update the linked checkout to the newer clean `main` commit, reinstall its dependencies with the frozen lockfile, and bring the deployment repo's tool pins into line with the example if they changed. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, verify the new commit and read an existing project to confirm its data is still there.
+If the deployment repo depends on a clone through a `link:` dependency, follow the guide's [Move a linked deployment to the package](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-linked-deployment-to-the-package) instead. Otherwise, in the deployment repo, run `pnpm update --latest`, which moves every dependency to its latest release and keeps the versions exact. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, check that `/_/health` reports the new version and read an existing project to confirm its data is still there. Commit the version change.
 
-Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](../../docs/cloudflare.md#recover-from-a-bad-upgrade)
+Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#recover-from-a-bad-upgrade)
 
 ## Clean up a throwaway deployment
 

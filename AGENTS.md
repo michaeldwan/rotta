@@ -16,17 +16,24 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 - `mise run test` runs package, workerd, Worker and dashboard tests, and the
   black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
-- `mise run ci` smoke-tests the linked Cloudflare example, then
-  lint, test and fmt-check, as CI does. The example is installed outside the
-  workspace in a temporary directory, and runs first so it builds its own
-  assets and embedded prime from a fresh checkout.
+- `mise run ci` runs `test:mcp:example:cloudflare`, then lint, test and
+  fmt-check, as CI does. That task packs the worker and CLI, installs the
+  Cloudflare example and the CLI from the tarballs outside the workspace in
+  temporary directories, dry-runs the example's deploy, and runs the
+  deployment smoke test and the push and pull tests against it through the
+  packed CLI. It runs first so packing builds the dashboard and embedded
+  prime from a fresh checkout. The example depends on the worker at its
+  release version; the task fails when the two differ.
 - `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
-  `packages/cli/package.json`, `harness/claude-code/.claude-plugin/plugin.json`,
-  `harness/codex/.codex-plugin/plugin.json` and `harness/pi/package.json`, commits, tags `v<version>` and pushes both.
-  The tag starts `.github/workflows/release.yml`, which publishes the GitHub
-  release; a suffixed tag publishes a prerelease.
+  `packages/cli/package.json`, `packages/worker/package.json`,
+  `harness/pi/package.json`, both plugin manifests and the Cloudflare example's
+  worker dependency, commits, tags `v<version>` and pushes both. The tag starts
+  `.github/workflows/release.yml`, which runs the CI checks, publishes the
+  three packages to npm with `mise run publish` and then the GitHub release
+  with the tarballs; a suffixed tag publishes under npm's `next` and as a
+  prerelease. Run `mise run publish` yourself only against a local registry.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
@@ -44,7 +51,8 @@ with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
 The CLI is `rotta push` and `rotta pull`, run from a checkout with
-`bin/rotta-dev`. They copy a whole project between a Worker and a local store
+`bin/rotta-dev`, and published as `rotta` for
+`npx rotta`. They copy a whole project between a Worker and a local store
 directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
 paths. `directory.db` holds the store's users, projects and aliases; its
@@ -52,7 +60,8 @@ backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
 hosted rows a `rotta push --replace` replaced.
 
 Without `--dir`, the store is the checkout's `storage/dev`
-(`packages/cli/src/environment.ts`); under vitest there is none. Opening an
+(`packages/cli/src/environment.ts`); under vitest, and in the published
+`rotta` package, there is none. Opening an
 existing database can migrate it or replace its derived views, so pass `--dir`
 only on a scratch or dev store.
 
@@ -69,7 +78,7 @@ bounded task can forbid these actions on `main` too -- follow its boundaries.
 each Cloudflare account change, including deployment, Access and binding
 changes, and deletion. Confirm the account, Worker, hostname and affected
 resources. Protect the hostname with Access before deploying. Use a dry run
-from the deployment repo to check the linked build. A hosted restore writes
+from the deployment repo to check the build. A hosted restore writes
 real data. Get approval for the target project and backup key before calling
 `BackupAdmin`.
 
@@ -191,7 +200,9 @@ uses the dev MCP URL.
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
-  they use, on `node:sqlite` through `@effect/sql-sqlite-node`.
+  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. It publishes
+  as `rotta`: its build (`tsdown.config.ts`) bundles core and
+  server into a JS `rotta` bin that prints the package's version.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of
   the built files, which the Worker bundles. Its README describes the app and its tests, and how the
@@ -200,13 +211,23 @@ uses the dev MCP URL.
   shared partials and optional harness fragments.
 - `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only
   integrations and procedure entry points. None runs CLI agent commands or
-  session-start hooks. `scripts/install-codex` installs the Codex one, and
-  `.agents/plugins/marketplace.json` makes the repo root its marketplace.
+  session-start hooks. Users install Claude Code's and Codex's from the GitHub
+  repo, whose root `.claude-plugin/marketplace.json` and
+  `.agents/plugins/marketplace.json` make it a marketplace for each, and pi's
+  from npm as `pi-rotta` (`harness/pi`). Codex's `config.toml` entry runs
+  `scripts/project-header` from Codex's plugin cache, not from a checkout.
+  `scripts/install-codex` writes that entry and installs the plugin from a
+  checkout, for dogfooding. `docs/connect-agents.md` has the user commands.
 - `tests/mcp/` -- black-box HTTP/MCP suite against one Worker build in the
   Cloudflare test server, with fresh local storage per file.
-- `packages/worker/` (`@rotta/worker`) -- the Cloudflare host. It exports
-  `createWorker`, the Access middleware and `rottaWorker` for a separate
-  deployment repo to link. See `examples/cloudflare/`. The Worker uses the
+- `packages/worker/` (`@michaeldwan/rotta-worker`) -- the Cloudflare host. It
+  exports `createWorker`, the Access middleware and `rottaWorker` for a
+  separate deployment repo to depend on. It publishes built JS
+  (`tsdown.config.ts`) with core, server, the dashboard's assets and prime
+  bundled, reporting the release version; the published `rottaWorker` builds
+  nothing. In the workspace, `./config` is `src/linkedConfig.ts`, which builds
+  the dashboard and prime from the checkout first. See `examples/cloudflare/`,
+  which depends on the package at the release version. The Worker uses the
   identity verified by Access, one SQLite Durable Object per project, and a
   Directory object running the core directory. `GET /_/export` and
   `POST /_/import` copy a whole project. Nightly snapshots go to private R2

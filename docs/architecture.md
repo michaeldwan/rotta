@@ -16,18 +16,18 @@ in the catalog in `pnpm-workspace.yaml`.
 
 ## Packages
 
-| Path                                                 | Package            | What it owns                                                                                                       |
-| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `packages/core`                                      | `@rotta/core`      | The model: schema, migrations, SQL views, every operation, tool input and output schemas, snapshots, the directory |
-| `packages/server`                                    | `@rotta/server`    | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
-| `packages/worker`                                    | `@rotta/worker`    | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
-| `packages/dashboard`                                 | `@rotta/dashboard` | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `@rotta/cli`       | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
-| `prime/`                                             |                    | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` |                    | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
-| `tests/mcp`                                          |                    | Black-box MCP and HTTP suite against a prebuilt Worker                                                     |
-| `tests/workerd`                                      |                    | The core's schema, directory and snapshots on Durable Object SQLite                                                |
-| `examples/cloudflare`                                |                    | The deployment app a real deployment copies                                                                        |
+| Path                                                 | Package                     | What it owns                                                                                                       |
+| ---------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `packages/core`                                      | `@rotta/core`               | The model: schema, migrations, SQL views, every operation, tool input and output schemas, snapshots, the directory |
+| `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
+| `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
+| `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
+| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
+| `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
+| `harness/claude-code`, `harness/codex`, `harness/pi` | `pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
+| `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
+| `tests/workerd`                                      |                             | The core's schema, directory and snapshots on Durable Object SQLite                                                |
+| `examples/cloudflare`                                |                             | The reference deployment repo, depending on the worker package at the current release                              |
 
 How they depend on each other:
 
@@ -377,9 +377,11 @@ harness's question tool. Rendering doesn't HTML-escape.
 
 The Worker can't read files, so `packages/worker/scripts/primeModule.ts`
 writes every `.md` under `prime/` into `packages/worker/src/prime.generated.ts`
-(ignored by git), along with the version string, the CLI package's version
-and the checkout's short commit. Every build, typecheck and test of the Worker
-runs it first.
+(ignored by git), along with the version the Worker reports: the package's
+version and the checkout's short commit, such as `2026.10.1 (c130f9d)`. Every
+typecheck and test of the Worker, and the dev loop, runs it first. The
+published package embeds the same text with the bare release version instead
+(see [Packaging and releases](#packaging-and-releases)).
 
 Prime ships to every project that uses rotta, so it never points at this
 repo's docs. `packages/server/test/primeContent.test.ts` pins the
@@ -480,10 +482,11 @@ installs from pkg.pr.new snapshots, all pinned to one upstream commit.
 `scripts/assetsModule.ts` writes `dist/assets.js`, the
 `@rotta/dashboard/assets` module: every built file's bytes by its path.
 The Worker imports that module and serves it through `DashboardAssets` --
-`index.html` for every page, and assets under `/_/assets/`. `rottaWorker`
-rebuilds the dashboard from the linked checkout into a temporary directory on
-every `cf` build (`packages/worker/scripts/buildHost.ts`), so a deployment
-always ships the checkout's current dashboard.
+`index.html` for every page, and assets under `/_/assets/`. The published
+worker package bundles the module as it was built at pack time. The dev loop
+builds it from source first (`mise run web-build`), and a deployment repo that
+depends on a checkout instead of the package rebuilds it on every `cf` build
+(`packages/worker/src/linkedConfig.ts`, `scripts/buildHost.ts`).
 
 **Reads.** A project's API is under `/<project>/-/api/`: `things` (every
 live thing as a list row), `things/<id>` (one thing with its body, comments,
@@ -522,15 +525,16 @@ for `/_/me`, `/_/export` and `/_/import`.
 
 ## Push and pull
 
-`packages/cli` is a small CLI with two commands, run from a checkout as
-`bin/rotta-dev`. `push` copies a project from a local store to a Worker, and
-`pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
+`packages/cli` is a small CLI with two commands, published as
+`rotta` and run from a checkout as `bin/rotta-dev`. `push`
+copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
 A local store is a directory of SQLite files, opened with `node:sqlite`:
 `directory.db`, `projects/<project>.db` with each `/` in the name written as
 `+`, and backups under `backups/`. Without `--dir`, the store is the
-checkout's `storage/dev` (`packages/cli/src/environment.ts`). Opening an
+checkout's `storage/dev` (`packages/cli/src/environment.ts`); the published
+`rotta` package has no default and refuses. Opening an
 existing database migrates it, so point `--dir` only at a scratch or dev
 store.
 
@@ -567,8 +571,9 @@ A loopback server needs no sign-in, so the commands work against
 
 ## Deploying and running locally
 
-A deployment is a small app outside this repo that links
-`@rotta/worker` from a checkout. `examples/cloudflare` is the template:
+A deployment is a small repo outside this one that depends on
+`@michaeldwan/rotta-worker` at a release version. `examples/cloudflare` is
+the reference copy, and [Cloudflare](cloudflare.md) gives its files:
 `worker.ts` calls `createWorker(options)` and exports `Project`, `Directory`
 and `BackupAdmin`, and `cloudflare.config.ts` calls
 `rottaWorker(options, "./worker.ts")`
@@ -584,6 +589,47 @@ generated sample data. `mise run web-dev` adds Vite with hot reload in front
 of it for dashboard work. See [CONTRIBUTING](../CONTRIBUTING.md) for the
 loops and checks.
 
+## Packaging and releases
+
+Three packages are published to npm, at one `YYYY.M.N` version:
+
+- **`@michaeldwan/rotta-worker`** (`packages/worker`). Its build
+  (`tsdown.config.ts`) writes the `.`, `./access` and `./config` entries to
+  `dist/` with type declarations, bundling `@rotta/core`, `@rotta/server`,
+  the dashboard's assets module and the prime text, which reports the bare
+  release version. Its published `rottaWorker` builds nothing, and `cf` is a
+  peer dependency. In the workspace, `exports` point at the sources instead,
+  and `./config` is `src/linkedConfig.ts`, which runs `buildHost` to build the
+  dashboard and prime from the checkout before `cf` bundles the Worker.
+- **`rotta`** (`packages/cli`). Its build bundles core and
+  server into `dist/main.js`, the `rotta` bin, and replaces `src/packed.ts`
+  with the release version. That version is what `--version` prints, and
+  having one is what makes the CLI refuse to run without `--dir`.
+- **`pi-rotta`** (`harness/pi`), published as it is.
+
+`@rotta/core`, `@rotta/server` and `@rotta/dashboard` are private and never
+published. The Claude Code and Codex plugins install from the GitHub repo:
+`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json` at
+the root make it a marketplace for each. Codex's `config.toml` entry runs the
+installed plugin's `scripts/project-header` from Codex's plugin cache, so it
+needs no checkout.
+
+`scripts/pack.ts` (`mise run pack`) builds and packs each package with
+`pnpm pack`, which resolves `catalog:` and `workspace:` versions and applies
+`publishConfig`. It refuses a packed manifest with a `workspace:`,
+`catalog:`, `link:`, `file:` or pkg.pr.new specifier. `scripts/publish.ts`
+(`mise run publish`) packs, then publishes each tarball that the registry
+doesn't already have at that version, under `next` for a suffixed version and
+`latest` otherwise.
+
+`mise run release` (`scripts/release`) sets the next version in the three
+packages, both plugin manifests and `examples/cloudflare`'s dependency, then
+commits, tags and pushes. The tag runs `.github/workflows/release.yml`:
+`scripts/check-release-tag`, the CI checks (`checks.yml`), `mise run publish`
+with provenance through npm trusted publishing, and then the GitHub release
+with the tarballs. CONTRIBUTING has the steps, including the one-time
+bootstrap.
+
 ## Tests
 
 | Layer                            | Where                                      | Runs on                              |
@@ -595,7 +641,7 @@ loops and checks.
 | Worker scripts: dev loop, config | `packages/worker/scripts/test/`            | Node                                 |
 | Dashboard                        | `src/**/*.test.ts` in `packages/dashboard` | Node with no DOM, vitest 5           |
 | Push, pull, sign-in, scripts     | `packages/cli/test/`                       | Node, vitest 5                       |
-| The whole surface, black box     | `tests/mcp/`                               | Cloudflare test server              |
+| The whole surface, black box     | `tests/mcp/`                               | Cloudflare test server               |
 
 New behavior gets its test where the behavior lives: a model rule in
 `packages/core/test/`, a change to the tool surface in `tests/mcp/` too, and a
@@ -604,6 +650,8 @@ case that edits a project's or the directory's storage directly in
 frontier are in `@rotta/core/testing`. The MCP fixture builds the Worker once
 and starts an isolated test server per file from the same build.
 
-`mise run test` runs every suite. `mise run ci` first runs the deployment dry
-run and smoke test against `examples/cloudflare` installed outside the
-workspace, then runs lint, the test suites and the format check.
+`mise run test` runs every suite. `mise run ci` first packs the worker and CLI
+and installs `examples/cloudflare` and the CLI outside the workspace from the
+tarballs that would be published. It dry-runs the example's deploy and runs the
+deployment smoke test and the push and pull tests against it through the packed
+CLI, then runs lint, the test suites and the format check.

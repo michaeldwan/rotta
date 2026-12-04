@@ -25,6 +25,10 @@ session-*.md
 # Root-anchored so it only matches this worktree's stores.
 /storage/
 /packages/worker/src/prime.generated.ts
+# Published packages' builds and the tarballs packed from them (scripts/pack.ts).
+/packages/worker/dist/
+/packages/cli/dist/
+/dist/
 /packages/worker/.wrangler/
 /packages/worker/.dev.vars
 .cloudflare/

@@ -6,10 +6,13 @@
 # The version is YYYY.M.N for the current month, N one more than the month's
 # highest release tag vYYYY.M.N, or 1 for its first. Suffixed tags, the
 # prereleases, don't count. It sets that version in packages/cli/package.json,
-# harness/claude-code/.claude-plugin/plugin.json, harness/codex/.codex-plugin/plugin.json
-# and harness/pi/package.json, commits them, tags the commit v<version> and pushes the commit and the tag to
-# origin together. The tag starts .github/workflows/release.yml, which builds,
-# tests and publishes the release.
+# packages/worker/package.json, harness/pi/package.json,
+# harness/claude-code/.claude-plugin/plugin.json and
+# harness/codex/.codex-plugin/plugin.json, and as examples/cloudflare's
+# dependency on @michaeldwan/rotta-worker. It commits them, tags the commit
+# v<version> and pushes the commit and the tag to origin together. The tag
+# starts .github/workflows/release.yml, which tests the release, publishes its
+# packages to npm and then publishes the GitHub release.
 #
 # Refuses off main, with changes in the tree, or unless main is the same commit
 # as origin's main after fetching it and its tags.
@@ -42,23 +45,33 @@ done < <(git tag --list "v$year.$month.*")
 version="$year.$month.$((last + 1))"
 tag="v$version"
 
-files=(packages/cli/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/pi/package.json)
-# Rewrites only each file's top-level "version" line, keeping its formatting.
+files=(packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json)
+example=examples/cloudflare/package.json
+# Rewrites only each file's top-level "version" line, and the example's
+# dependency line, keeping their formatting.
 # shellcheck disable=SC2016 # the ${...} are JavaScript's.
 node -e '
   const fs = require("fs");
-  const [version, ...files] = process.argv.slice(1);
-  for (const file of files) {
+  const [version, example, ...files] = process.argv.slice(1);
+  const set = (file, line, replacement, read) => {
     const text = fs.readFileSync(file, "utf8");
-    const line = /^  "version": "[^"]*"/m;
-    if (!line.test(text)) throw new Error(`${file} has no top-level "version"`);
-    const next = text.replace(line, `  "version": "${version}"`);
-    if (JSON.parse(next).version !== version) throw new Error(`${file}: the version line set is not the top-level version`);
+    if (!line.test(text)) throw new Error(`${file} has no ${replacement.split(":")[0]} line`);
+    const next = text.replace(line, replacement);
+    if (read(JSON.parse(next)) !== version) throw new Error(`${file}: the line set is not the one meant`);
     fs.writeFileSync(file, next);
+  };
+  for (const file of files) {
+    set(file, /^  "version": "[^"]*"/m, `  "version": "${version}"`, (json) => json.version);
   }
-' "$version" "${files[@]}"
+  set(
+    example,
+    /^    "@michaeldwan\/rotta-worker": "[^"]*"/m,
+    `    "@michaeldwan/rotta-worker": "${version}"`,
+    (json) => json.dependencies["@michaeldwan/rotta-worker"],
+  );
+' "$version" "$example" "${files[@]}"
 
-git commit --quiet -m "Release $version" -- "${files[@]}"
+git commit --quiet -m "Release $version" -- "${files[@]}" "$example"
 git tag -a "$tag" -m "Release $version"
 git push --atomic origin main "refs/tags/$tag" ||
   fail "pushing failed, so the release commit and $tag are only here; undo them with: git tag -d $tag && git reset --hard HEAD~1"

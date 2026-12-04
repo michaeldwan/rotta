@@ -18,6 +18,7 @@ pnpm = "11.17.0"
 [deps.js]
 sources = [
   "pnpm-workspace.yaml",
+  ".pnpmfile.mjs",
   "pnpm-lock.yaml",
   "package.json",
   "harness/pi/package.json",
@@ -70,7 +71,7 @@ run = "pnpm --dir tests/mcp test"
 
 [tasks."test:packages"]
 description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
-run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@rotta/worker' run test"
+run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@michaeldwan/rotta-worker' run test"
 
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
@@ -79,13 +80,20 @@ run = "pnpm --dir tests/workerd test"
 [tasks."test:worker"]
 description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on its own vitest 4): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
 depends = ["web-build"]
-run = "pnpm --filter @rotta/worker run test"
+run = "pnpm --filter @michaeldwan/rotta-worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
-description = "Install the linked Cloudflare example outside the workspace, dry-run its deploy and smoke-test it locally"
-# The example's config builds its dependencies, including the dashboard and
-# embedded prime. Keep this ahead of any task that generates them in CI.
-run = "ROTTA_TEST_HOST=example-cloudflare pnpm --dir tests/mcp test"
+description = "Pack the worker and CLI, install the Cloudflare example and the CLI outside the workspace from the tarballs, dry-run the example's deploy, and smoke-test it locally, push and pull through the packed CLI"
+# Packing builds the dashboard and embedded prime. Keep this ahead of any task
+# that generates them in CI, so packing is checked from a fresh checkout.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+packed="$(mktemp -d)"
+trap 'rm -rf "$packed"' EXIT
+node scripts/pack.ts "$packed" >/dev/null
+ROTTA_TEST_HOST=example-cloudflare ROTTA_TEST_PACKED="$packed" pnpm --dir tests/mcp test
+"""
 
 [tasks."worker-dev"]
 description = "Serve the Cloudflare Worker locally (cf dev, port 8787) on packages/worker/.wrangler/state, generating dev data first into fresh state. Every loopback request is the ROTTA_DEV_EMAIL in packages/worker/.dev.vars, which is written with dev@example.com when missing. Pass --port <port> after -- for another port. ROTTA_DEV_AI=1 binds Workers AI for summaries, which runs on the account cf is signed in to. Ctrl-C stops it."
@@ -126,8 +134,18 @@ mise run --jobs 1 test
 mise run fmt-check
 """
 
+[tasks.pack]
+description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker, rotta and pi-rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
+# Each package's build script runs its own prerequisites, such as the
+# dashboard's build for the Worker.
+run = "node scripts/pack.ts"
+
+[tasks.publish]
+description = "Pack the published packages and publish them to an npm registry, skipping versions it already has; a suffixed version publishes under the dist-tag next, otherwise latest. Arguments after --: --registry <url> [--provenance] [<out-dir>]. --provenance works only in CI; the release workflow passes it."
+run = "node scripts/publish.ts"
+
 [tasks.release]
-description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in packages/cli/package.json, the Claude Code plugin and the pi extension, commit, tag v<version> and push both. The tag publishes the release (.github/workflows/release.yml)."
+description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in the CLI, the worker, the pi extension, the Claude Code and Codex plugins and the Cloudflare example's worker dependency, commit, tag v<version> and push both. The tag publishes the packages to npm and the GitHub release (.github/workflows/release.yml)."
 run = "./scripts/release"
 
 [tasks.check]

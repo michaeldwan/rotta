@@ -1,4 +1,4 @@
-import { rottaWorker } from "@rotta/worker/config";
+import { rottaWorker } from "@michaeldwan/rotta-worker/config";
 import { defineConfig } from "cf/config";
 import { options } from "./rotta.ts";
 
