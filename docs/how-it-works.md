@@ -1,27 +1,27 @@
 # How it works
 
-rotta keeps a project's work as a tree of plans, tasks and notes on a
-server. Agents read and write it over MCP, and you watch and steer it from the
-dashboard. Everything below follows one piece of work from idea to merge:
-adding an email signup form to a landing page.
+rotta stores a project's work as a tree of plans, tasks, and notes on a server.
+Agents read and write it over MCP; you watch and steer it from the dashboard.
+This guide follows one piece of work from idea to merge: adding an email signup
+form to a landing page.
 
-## Things
+## Plans, tasks, and notes
 
-Everything in a project is a thing, and there are three kinds.
+A project holds three kinds of items:
 
-- **Plan.** Work with goals -- a description of what done means and how to
-  verify it. A plan can hold tasks, notes and other plans.
+- **Plan.** Work with goals: a description of what done means and how to
+  verify it. A plan can hold tasks, notes, and nested plans.
 - **Task.** One piece of agreed work. A task always sits under a plan or
   another task.
-- **Note.** Something someone noticed that nobody has agreed to do yet: a
-  bug, an idea, a question. A note never shows up as ready work; to act on
-  one, it becomes a task or a plan.
+- **Note.** Something someone noticed that nobody has agreed to do yet: a bug,
+  an idea, a question. A note never shows up as ready work; to act on one, turn
+  it into a task or a plan.
 
-Every thing has a title, a body in Markdown, comments, and a status: `open`,
-`done` or `canceled`. Ids are plain numbers, counted per project and never
-reused. The dashboard writes them as `T12`.
+Each has a title, a Markdown body, comments, and a status (`open`, `done`, or
+`canceled`). IDs are plain numbers, counted per project and never reused; the
+dashboard displays them as `T12`.
 
-Here's the signup work once it's planned:
+Here is the signup work once planned:
 
 ```
 T12  plan  Email signup on the landing page
@@ -30,42 +30,40 @@ T12  plan  Email signup on the landing page
 └─ T15  task  Signup form on the landing page
 ```
 
-A plan inside a plan is for work that could have been asked for and verified
-on its own. If the signup also needed a new email provider set up from
-scratch, that might be its own plan under plan 12, with its own goals.
+Use a nested plan when a sub-piece could have been asked for and verified on
+its own. If the signup also needed a new email provider set up from scratch,
+that could be a plan under `T12` with its own goals.
 
-### Where a thing stands
+### Ready, blocked, and reviewable
 
-Besides its status, every open task and plan has a frontier -- where it stands
-right now. rotta works it out from the tree on every read.
+Besides its status (`open`, `done`, or `canceled`), rotta computes where every
+open task and plan stands from the tree on every read:
 
-- **Ready** means nothing is in the way and an agent can start it.
-- **Blocked** means something is, and the thing says what. It might be waiting
-  on another thing that has to finish first, on work under it that's still
-  open, on a plan above it whose goals you haven't approved, or, for a plan,
-  on having no goals at all. Each reason names the thing or goal to deal with.
-- **Reviewable** is for plans only: the work under it is closed and every
-  goal is achieved, so it's waiting for you.
+- **Ready:** nothing is in the way; an agent can start it now.
+- **Blocked:** something is in the way, and the item says what: another task or
+  plan that must finish first, open work underneath it, an ancestor plan with
+  unapproved goals, or (for a plan) having no goals yet. Each reason names the
+  exact blocker or goal to deal with.
+- **Reviewable:** plans only. All work under it is closed and every goal is
+  achieved, so it is waiting on you.
 
-A plan whose work is all closed but whose goals haven't been verified yet
-reads ready -- verifying its goals is the work left. The dashboard calls that "Built,
-goals not checked."
+A plan whose tasks are all closed but whose goals haven't been verified yet
+reads **ready**, because verifying those goals is the work left. The dashboard
+labels that "Built, goals not checked."
 
-In the tree above, task 13 and task 15 are ready, and task 14 is blocked until
-task 13 is done. Plan 12 is blocked on its open tasks.
+In the tree above, `T13` and `T15` are ready, `T14` is blocked on `T13`, and
+`T12` is blocked on its open tasks.
 
-A note's frontier is just open. An open note under a plan never holds the
-plan up, so a plan can reach reviewable with notes still open under it. Those
-notes are what you go through in review.
+Open notes never hold up a plan, so a plan can become `reviewable` with notes
+still open underneath. Those notes are what you go through in review.
 
-Canceling a plan or task cancels the open tasks and plans under it too, with
-a comment on each saying why. Notes under it stay open.
+Canceling a plan or task cancels the open tasks and plans beneath it too, with
+a comment on each saying why. Notes underneath stay open.
 
 ## Goals
 
-A goal is an outcome plus a verification. The outcome says what will be true
-when the work is done. The verification says what to run or look at to see
-that it holds. Plan 12 has two:
+A goal pairs an **outcome** (what will be true when done) with a
+**verification** (what to run or check to prove it). `T12` has two:
 
 ```
 1. Visitors can sign up from the landing page.
@@ -77,71 +75,71 @@ that it holds. Plan 12 has two:
    for it and the page thanks the visitor both times.
 ```
 
-Goals start out declared and need approval before anything under the plan can
-start. You approve the top plan's goals when you agree to the plan. The
-reviewer that checks the plan approves the goals of any plans nested inside
-it. A goal can also be rejected with a reason, which sends it back for
-rework.
+Goals start out **declared** and must be **approved** before any work under the
+plan can start:
 
-Approval belongs to the exact text you approved. If anyone edits a goal's
-outcome or verification, the goal goes back to declared and the plan is
-blocked again until it's approved. Putting the text back the way it was
-restores the approval.
+- You approve the top plan's goals when you agree to the plan.
+- The reviewer that checks the plan approves the goals of any nested plans.
+- A goal can also be **rejected** with a reason, sending it back for rework.
 
-After the work is built, an agent runs each goal's verification and marks the
-goal achieved or unmet, with evidence: what it ran and what it saw. A goal
-whose verification fails, or can't be run, is unmet. A plan can't close as done until
-every goal is achieved. Marking a goal unmet on a plan that's already done
-reopens the plan.
+Approval is bound to the exact text you approved. If anyone edits a goal's
+outcome or verification, it drops back to `declared` and blocks the plan until
+re-approved. Restoring the exact text restores the approval.
 
-Every approval, rejection and mark records who made it, when, and the reason
-or evidence, so the dashboard shows the history of each goal.
+After the work is built, an agent runs each goal's verification and marks it
+**achieved** or **unmet** with evidence (what it ran and what it observed). A
+verification that fails or can't run is marked `unmet`. A plan can't close as
+`done` until every goal is `achieved`, and marking a goal `unmet` on a closed
+plan reopens it.
+
+Every approval, rejection, and verification records who made it, when, and the
+reason or evidence, so the dashboard shows each goal's full history.
 
 ## Context
 
-Agents start every session knowing nothing, so whatever a task needs has to
-be written down somewhere it can reach. In rotta that's the plan above it.
-An agent picking up a task reads the task and then everything above it --
-their bodies, comments and links -- before it writes any code.
+Agents start every session with a blank slate, so anything a task needs has to
+live somewhere it can read. In rotta, that's the plan above it. An agent
+picking up a task reads the task and every ancestor above it (their bodies,
+comments, and links) before writing any code.
 
-So a decision goes on the plan once. Plan 12's body says the endpoint stores
-addresses lowercased and that no email is sent yet. Tasks 13, 14 and 15 each
-read that when they start, and so does any task added later. A comment on the
-plan works the same way: write "use the existing `db.ts` client" on plan 12
-mid-run, and every task that starts after that sees it.
+Put shared decisions on the plan once. `T12`'s body says addresses are stored
+lowercased and no confirmation email is sent yet, so `T13`, `T14`, `T15`, and
+any task added mid-run all inherit that context automatically. Comments work
+the same way: add "use the existing `db.ts` client" to `T12` mid-run, and every
+task starting after that sees it.
 
 ## Links
 
-Things connect with links, and two kinds shape the work:
+Two link types shape execution order:
 
-- **Parent.** "Task 14 is under plan 12." This is what makes the tree. A
-  thing can have more than one parent, and it's held up if any of them is.
-- **Blocks.** "Task 13 blocks task 14": task 13 has to finish before task 14
-  can start.
+- **Parent** (`T14` under `T12`): builds the tree. A task, plan, or note can
+  have multiple parents, and a task or plan is held up if any parent is
+  blocked.
+- **Blocks** (`T13` blocks `T14`): `T13` must finish before `T14` can start.
 
-Tasks under a plan with no blocks link between them get built at the same
-time. That's why planning splits tasks so they don't edit the same files, and
-adds a blocks link where one really has to wait for another.
+Tasks under a plan with no `blocks` link between them build in parallel. That's
+why planning splits tasks along separate files and adds `blocks` links only
+where order truly matters.
 
-Three more kinds record a relationship without holding anything up:
-relates to, duplicate of, and supersedes. A note moved out of a plan during
-review keeps a relates-to link back to it, for instance.
+Three informational link types record relationships without blocking anything:
+`relates_to`, `duplicate_of`, and `supersedes`. For example, a note moved out
+of a plan during review keeps a `relates_to` link back to that plan.
 
 ## The workflow
 
-Work moves through three phases: plan, execute and review.
+Work moves through three phases: **plan**, **execute**, and **review**.
 
 ### Plan
 
-Talk the idea through with your agent as long as you like. Nothing gets filed
-until you ask for a plan. If the idea isn't ready to become work, it can stay
-a note.
+Talk the idea through with your agent as long as you want. Nothing is filed
+until you ask for a plan. If an idea isn't ready yet, leave it as a note.
 
-When it is, run `/rotta:plan` and say what you want. In pi it's `/rotta-plan`, and in
-Codex `$rotta:plan`; the same goes for execute and triage below.
+When it's ready, run `/rotta:plan` and describe what you want. (In pi it's
+`/rotta-plan`, and in Codex `$rotta:plan`; the same naming applies to execute
+and triage below.)
 
-The agent comes back with a whole proposal in one message, built from what
-you've already settled in the conversation:
+The agent proposes the whole plan in one message, built from what you already
+settled in conversation:
 
 ```
 Purpose: visitors can leave their email on the landing page, and we keep
@@ -166,51 +164,55 @@ My call: a duplicate signup shows the same thanks message, rather than
 an "already subscribed" error.
 ```
 
-It makes the calls itself. Where something you'd see has more than one
-reasonable answer, it picks one and marks it as its call so you can push back
-on it. It only asks a question first when your request could mean two very
-different plans.
+The agent makes reasonable calls itself and flags any user-facing choices under
+"My call" so you can push back. It only asks a question up front if your
+request could mean two genuinely different plans.
 
-You reply with changes and it revises, showing what changed. When you agree,
-it files the plan, its tasks and their links in one write, and approves the
-goals with "approved in conversation." If an open note already described this
-work, that note becomes the plan.
+You reply with tweaks until it matches what you want. Once you agree, it files
+the plan, tasks, and links in one write and approves the goals with "approved
+in conversation." If an existing note already described this work, that note
+becomes the plan.
 
-Then a fresh agent that never saw your conversation reviews what was filed.
-It asks whether a stranger could build each task from the plan and the repo
-alone, whether the goals together deliver what you asked for, and whether
-each verification can actually be run once the work is done. It fixes what it finds
-and approves the goals of any nested plans. A fix that only rewords one of
-your goals gets approved again. A fix that would change what a goal means
-comes back to you.
+Next, a **fresh agent** that never saw your conversation reviews what was
+filed. It checks whether a stranger could build each task from the plan and
+repo alone, whether the goals deliver what you asked for, and whether every
+verification can actually run. It fixes gaps and approves nested plan goals.
+Wording fixes on your goals are re-approved automatically; any change to a
+goal's meaning comes back to you.
 
-Planning ends with the plan's id, and the plan's first tasks are now ready.
+Planning ends with the plan's ID (`T12`), and its first tasks are ready.
 
 ### Execute
 
-Run `/rotta:execute T12`. You can give it several plans or tasks at once.
+Run `/rotta:execute T12`. You can pass several plans or tasks at once.
 
-Before claiming anything, the agent reads every goal and confirms it'll be
-able to run each verification once the work is done -- that it has the access
-and environments they need. If a verification can't work, it stops and tells
-you before building anything.
+#### Before building
 
-Then it claims every ready task and starts them all at once. Each task gets
-its own git worktree on a new branch off the run's branch, and a fresh
-subagent working only in that worktree. The subagent reads the task and
-everything above it, builds the change, runs the project's checks until they
-pass, and reports back. It doesn't close anything. A single task with nothing
-else running may be built by the agent itself.
+Before claiming any task, the coordinator reads every goal and confirms it has
+the access and environments needed to run each verification. If a verification
+can't run, it stops and tells you before burning tokens on a build.
 
-As each task reports, the agent commits its work, merges the branch back into
-the run's branch, resolves any conflicts, removes the worktree and closes the
-task. Then it asks for whatever is ready now and starts it, without waiting
-for the other tasks. When task 13 lands, task 14 starts. When a nested plan's
-work has merged, the agent verifies that plan's goals and fixes anything
-unmet before moving on.
+#### Parallel tasks and merging
 
-Subagents write down what they notice that's outside their task, as notes
-under the plan. Say the form's subagent files these two:
+The coordinator claims every ready task and starts them all at once:
+
+- Each task gets its own **git worktree** on a new branch off the run's branch
+  and a fresh subagent working only inside it. (A lone task with nothing else
+  running may be built directly by the coordinator.)
+- Each subagent reads its task and every ancestor above it, implements the
+  change, runs the project's checks until green, and reports back without
+  closing the task.
+- As each task finishes, the coordinator commits its work, merges it into the
+  run's branch (resolving conflicts), removes the worktree, closes the task,
+  and immediately kicks off whatever just became ready: as soon as `T13`
+  lands, `T14` starts.
+- When a nested plan finishes, the coordinator verifies its goals and fixes
+  anything unmet before moving on.
+
+#### Notes and changes mid-run
+
+Subagents record anything they notice outside their own task as notes under the
+plan. Suppose the form's subagent files two notes:
 
 ```
 T12  plan  Email signup on the landing page
@@ -221,139 +223,143 @@ T12  plan  Email signup on the landing page
 └─ T17  note  Landing page has no privacy policy link
 ```
 
-The agent goes through the open notes at the start, after each merge, and
-again at the end. Note 16 is a defect inside the plan's scope, so it becomes
-a task under plan 12 and gets fixed in this run. Note 17 is new work nobody
-agreed to, so it stays a note, with the reason it was left recorded. A note
-that later work already settled gets closed with the evidence.
+The coordinator triages open notes at the start, after each merge, and at the
+end:
 
-The agent can add, cancel and reorder tasks as the work needs. It never edits
-a goal. If a goal turns out to be wrong, or a note needs a decision that would
-change what you agreed to, it asks you and keeps going on anything that
-doesn't depend on the answer. If nothing left can be worked, it stops and
-tells you exactly what's in the way: which things are blocked and on what, or
-which agent holds the rest and when its claims expire.
+- **`T16`** is a defect inside the plan's scope, so it becomes a task under
+  `T12` and gets fixed in this run.
+- **`T17`** is new work nobody agreed to, so it stays a note with a recorded
+  reason.
+- Any note already resolved by later work is closed with evidence.
 
-When every task is done, the end pass runs over everything the run changed:
+The coordinator can add, cancel, and reorder tasks freely, but it **never edits
+a goal**. If a goal turns out to be wrong, or a note requires changing what you
+agreed to, it asks you and continues working on anything independent. If
+nothing else can proceed, it stops and tells you exactly what is blocked (or
+which agent holds the remaining claims and when they expire).
 
-1. One more pass over the open notes, finishing anything in scope.
+#### Finishing up
+
+Once every task is closed, the end pass runs over everything the branch
+changed:
+
+1. One final sweep over open notes, finishing anything in scope.
 2. The project's own checks: tests, lint, build, whatever the repo declares.
-3. Each goal's verification, marked achieved or unmet with evidence.
+3. Every goal's verification, marked `achieved` or `unmet` with evidence.
 
-Anything that fails gets fixed and the pass repeats. The results go on the
-plan as a comment. A task you gave to execute closes now. A plan stays open
-for you, and since its work is closed and its goals achieved, it reads
-reviewable.
+Anything that fails gets fixed and the pass repeats. Results are posted as a
+comment on the plan. A standalone task passed to execute closes now; a plan
+stays open and moves to **reviewable**.
 
-You can add your own instructions to a run with two prompts. `after_task`
-runs in each subagent after its checks pass, and `after_run` runs once at the
-end, after the checks and goals are settled. Either can be any instruction; a
-code review is the usual one. Findings get fixed, and the checks run again
-afterwards -- and the goals are verified again too, after `after_run`.
+#### Hooks and model tiers
 
-Subagents run on one of three model tiers: standard by default, large for
-hard work and small for mechanical work. A tier that isn't set uses the
-session's model. The tiers and both prompts are set in your deployment's
-config, and can differ per agent -- see [Cloudflare](cloudflare.md) for how.
+You can customize execution in your deployment's
+[`config`](cloudflare.md#config), optionally per agent:
+
+- **`after_task`** and **`after_run`** prompts inject extra steps (such as a
+  code review) after each task's checks pass or once over the whole branch at
+  the end. Any findings get fixed and checks (plus goals, after `after_run`)
+  re-run.
+- **Model tiers** (`small`, `standard`, `large`) route mechanical, routine, and
+  hard subagent tasks to different models. Unset tiers use the session's model.
 
 ### Review
 
-Ask your agent to review plan 12 with you. It reads the plan and everything
-still open under it. Try the thing yourself, then go through the notes the run
-left. For each note you pick one of four things:
+Ask your agent to review `T12` with you. It reads the plan and everything still
+open under it. Try what was built yourself, then walk through any leftover
+notes. For each note, pick one:
 
-- **Fix it now.** A small correction that doesn't change a goal. The agent
-  makes it and closes the note.
-- **Make it more work on this plan.** The note goes back through planning
-  with you and becomes a task or a nested plan under plan 12, then runs.
-- **Move it out as separate work.** The note leaves the plan and keeps a
-  relates-to link back to it. It shows up in the inbox for later.
-- **Drop it.** The note closes as canceled with the reason.
+- **Fix it now:** a small tweak that doesn't change a goal; the agent makes it
+  and closes the note.
+- **Add it to this plan:** goes back through planning, becomes a task or nested
+  plan under `T12`, and runs.
+- **Move it out:** leaves `T12` into the inbox for later, keeping a
+  `relates_to` link back to `T12`.
+- **Drop it:** closes as `canceled` with a reason.
 
-For the signup, note 17 about the privacy policy link moves out as separate
-work. If you'd rather have duplicates show "you're already subscribed," that
-changes a goal, so it goes through planning and runs again.
+For the signup plan, `T17` (the privacy policy link) moves out as separate
+work. If you decide duplicates should show "you're already subscribed" instead
+of the thanks message, that changes a goal, so it goes back through planning
+and re-runs.
 
-Whenever review changes the code, the project's checks and every goal's
-verification run again. When you're happy, you merge or ship it yourself, and the plan
-closes as done -- from the dashboard, or by telling your agent.
+Whenever review changes code, the project's checks and every goal's
+verification run again. When you're happy, merge or ship the branch yourself
+and close the plan from the dashboard or via your agent.
 
 ## Capture and the inbox
 
-Capturing a note is one call, and any agent can do it mid-task. You can do it
-from the dashboard too. A note filed under a plan stays with that plan. A note
-with no parent goes to the inbox, the project's pile of loose ideas.
+Any agent can file a note mid-task in one call, and you can capture one from
+the dashboard (`C`). Notes filed under a plan stay with that plan; notes with
+no parent land in the **inbox**, your project's pile of loose ideas. When you
+later plan that work, the note itself converts into the plan or task and keeps
+its history.
 
-When you later plan the work a note describes, the note itself becomes the
-plan or task, keeping its history.
-
-`/rotta:triage` goes through the backlog with you: what's ready, what's
-stuck, what's in the inbox, what nobody has touched in two weeks, and what
-looks like a duplicate. It reads each thing before judging it, groups related
-ones, and brings you one group at a time with what it recommends doing. It
-only makes the changes you accept, and it deletes only what you name, since a
-delete can't be undone.
+`/rotta:triage` walks through your backlog with you: what's ready, stuck, in
+the inbox, untouched for two weeks, or looks like a duplicate. It reads each
+item before judging it, groups related ones, and presents one group at a time
+with a recommendation. It only applies changes you accept and only deletes what
+you explicitly name (deletion can't be undone).
 
 ## Claims
 
-A claim marks a thing as taken, so two agents don't build the same task.
-That matters once you run more than one agent at a time, or work from more
-than one machine.
+A claim marks a task or plan as taken so two agents don't build the same work
+when running in parallel or across machines.
 
-An agent claims work and gets a token back. Every call it makes with that
-token keeps all its claims alive, and a claim expires 30 minutes after the
-last one. Claimed things drop out of the ready list. If an agent crashes or
-its session ends, its work goes back on the list half an hour later.
+Claiming returns a lease token that stays alive for **30 minutes** after the
+agent's last call using it. Claimed items drop out of the ready list and return
+automatically 30 minutes after an agent crashes or exits, or sooner if you
+release the claim in the dashboard.
 
-An executor never starts work another agent holds. You can free a stuck
-claim sooner from the dashboard.
+An executor never starts work another agent holds, though anyone can still
+comment on claimed work or file notes under it.
 
-Everything else still goes through on a claimed thing: anyone can comment on
-it or file a note under it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/dashboard-execute-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="images/dashboard-execute-light.png">
+  <img width="760" alt="The rotta dashboard on Claimed with Claude Code and Codex holding separate tasks under the same plan, alongside approved goals, ready and blocked work, and an open note." src="images/dashboard-execute-light.png">
+</picture>
+
+*Claude Code and Codex holding separate tasks under the same plan in the Claimed view.*
 
 ## Projects
 
-A project is its own set of things. By
-default each repo gets a project named after it, created when the first thing
-is filed. Several repos can share one project -- a web app and its API, say
--- by naming the same project in each; [Connect agents](connect-agents.md) covers the setup.
-Project names can have slashes, like `acme/web`.
+Each project is an isolated ledger. By default, every git repo gets a project
+named after its `origin` repository, created on the first write. Multiple repos
+(such as a web app and its API) can share one project by setting the same
+project name in each; see [Connect agents](connect-agents.md#choose-a-project).
+Project names can contain slashes, like `acme/web`.
 
-Every change records who made it: the signed-in user, the machine, the agent,
-the model and the session, whichever are known. Changes you make on the
-dashboard record you. So on plan 12 you can see which machine and agent last
-changed each task, who wrote each comment, and who approved each goal.
+Every write records who made it: signed-in user, machine, agent, model, and
+session (whichever are known; dashboard writes record you). On `T12`, you can
+see which machine and agent last touched each task, wrote each comment, or
+approved each goal.
 
 ## The dashboard
 
-The dashboard is at your server's address. It shows each project live,
-updating as agents work.
+The dashboard lives at your server's root URL and updates live as agents work.
 
-The sidebar has six views:
+Six views sit in the sidebar:
 
-- **Needs you**: the plans only you can move -- ones to review and close,
-  goals to approve, and plans with no goals.
-- **Claimed**: what agents hold right now, and for how long.
-- **Ready**: what can start now, with the command to hand it to an agent.
-- **Plans**: every open plan as a tree.
-- **Inbox**: notes with no parent.
-- **Recent**: whatever changed last.
+- **Needs you:** plans waiting on you to review and close, goals waiting for
+  approval, and plans with no goals yet.
+- **Claimed:** what agents hold right now and when each lease expires.
+- **Ready:** what can start now, with the command to hand it to an agent.
+- **Plans:** every open plan as a tree.
+- **Inbox:** notes with no parent.
+- **Recent:** whatever changed last.
 
-Opening a thing shows its goals with their history, the work under it as an
-outline in the order it'll be built, its links, body and comments. The graph
-(`G`) draws a plan's things and the links between them, so you can see what
-blocks what. `⌘K` searches titles and ids, and `?` lists every key.
+Opening a plan, task, or note shows its goals and history, any work under it in
+execution order, its links, body, and comments. Press `G` for the dependency
+graph, `⌘K` to search titles and IDs, `C` to capture a note, task, or plan, and
+`?` for all keyboard shortcuts.
 
-From the page you can approve goals, close a reviewed plan, reopen something,
-comment, capture a note, task or plan (`C`), move notes from the inbox under a
-plan, turn a note into a task, cancel things, and release a stuck claim.
-Closing a plan with open notes left under it moves them to the inbox. A close
-or cancel can be undone from the toast, unless it also closed things under
-it. Undoing a plan's close reopens the plan and leaves its notes in the inbox. If a thing's status changed after
-your page loaded, your change is refused and nothing is written.
+From the dashboard you can approve goals, close or reopen items, comment,
+organize inbox notes under a plan, convert notes into tasks, cancel work, and
+release stuck claims. Closing a plan with open notes moves them to the inbox,
+and single-item closes or cancels can be undone from the toast.
 
-Things with a body get a short generated summary of one to three sentences,
-shown in lists and to agents reading the things above their task. A summary
-disappears as soon as the title, body or a goal's outcome changes, until a
-new one is written. [Cloudflare](cloudflare.md) covers choosing the model
-that writes them.
+Plans, tasks, and notes with a body get a short generated summary (1–3
+sentences), shown in lists and given to agents reading ancestor context.
+Summaries refresh automatically whenever the title, body, or a goal's outcome
+changes. See [Cloudflare](cloudflare.md#summarymodel) to pick the model that
+writes them.

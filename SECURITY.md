@@ -36,5 +36,5 @@ people you'd let direct your agents.
 
 Projects live in Durable Objects on your Cloudflare account, and nightly
 backups go to a private R2 bucket on the same account. Summaries are made by
-Workers AI on your account, so the title, body and goals of each thing are
-sent to the model you configure.
+Workers AI on your account, so the title, body, and goals of each plan, task,
+and note are sent to the model you configure.
