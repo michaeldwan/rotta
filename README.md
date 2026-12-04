@@ -1,47 +1,55 @@
 # rotta
 
-rotta is a goal-oriented task ledger that coordinates coding agents.
+A planning and execution workflow for coding agents, optimized for human attention spans.
 
-It's a private MCP server on your Cloudflare account with integrations for
-[Claude Code](https://github.com/anthropics/claude-code),
-[pi](https://pi.dev), and [Codex](https://github.com/openai/codex). The server
-holds your plans, the goals each one has to meet, and the tasks under them. You
-spend your attention on plans and outcomes instead of acting as a meat proxy
-while agents build.
+It's a set of skills backed by an MCP server and dashboard deployed to your Cloudflare account.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-review-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-review-light.png">
-  <img width="760" alt="The rotta dashboard on Needs you with a finished plan ready for review, showing verified goals with recorded results, completed tasks, and notes left for review." src="docs/images/dashboard-review-light.png">
-</picture>
+Here's the TLDR process:
 
-*A finished plan in the dashboard before closing: the Needs you queue on the left, and each goal's check and recorded result, completed tasks, and open notes on the right.*
+1. **Plan (`/rotta:plan`):** Talk through what you want until you agree on explicit goals and how to verify them. A fresh session reviews the plan for gaps before any code is written.
+2. **Execute (`/rotta:execute`):** Parallel subagents build the task graph in isolated worktrees until the goals are verified. The plan adapts to changes in execution as long as the goals remain the same.
+3. **Review:** Come back to finished work. Test it out, provide feedback, ask questions, and ship when ready.
 
 ## Why I built this
 
-Coding agents are very good at reaching a goal over hours or days, as long as
-the goal and how to verify it are well defined. In practice I kept hitting the
-same four problems:
+Coding agents are quite good at reaching a goal over hours or days if they have clear
+instructions. Without that they require a meatspace babysitter to keep them on track.
+Or worse, they burn tokens rushing to build what you asked for before understanding 
+what you actually _actually_ need.
 
-- **The agent and I didn't agree on what done meant.** Without a written goal
-  and verification, the agent made its own call about what was right, and I
-  found out at the end. What I care about is the outcome my tokens are buying,
-  not the implementation details, so that's what gets written down and approved
-  first.
-- **The agents doing the building weren't in the planning conversation.** I
-  usually start with a vague idea and sharpen it in conversation. Building
-  agents start fresh, so anything that didn't make it into the plan is gone.
-  That's why a fresh session reviews every plan before anything is built.
-- **Long runs drifted.** An agent keeping the plan in its own context loses
-  track after a few hours, and one session can't hold a full day of work
-  anyway. Storing the plan and progress on a server lets one coordinator hand
-  each task to a fresh session and run independent tasks in parallel.
-- **The plan changes during the build.** Agents run into things nobody planned
-  for. They file notes, the coordinator adjusts the tasks, and it only stops
-  for me if a goal has to change.
+I wanted a workflow that would push me to articulate my goals, and then author a plan 
+that could achieve them without me steering or devolving into slop.
 
-This is the tool that works for me. If you work the same way it may fit as it
-is; if you don't, copy it and change it.
+In practice I kept hitting the same problems:
+
+- **Expectations and objectives aren't defined.**
+  Without a clearly defined goal, and a way to verify it, agents will vibe their 
+  way to an objective that I asked for, but not always what I wanted. When agents 
+  are instructed to push me for explicit goals, I'm forced to think about what
+  I actually want and why I want it. 
+- **The plan has ambiguities.**
+  I usually start with a vague idea and sharpen it into a plan. That session has
+  all the important context and decisions, but the plan it writes is a summary whose 
+  ambiguities and defects only surface while building. I needed a way to review the 
+  plan with a fresh session before anything is built.
+- **Markdown specs rot.** 
+  I'll riff on an idea until I have a solid multi-step plan in markdown files.
+  The sycophants applaud my genius! But things fall apart the further into the 
+  plan I build. Plans written before execution are a best guess that doesn't reflect
+  decisions and realizations discovered doing the work. Each step seems clear, but
+  it _feels_ like going in circles instead of making progress.
+- **Agents get distracted with tangents.**
+  Agents run into things nobody planned for during implementation, and I don't want
+  tangents to destroy momentum. I needed a guilt-free way for agents to drop a
+  note for the coordinator to triage and keep moving.
+- **I was a meatspace coordinator for long runs.** 
+  Manually coordinating agents is a waste of attention. I wanted a loop that can 
+  execute a dependency graph of parallel tasks, verifying goals along the way, all 
+  while I sleep.
+
+This is the workflow that I've been using since mid 2026. It's not perfect, but it
+works pretty damn well for me. Maybe it'll work for you too. Use it. Copy it. I don't 
+care. Just go build cool stuff.
 
 ## How it works
 
@@ -51,8 +59,8 @@ Every agent you run, on any machine, connects to the same server. It tracks:
 
 - **Plans, tasks, and notes.** A plan is the work toward an outcome. Tasks are
   its pieces. Notes are bugs, ideas, or questions noticed along the way. Plans
-  can nest inside plans, and every task reads the plans above it so the agent
-  knows what the work is for.
+  can nest inside plans, and every task inherits context from the plans above
+  it so the agent knows what the work is for.
 - **Goals.** Each plan has goals pairing an outcome with a verification. Work
   under a plan can't start until its goals are approved, and the plan can't
   close until every goal is achieved.
@@ -114,11 +122,19 @@ you.
 #### Review
 
 When the run finishes, the plan moves to **Needs you** in the dashboard with
-recorded evidence for every goal (as in `T14` at the top of this page).
+recorded evidence for every goal:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-review-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-review-light.png">
+  <img width="760" alt="The rotta dashboard on Needs you with a finished plan ready for review, showing verified goals with recorded results, completed tasks, and notes left for review." src="docs/images/dashboard-review-light.png">
+</picture>
+
+*A finished plan in the dashboard before closing: verified goals with recorded results, completed tasks, and open notes left for review.*
 
 There's no command for this phase. Try what was built, then ask your agent to
 walk through the plan with you. For any out-of-scope notes the run left behind,
-like `T19` and `T20` in the screenshot above, pick one:
+like `T19` and `T20` above, pick one:
 
 - **Fix it now**, if it's small and doesn't change a goal.
 - **Add it to this plan**, as a new task that runs before you ship.
