@@ -124,7 +124,7 @@ run = "pnpm exec oxfmt --check examples packages tests/mcp tests/workerd harness
 [tasks.ci]
 description = "Run the same validation sequence as CI"
 # Mirrors CI's .github/workflows/checks.yml.
-# Keep the two in step: a task added there belongs here too.
+# The workflow runs separate jobs. Keep the checks in sync.
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

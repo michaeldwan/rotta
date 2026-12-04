@@ -1,7 +1,7 @@
 name: Checks
 
-# CI's validation sequence. Steps stay separate so a failure names itself
-# in the Actions UI. mise.toml's `ci` task runs the same sequence locally.
+# Run independent suites on separate runners. mise.toml's `ci` task runs
+# the same checks in one checkout.
 on:
   workflow_call:
 
@@ -9,9 +9,21 @@ env:
   MISE_EXPERIMENTAL: "1"
 
 jobs:
-  checks:
-    name: Checks
+  validation:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Workspace
+            tasks: "lint ::: fmt-check ::: test:packages"
+          - name: Worker
+            tasks: "test:workerd ::: test:worker"
+          - name: MCP and dashboard
+            tasks: "web-test ::: test:mcp"
+          - name: Packaging
+            tasks: test:mcp:example:cloudflare
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -23,19 +35,17 @@ jobs:
         with:
           install: true
 
-      # Packing must build the dashboard and embedded prime itself.
-      - name: Smoke-test the Cloudflare example and the CLI from packed tarballs
-        run: mise run test:mcp:example:cloudflare
+      - name: Run validation
+        # Suites parallelize internally. Keep their runner to one suite at a time.
+        run: mise run --jobs 1 ${{ matrix.tasks }}
 
-      - name: Lint and typecheck
-        run: mise run lint
-
-      - name: Run tests
-        # Each suite parallelizes its tests; overlapping suites overload the runner.
-        # The packed smoke test already built the dashboard in this checkout.
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    needs: validation
+    if: ${{ always() }}
+    steps:
+      - name: Require every validation job to pass
         env:
-          MISE_TASK_SKIP: web-build
-        run: mise run --jobs 1 test
-
-      - name: Check formatting
-        run: mise run fmt-check
+          RESULT: ${{ needs.validation.result }}
+        run: test "$RESULT" = success

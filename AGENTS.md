@@ -17,7 +17,8 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
   black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run ci` runs `test:mcp:example:cloudflare`, then lint, test and
-  fmt-check, as CI does. That task packs the worker and CLI, installs the
+  fmt-check, covering the same checks as CI's parallel jobs. The smoke test
+  packs the worker and CLI, installs the
   Cloudflare example and the CLI from the tarballs outside the workspace in
   temporary directories, dry-runs the example's deploy, and runs the
   deployment smoke test and the push and pull tests against it through the
