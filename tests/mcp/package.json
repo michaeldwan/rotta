@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsc --noEmit && vitest run",
-    "typecheck": "tsc --noEmit"
+    "test": "vitest run",
+    "typecheck": "tsrs --noEmit"
   },
   "devDependencies": {
     "@cloudflare/test-server": "0.1.3",
     "@types/node": "^26.1.2",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
+    "tsrs": "catalog:",
+    "vitest": "catalog:"
   }
 }

@@ -74,11 +74,11 @@ description = "Run the vitest suites of the TS packages (packages/*), except the
 run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@michaeldwan/rotta-worker' run test"
 
 [tasks."test:workerd"]
-description = "Run the Durable Object tests in workerd (tests/workerd, on its own vitest 4)"
+description = "Run the Durable Object tests in workerd (tests/workerd)"
 run = "pnpm --dir tests/workerd test"
 
 [tasks."test:worker"]
-description = "Run the Cloudflare Worker's tests in workerd (packages/worker, on its own vitest 4): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
+description = "Run the Cloudflare Worker's tests in workerd (packages/worker): authentication, authorization, creating projects; then its Node scripts' tests, on Node"
 depends = ["web-build"]
 run = "pnpm --filter @michaeldwan/rotta-worker run test"
 
@@ -130,7 +130,8 @@ run = """
 set -euo pipefail
 mise run test:mcp:example:cloudflare
 mise run lint
-mise run --jobs 1 test
+# Packing already built the dashboard in this checkout.
+MISE_TASK_SKIP=web-build mise run --jobs 1 test
 mise run fmt-check
 """
 

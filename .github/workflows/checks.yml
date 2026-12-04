@@ -32,6 +32,9 @@ jobs:
 
       - name: Run tests
         # Each suite parallelizes its tests; overlapping suites overload the runner.
+        # The packed smoke test already built the dashboard in this checkout.
+        env:
+          MISE_TASK_SKIP: web-build
         run: mise run --jobs 1 test
 
       - name: Check formatting

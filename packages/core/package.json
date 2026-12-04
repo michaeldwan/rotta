@@ -10,7 +10,7 @@
     "./testing": "./src/testing.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsrs --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -20,7 +20,7 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "^26.6.3",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "tsrs": "catalog:",
+    "vitest": "catalog:"
   }
 }

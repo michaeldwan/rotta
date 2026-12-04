@@ -151,7 +151,7 @@ Add `.gitignore`, install pinned versions, and commit (including
 ```sh
 printf '%s\n' node_modules/ .cloudflare/ .wrangler/ '.env*' '.dev.vars*' > .gitignore
 pnpm add --save-exact @michaeldwan/rotta-worker
-pnpm add --save-dev --save-exact cf wrangler typescript @cloudflare/workers-types
+pnpm add --save-dev --save-exact cf wrangler tsrs @cloudflare/workers-types
 git add -A
 git commit -m "Set up rotta deployment"
 ```

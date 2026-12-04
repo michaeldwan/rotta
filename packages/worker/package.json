@@ -35,7 +35,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @rotta/dashboard run build && tsdown",
-    "typecheck": "node scripts/primeModule.ts && tsc --noEmit && tsc --noEmit -p scripts",
+    "typecheck": "node scripts/primeModule.ts && tsrs --noEmit && tsrs --noEmit -p scripts",
     "test": "node scripts/primeModule.ts && vitest run && vitest run --config vitest.scripts.config.ts"
   },
   "dependencies": {
@@ -44,16 +44,17 @@
     "mustache": "4.2.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.22.0",
-    "@cloudflare/workers-types": "^5.20260930.2",
+    "@cloudflare/vitest-plugin": "1.10.3",
+    "@cloudflare/workers-types": "5.20261202.1",
     "@rotta/core": "workspace:*",
     "@rotta/dashboard": "workspace:*",
     "@rotta/server": "workspace:*",
     "@types/node": "^26.6.3",
     "cf": "1.0.0-rc.7",
     "tsdown": "0.23.7",
+    "tsrs": "catalog:",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11",
+    "vitest": "catalog:",
     "wrangler": "4.171.0"
   },
   "peerDependencies": {
