@@ -1,6 +1,6 @@
 {
   "name": "rotta",
-  "version": "2026.10.1",
+  "version": "2026.12.1",
   "description": "The rotta CLI: push and pull whole projects between a rotta server and local SQLite files",
   "license": "MIT",
   "repository": {

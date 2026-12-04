@@ -1,6 +1,6 @@
 {
   "name": "rotta",
-  "version": "2026.10.1",
+  "version": "2026.12.1",
   "description": "rotta task tracker integration for Claude Code: the rotta MCP server, with the project from ROTTA_PROJECT, else the repo's rotta.project git config or origin name, and /rotta:plan, /rotta:execute and /rotta:triage",
   "author": { "name": "Michael Dwan" },
   "repository": "https://github.com/michaeldwan/rotta",
