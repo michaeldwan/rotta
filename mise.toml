@@ -135,7 +135,7 @@ mise run fmt-check
 """
 
 [tasks.pack]
-description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker, rotta and pi-rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
+description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
 # Each package's build script runs its own prerequisites, such as the
 # dashboard's build for the Worker.
 run = "node scripts/pack.ts"

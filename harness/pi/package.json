@@ -1,5 +1,5 @@
 {
-  "name": "pi-rotta",
+  "name": "@michaeldwan/pi-rotta",
   "version": "2026.10.1",
   "description": "A pi extension that adds the rotta procedures (skills and /rotta-* commands) to projects on the rotta MCP server.",
   "keywords": [

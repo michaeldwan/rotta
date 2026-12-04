@@ -245,7 +245,7 @@ Start Claude Code, run `/mcp`, choose `rotta`, and sign in.
 <summary><strong>pi</strong></summary>
 
 ```sh
-pi install npm:pi-rotta
+pi install npm:@michaeldwan/pi-rotta
 ```
 
 Start pi in a repo, run `/mcp`, choose `rotta`, and sign in.

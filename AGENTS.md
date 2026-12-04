@@ -214,7 +214,7 @@ uses the dev MCP URL.
   session-start hooks. Users install Claude Code's and Codex's from the GitHub
   repo, whose root `.claude-plugin/marketplace.json` and
   `.agents/plugins/marketplace.json` make it a marketplace for each, and pi's
-  from npm as `pi-rotta` (`harness/pi`). Codex's `config.toml` entry runs
+  from npm as `@michaeldwan/pi-rotta` (`harness/pi`). Codex's `config.toml` entry runs
   `scripts/project-header` from Codex's plugin cache, not from a checkout.
   `scripts/install-codex` writes that entry and installs the plugin from a
   checkout, for dogfooding. `docs/connect-agents.md` has the user commands.

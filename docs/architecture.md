@@ -29,7 +29,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
 | `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` | `pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
+| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
 | `tests/workerd`                                      |                             | The core's schema, directory and snapshots on Durable Object SQLite                                                |
 | `examples/cloudflare`                                |                             | The reference deployment repo, depending on the worker package at the current release                              |
@@ -606,7 +606,7 @@ Three packages publish to npm at one shared `YYYY.M.N` version:
 - **`rotta`** (`packages/cli`): bundles core and server into `dist/main.js`,
   baking in the release version via `src/packed.ts` (which also makes `--dir`
   required).
-- **`pi-rotta`** (`harness/pi`): published as-is.
+- **`@michaeldwan/pi-rotta`** (`harness/pi`): published as-is.
 
 `@rotta/core`, `@rotta/server`, and `@rotta/dashboard` stay private. The Claude
 Code and Codex plugins install directly from GitHub via

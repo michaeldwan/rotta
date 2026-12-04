@@ -1,7 +1,7 @@
 name: Release
 
 # A pushed release tag, vYYYY.M.N or vYYYY.M.N-<suffix>, runs the CI checks,
-# publishes @michaeldwan/rotta-worker, rotta and pi-rotta to
+# publishes @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta to
 # npm at the tag's version, then publishes a GitHub release named for the tag
 # with the tarballs attached. A suffixed tag publishes under npm's `next`
 # dist-tag and as a GitHub prerelease. `mise run release` (scripts/release)
