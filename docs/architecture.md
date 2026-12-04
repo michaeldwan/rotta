@@ -6,13 +6,18 @@ first. Behind the Worker, each project is a SQLite Durable Object and one more
 Durable Object holds the directory of people and projects.
 
 This page is a map of the code for someone about to change it. For what plans,
-tasks, notes, goals and the frontier mean, read [How it works](how-it-works.md)
-first -- this page uses those terms without explaining them again.
+tasks, notes, and goals mean, read [How it works](how-it-works.md) first --
+this page uses those terms without explaining them again.
 
 Everything is TypeScript on [Effect](https://effect.website) 4. Services are
 Effect `Context.Service`s provided by layers, and most functions return an
 `Effect`. `effect` and every `@effect/*` package share one exact version, set
 in the catalog in `pnpm-workspace.yaml`.
+
+- **Overview:** [Packages](#packages) · [A request, start to finish](#a-request-start-to-finish)
+- **Core & storage:** [Storage](#storage) · [Derived state: the frontier](#derived-state-the-frontier) · [Writes](#writes) · [Migrations](#migrations)
+- **Surfaces:** [The MCP server](#the-mcp-server) · [Prime](#prime) · [The dashboard](#the-dashboard) · [Push and pull](#push-and-pull)
+- **Operations:** [Summaries](#summaries) · [Backups and restore](#backups-and-restore) · [Deploying and running locally](#deploying-and-running-locally) · [Packaging and releases](#packaging-and-releases)
 
 ## Packages
 
@@ -409,12 +414,10 @@ queued. Saving summaries isn't a commit, so the pass pushes the new data
 version to open pages itself.
 
 The generator is Workers AI (`packages/worker/src/summaries.ts`), through
-the `AI` binding and the model named in `SUMMARY_MODEL`, recorded as
-`workers-ai:<model>`. A reply cut off at its 2048-token limit, or a summary
-over 1000 characters, is a failure. A failure goes in `summary_attempts`
-and waits before it's tried again: five minutes, doubling each time up to six
-hours. With no `AI` binding or no model, nothing is summarized -- that's the
-case under `mise run worker-dev` unless `ROTTA_DEV_AI=1` is set.
+the `AI` binding and `SUMMARY_MODEL` (recorded as `workers-ai:<model>`).
+Truncated or oversized replies fail and record exponential backoff in
+`summary_attempts`. Without an `AI` binding or model, nothing is summarized,
+which is the default under `mise run worker-dev` unless `ROTTA_DEV_AI=1` is set.
 
 ## Migrations
 
@@ -591,67 +594,27 @@ loops and checks.
 
 ## Packaging and releases
 
-Three packages are published to npm, at one `YYYY.M.N` version:
+Three packages publish to npm at one shared `YYYY.M.N` version:
 
-- **`@michaeldwan/rotta-worker`** (`packages/worker`). Its build
-  (`tsdown.config.ts`) writes the `.`, `./access` and `./config` entries to
-  `dist/` with type declarations, bundling `@rotta/core`, `@rotta/server`,
-  the dashboard's assets module and the prime text, which reports the bare
-  release version. Its published `rottaWorker` builds nothing, and `cf` is a
-  peer dependency. In the workspace, `exports` point at the sources instead,
-  and `./config` is `src/linkedConfig.ts`, which runs `buildHost` to build the
-  dashboard and prime from the checkout before `cf` bundles the Worker.
-- **`rotta`** (`packages/cli`). Its build bundles core and
-  server into `dist/main.js`, the `rotta` bin, and replaces `src/packed.ts`
-  with the release version. That version is what `--version` prints, and
-  having one is what makes the CLI refuse to run without `--dir`.
-- **`pi-rotta`** (`harness/pi`), published as it is.
+- **`@michaeldwan/rotta-worker`** (`packages/worker`): `tsdown.config.ts`
+  emits `.`, `./access`, and `./config` with declarations, bundling
+  `@rotta/core`, `@rotta/server`, the built dashboard assets, and the prime
+  text with the bare release version. `cf` is a peer dependency. Inside the
+  workspace, `exports` point at source files and `./config` resolves to
+  `src/linkedConfig.ts` (which rebuilds the dashboard and prime on every `cf`
+  build).
+- **`rotta`** (`packages/cli`): bundles core and server into `dist/main.js`,
+  baking in the release version via `src/packed.ts` (which also makes `--dir`
+  required).
+- **`pi-rotta`** (`harness/pi`): published as-is.
 
-`@rotta/core`, `@rotta/server` and `@rotta/dashboard` are private and never
-published. The Claude Code and Codex plugins install from the GitHub repo:
-`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json` at
-the root make it a marketplace for each. Codex's `config.toml` entry runs the
-installed plugin's `scripts/project-header` from Codex's plugin cache, so it
-needs no checkout.
+`@rotta/core`, `@rotta/server`, and `@rotta/dashboard` stay private. The Claude
+Code and Codex plugins install directly from GitHub via
+`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, with
+Codex's `config.toml` invoking `scripts/project-header` from its plugin cache.
 
-`scripts/pack.ts` (`mise run pack`) builds and packs each package with
-`pnpm pack`, which resolves `catalog:` and `workspace:` versions and applies
-`publishConfig`. It refuses a packed manifest with a `workspace:`,
-`catalog:`, `link:`, `file:` or pkg.pr.new specifier. `scripts/publish.ts`
-(`mise run publish`) packs, then publishes each tarball that the registry
-doesn't already have at that version, under `next` for a suffixed version and
-`latest` otherwise.
-
-`mise run release` (`scripts/release`) sets the next version in the three
-packages, both plugin manifests and `examples/cloudflare`'s dependency, then
-commits, tags and pushes. The tag runs `.github/workflows/release.yml`:
-`scripts/check-release-tag`, the CI checks (`checks.yml`), `mise run publish`
-with provenance through npm trusted publishing, and then the GitHub release
-with the tarballs. CONTRIBUTING has the steps, including the one-time
-bootstrap.
-
-## Tests
-
-| Layer                            | Where                                      | Runs on                              |
-| -------------------------------- | ------------------------------------------ | ------------------------------------ |
-| Model and operations             | `packages/core/test/`                      | Node SQLite, vitest 5                |
-| Core on Durable Object SQLite    | `tests/workerd/test/`                      | workerd, vitest 4                    |
-| MCP wiring, prime rendering      | `packages/server/test/`                    | Node, vitest 5                       |
-| Worker: auth, routing, storage   | `packages/worker/test/`                    | workerd with real bindings, vitest 4 |
-| Worker scripts: dev loop, config | `packages/worker/scripts/test/`            | Node                                 |
-| Dashboard                        | `src/**/*.test.ts` in `packages/dashboard` | Node with no DOM, vitest 5           |
-| Push, pull, sign-in, scripts     | `packages/cli/test/`                       | Node, vitest 5                       |
-| The whole surface, black box     | `tests/mcp/`                               | Cloudflare test server               |
-
-New behavior gets its test where the behavior lives: a model rule in
-`packages/core/test/`, a change to the tool surface in `tests/mcp/` too, and a
-case that edits a project's or the directory's storage directly in
-`packages/worker/test/` through `runInDurableObject`. Shared fixtures for the
-frontier are in `@rotta/core/testing`. The MCP fixture builds the Worker once
-and starts an isolated test server per file from the same build.
-
-`mise run test` runs every suite. `mise run ci` first packs the worker and CLI
-and installs `examples/cloudflare` and the CLI outside the workspace from the
-tarballs that would be published. It dry-runs the example's deploy and runs the
-deployment smoke test and the push and pull tests against it through the packed
-CLI, then runs lint, the test suites and the format check.
+`scripts/pack.ts` (`mise run pack`) resolves `catalog:`/`workspace:` versions
+and rejects tarballs leaking workspace, catalog, link, file, or `pkg.pr.new`
+specifiers. See [CONTRIBUTING.md](../CONTRIBUTING.md#release) for cutting
+releases and [CONTRIBUTING.md](../CONTRIBUTING.md#checks-and-tests) for the
+test suites and CI sequence.

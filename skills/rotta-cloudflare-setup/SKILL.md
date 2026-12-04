@@ -100,7 +100,7 @@ After approval, follow [Move a project in or out](https://github.com/michaeldwan
 
 ## Update to a new release
 
-If the deployment repo depends on a clone through a `link:` dependency, follow the guide's [Move a linked deployment to the package](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-linked-deployment-to-the-package) instead. Otherwise, in the deployment repo, run `pnpm update --latest`, which moves every dependency to its latest release and keeps the versions exact. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, check that `/_/health` reports the new version and read an existing project to confirm its data is still there. Commit the version change.
+In the deployment repo, run `pnpm update --latest`, which moves every dependency to its latest release and keeps the versions exact. Keep the Worker name, hostname, Access application, backup binding and SQLite `Project` and `Directory` classes. Run the same dry run, check the existing Access configuration, get approval, and deploy again. Repeat the signed-out checks, check that `/_/health` reports the new version and read an existing project to confirm its data is still there. Commit the version change.
 
 Database upgrades go forward. An older build refuses a project or directory after a newer build migrates it. A Worker version rollback alone can't undo a database migration. [Hosted recovery](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#recover-from-a-bad-upgrade)
 

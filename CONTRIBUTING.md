@@ -46,7 +46,7 @@ which is written with `dev@example.com` the first time. The data lives in
 `packages/worker/.wrangler/state` and survives restarts, so anything you or an
 agent writes stays until you reset it.
 
-Things have no summaries locally. To try them, start it with
+Summaries are off locally. To try them, start it with
 `ROTTA_DEV_AI=1 mise run worker-dev`. That binds Workers AI on the Cloudflare
 account `cf` is signed in to, and the requests run on that account.
 
@@ -77,10 +77,10 @@ Stop the dev server, then:
 mise run data:reset
 ```
 
-This clears the local state, including projects and things added since, and
+This clears the local state, including projects and items added since, and
 generates the data again. `--size large` adds enough plans and notes to judge
 layout and density, and `--seed <n>` gives you different data. The same
-arguments always give the same things, ids included:
+arguments always give the same plans, tasks, and notes, IDs included:
 
 ```sh
 mise run data:reset -- --size large --seed 7
@@ -262,85 +262,25 @@ version, set in the `pnpm-workspace.yaml` catalog, so depend on them as
 
 ## Release
 
-Three packages are published to npm, all at one `YYYY.M.N` version:
+Maintainers cut releases from a clean, up-to-date `main` with `mise run release`.
+It bumps the shared `YYYY.M.N` version across the three published npm packages
+(`@michaeldwan/rotta-worker`, `rotta`, `pi-rotta`), both plugin manifests, and
+`examples/cloudflare`, then commits, tags `v<version>`, and pushes.
 
-| Package                     | From              | What it is                              |
-| --------------------------- | ----------------- | --------------------------------------- |
-| `@michaeldwan/rotta-worker` | `packages/worker` | The Worker a deployment repo depends on |
-| `rotta`        | `packages/cli`    | `rotta push` and `rotta pull`           |
-| `pi-rotta`                  | `harness/pi`      | The pi extension                        |
+The tag triggers `.github/workflows/release.yml`, which runs CI, publishes the
+packages to npm with provenance (`next` for suffixed tags like `-rc.1`,
+`latest` otherwise), and attaches the tarballs to a GitHub release. Already
+published versions are skipped so re-runs are safe.
 
-`@rotta/core`, `@rotta/server` and `@rotta/dashboard` stay private; the
-worker and CLI builds bundle them. The Claude Code and Codex plugins aren't
-published anywhere: they install from this repo on GitHub, and update when
-their manifest's `version` changes.
-
-To cut a release, from a clean `main` that matches `origin/main`:
-
-```sh
-mise run release
-```
-
-It sets the next version -- `2026.12.1`, then `2026.12.2`, starting over each
-month -- in the three packages, both plugin manifests and
-`examples/cloudflare`'s dependency on the worker. Then it commits, tags
-`v<version>` and pushes both.
-
-The tag starts `.github/workflows/release.yml`. It checks the tag against the
-versions, runs the CI checks, then packs the three packages and publishes
-them to npm with provenance, through npm's trusted publishing. A tag with a
-suffix, such as `v2026.12.1-rc.1`, publishes under npm's `next` dist-tag and
-as a GitHub prerelease; any other under `latest`. A package already on npm at
-that version is skipped, so rerunning a release that failed partway is safe.
-Once all three are on npm, it creates the GitHub release with the tarballs
-attached.
-
-To check packing and publishing without npm, publish to a local registry,
-such as [verdaccio](https://verdaccio.org):
+To test packing and publishing locally against a registry such as
+[verdaccio](https://verdaccio.org):
 
 ```sh
 mise run pack                                        # tarballs in dist/
-mise run publish -- --registry http://127.0.0.1:4873 # pack, then publish
+mise run publish -- --registry http://127.0.0.1:4873 # pack and publish
 ```
 
-`--provenance` only works in CI, so leave it out locally.
-
-### The first release
-
-npm's trusted publishing can only be set up for a package that already
-exists. So the first time, each package is published by hand, once:
-
-1. Make the GitHub repo public. The plugin marketplaces and
-   `pi install https://github.com/...` need it, and npm provenance links to
-   it.
-2. Run `mise run release`. The workflow's publish step fails, since npm
-   doesn't have the packages yet and has no trusted publisher for them.
-3. Sign in with `npm login`, as an account that can publish under the
-   `@michaeldwan` scope, and publish the tagged commit from a clean checkout:
-
-   ```sh
-   git switch --detach v<version>
-   mise run publish -- --registry https://registry.npmjs.org/
-   ```
-
-   npm asks for a one-time password if your account requires one.
-
-4. Re-run the failed workflow run. It skips the three packages, which npm
-   now has, and creates the GitHub release. It publishes nothing, so it
-   doesn't yet show that trusted publishing works.
-5. On npmjs.com, open each package's **Settings** and add a trusted
-   publisher: GitHub Actions, this repository, and the workflow file
-   `release.yml`. Under **Allowed actions**, allow `npm publish`: the
-   workflow publishes directly, and without it npm allows only staged
-   publishing. A new trusted publisher expires if it hasn't published
-   within 2 days, so add them right before you cut the next release.
-6. Cut the next release with `mise run release`, and check that its publish
-   job published all three packages. That is the first publish through the
-   trusted publishers.
-7. Then set each package's publishing access to require two-factor
-   authentication and disallow tokens, so only the workflow can publish.
-
-From then on, `mise run release` and the workflow do everything.
+(`--provenance` only works in CI and is omitted locally.)
 
 ## Open a pull request
 
