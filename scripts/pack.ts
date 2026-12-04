@@ -48,6 +48,8 @@ export const manifestProblems = (
     }
   }
   if (manifest["private"] === true) problems.push("it is private");
+  // npm shows the packed README as the package's page.
+  if (!files.some((file) => /^readme\.md$/i.test(file))) problems.push("it has no README.md");
   // Every exported or bin file must be in the tarball.
   const targets = (value: unknown): Array<string> =>
     typeof value === "string"

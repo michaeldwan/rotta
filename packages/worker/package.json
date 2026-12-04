@@ -2,6 +2,18 @@
   "name": "@michaeldwan/rotta-worker",
   "version": "2026.12.1",
   "description": "The rotta server as a Cloudflare Worker, for a deployment repo to build and deploy with cf",
+  "keywords": [
+    "agents",
+    "cloudflare",
+    "durable-objects",
+    "mcp",
+    "rotta",
+    "workers"
+  ],
+  "homepage": "https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md",
+  "bugs": {
+    "url": "https://github.com/michaeldwan/rotta/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

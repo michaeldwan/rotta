@@ -14,7 +14,7 @@ const fit = {
   dependencies: { effect: "4.1.6" },
   peerDependencies: { cf: "1.0.0-rc.7" },
 };
-const files = ["dist/main.js", "dist/index.js", "dist/index.d.ts", "package.json"];
+const files = ["dist/main.js", "dist/index.js", "dist/index.d.ts", "package.json", "README.md"];
 
 describe("manifestProblems", () => {
   it("passes a manifest with registry versions whose targets are packed", () => {
@@ -41,7 +41,17 @@ describe("manifestProblems", () => {
       manifestProblems({ ...fit, devDependencies: { "@rotta/core": "0.0.0" } }, files),
       1,
     );
-    assert.lengthOf(manifestProblems(fit, ["dist/main.js", "package.json"]), 2);
+    assert.lengthOf(manifestProblems(fit, ["dist/main.js", "package.json", "README.md"]), 2);
+  });
+
+  it("refuses a package without a README, since npm shows it as the package's page", () => {
+    assert.lengthOf(
+      manifestProblems(
+        fit,
+        files.filter((file) => file !== "README.md"),
+      ),
+      1,
+    );
   });
 });
 

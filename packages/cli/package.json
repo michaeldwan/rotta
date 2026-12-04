@@ -2,6 +2,17 @@
   "name": "rotta",
   "version": "2026.12.1",
   "description": "The rotta CLI: push and pull whole projects between a rotta server and local SQLite files",
+  "keywords": [
+    "agents",
+    "cli",
+    "mcp",
+    "rotta",
+    "sqlite"
+  ],
+  "homepage": "https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-project-in-or-out",
+  "bugs": {
+    "url": "https://github.com/michaeldwan/rotta/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
