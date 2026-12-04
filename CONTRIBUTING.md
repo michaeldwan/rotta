@@ -269,8 +269,9 @@ It bumps the shared `YYYY.M.N` version across the three published npm packages
 
 The tag triggers `.github/workflows/release.yml`, which runs CI, publishes the
 packages to npm with provenance (`next` for suffixed tags like `-rc.1`,
-`latest` otherwise), and attaches the tarballs to a GitHub release. Already
-published versions are skipped so re-runs are safe.
+`latest` otherwise), and attaches the tarballs to a GitHub release. The
+publish job runs in the `npm` environment, which waits for a maintainer to
+approve it. Already published versions are skipped so re-runs are safe.
 
 To test packing and publishing locally against a registry such as
 [verdaccio](https://verdaccio.org):
