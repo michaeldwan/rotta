@@ -11,6 +11,10 @@
     "pi-package",
     "rotta"
   ],
+  "homepage": "https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md",
+  "bugs": {
+    "url": "https://github.com/michaeldwan/rotta/issues"
+  },
   "license": "MIT",
   "author": "Michael Dwan",
   "repository": {
