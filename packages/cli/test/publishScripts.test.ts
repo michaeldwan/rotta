@@ -71,7 +71,6 @@ describe("registryArgs", () => {
       `--@michaeldwan:registry=${url}`,
     ]);
     assert.deepStrictEqual(registryArgs(url, "rotta"), ["--registry", url]);
-    assert.deepStrictEqual(registryArgs(url, "pi-rotta"), ["--registry", url]);
   });
 });
 

@@ -54,17 +54,17 @@ Then restart Claude Code.
 ### pi
 
 ```sh
-pi install npm:pi-rotta
+pi install npm:@michaeldwan/pi-rotta
 ```
 
 Start pi in a repo, run `/mcp`, choose `rotta`, and sign in. The extension
-([`pi-rotta`](../harness/pi/README.md)) only activates in sessions that resolve
+([`@michaeldwan/pi-rotta`](../harness/pi/README.md)) only activates in sessions that resolve
 to a project. See [Choose a project](#choose-a-project).
 
 **Update:**
 
 ```sh
-pi update npm:pi-rotta
+pi update npm:@michaeldwan/pi-rotta
 ```
 
 Then start a new session or run `/reload`. (You can also install directly from

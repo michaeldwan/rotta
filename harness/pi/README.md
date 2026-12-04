@@ -1,4 +1,4 @@
-# pi-rotta
+# @michaeldwan/pi-rotta
 
 The rotta extension for pi. In a repo with a rotta project, it adds:
 
@@ -13,10 +13,10 @@ Each command and skill tells the agent to load its procedure from the server's
 ## Install
 
 ```sh
-pi install npm:pi-rotta
+pi install npm:@michaeldwan/pi-rotta
 ```
 
-To update, run `pi update npm:pi-rotta`, then start a new session or run
+To update, run `pi update npm:@michaeldwan/pi-rotta`, then start a new session or run
 `/reload`.
 
 Tell it where your server is in your shell profile. Without `ROTTA_MCP_URL`

@@ -147,7 +147,7 @@ again after pulling. It refuses on any other branch, since every session
 would run that branch's integration code.
 
 Codex needs `ROTTA_MCP_URL` set when you run it. If you installed pi's
-`npm:pi-rotta`, remove it first with `pi remove npm:pi-rotta`.
+`npm:@michaeldwan/pi-rotta`, remove it first with `pi remove npm:@michaeldwan/pi-rotta`.
 
 ## Checks and tests
 
@@ -264,7 +264,7 @@ version, set in the `pnpm-workspace.yaml` catalog, so depend on them as
 
 Maintainers cut releases from a clean, up-to-date `main` with `mise run release`.
 It bumps the shared `YYYY.M.N` version across the three published npm packages
-(`@michaeldwan/rotta-worker`, `rotta`, `pi-rotta`), both plugin manifests, and
+(`@michaeldwan/rotta-worker`, `rotta`, `@michaeldwan/pi-rotta`), both plugin manifests, and
 `examples/cloudflare`, then commits, tags `v<version>`, and pushes.
 
 The tag triggers `.github/workflows/release.yml`, which runs CI, publishes the
