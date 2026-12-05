@@ -1,7 +1,8 @@
-// Browser sign-in to a hosted rotta server, for `rotta push` and `rotta pull`:
-// OAuth with PKCE through the server's authorization server. The MCP SDK
-// owns discovery, registration, PKCE and token exchange; this module owns the
-// one-run loopback callback. The token is used for the run and never stored.
+// Browser sign-in to a hosted rotta server: OAuth with PKCE through the
+// server's authorization server. The MCP SDK owns discovery, registration,
+// PKCE and token exchange; this module owns the one-run loopback callback.
+// `rotta push` and `rotta pull` use the token for the run and never store it;
+// `rotta login` stores it with what refreshing it needs (credentials.ts).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -13,12 +14,18 @@ import {
   registerClient,
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
+import type {
+  AuthorizationServerMetadata,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isLoopbackHost } from "@rotta/server";
 import { openCommand } from "./openCommand.ts";
 
 export interface SignInOptions {
   fetchFn?: FetchLike;
+  /** Register for a refresh token too, for a sign-in that's stored. */
+  refresh?: boolean;
   openBrowser?: (url: URL) => Promise<void>;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -152,9 +159,27 @@ export const credentials = async (
   origin: string,
   options: SignInOptions = {},
 ): Promise<Record<string, string>> => {
-  const url = new URL(origin);
-  if (isLoopbackHost(url.host)) return {};
-  secureUrl(url);
+  if (isLoopbackHost(new URL(origin).host)) return {};
+  const { tokens } = await signIn(origin, options);
+  return { authorization: `Bearer ${tokens.access_token}` };
+};
+
+/** A completed sign-in: the tokens, and what refreshing them needs. */
+export interface SignedIn {
+  readonly tokens: OAuthTokens;
+  readonly clientId: string;
+  readonly issuer: string;
+  readonly metadata: AuthorizationServerMetadata;
+  /** The resource the tokens are for, as the server advertises it. */
+  readonly resource: string;
+}
+
+/**
+ * Signs in to the hosted rotta server at `origin` through the browser.
+ * Refuses a server that isn't https before any request.
+ */
+export const signIn = async (origin: string, options: SignInOptions = {}): Promise<SignedIn> => {
+  const url = secureUrl(origin);
   const signal = AbortSignal.any([
     AbortSignal.timeout(options.timeoutMs ?? 300_000),
     ...(options.signal ? [options.signal] : []),
@@ -234,7 +259,9 @@ export const credentials = async (
       clientMetadata: {
         client_name: "rotta CLI",
         redirect_uris: [receiver.redirectUri],
-        grant_types: ["authorization_code"],
+        grant_types: options.refresh
+          ? ["authorization_code", "refresh_token"]
+          : ["authorization_code"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
       },
@@ -266,7 +293,13 @@ export const credentials = async (
     if (granted && scopes.some((item) => !granted.includes(item))) {
       throw new Error("sign-in didn't grant the requested OAuth scopes");
     }
-    return { authorization: `Bearer ${tokens.access_token}` };
+    return {
+      tokens,
+      clientId: clientInformation.client_id,
+      issuer,
+      metadata,
+      resource: resource.resource,
+    };
   } finally {
     await receiver.close();
   }

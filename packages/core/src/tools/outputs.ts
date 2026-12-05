@@ -424,3 +424,20 @@ export const ReleasesOutput = eachIdResult(
   "One result per id that worked, in the order given.",
 );
 export type ReleasesOutput = typeof ReleasesOutput.Type;
+
+export const ProjectsOutput = items(
+  Schema.Struct({
+    name: Schema.String.annotate({ description: "The project's name." }),
+    aliases: Schema.Array(Schema.String).annotate({
+      description: "Other names that reach the project.",
+    }),
+  }),
+  "Every project on this server, by name.",
+);
+
+export const CreateProjectOutput = Schema.Struct({
+  project: Schema.String.annotate({ description: "The project's own name." }),
+  created: Schema.Boolean.annotate({
+    description: "false when a project by this name or alias already existed.",
+  }),
+});

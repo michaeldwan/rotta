@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
-import { tool, toolResult } from "./helpers.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createProject, tool, toolResult } from "./helpers.ts";
 
 const user = "claimer@example.com";
 const otherUser = "other-claimer@example.com";
@@ -19,6 +19,8 @@ interface Claim {
 
 const call = <T>(name: string, args: unknown, actor = user) =>
   tool(actor, project, name, args).then(toolResult<T>);
+
+beforeAll(() => createProject(user, project));
 
 const readyPlan = async (title: string) => {
   const plan = await call<Thing>("create", {

@@ -2,7 +2,7 @@ import { migrationKeys } from "@rotta/core";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { mcp, request, tool, toolResult } from "./helpers.ts";
+import { createProject, mcp, request, tool, toolResult } from "./helpers.ts";
 
 it("refuses a newer project on MCP and the dashboard API, leaving its schema intact", async () => {
   const user = "migration-reader@example.com";
@@ -11,6 +11,7 @@ it("refuses a newer project on MCP and the dashboard API, leaving its schema int
   const latest = migrationKeys.at(-1)![0];
   const future = latest + 1;
 
+  await createProject(user, project);
   await toolResult(await tool(user, project, "create", { title: "from a newer build" }));
   await runInDurableObject(stub(), async (_instance, state) => {
     await state.storage.deleteAlarm();

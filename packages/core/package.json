@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./dashboard": "./src/dashboard/index.ts",
     "./dashboard/schema": "./src/dashboard/schema.ts",
+    "./projectName": "./src/projectName.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

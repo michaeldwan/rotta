@@ -130,6 +130,36 @@ describe("prime and procedure prompts", () => {
     });
   }
 
+  test("the session's hooks come from X-Rotta-Hooks", async () => {
+    // A header value is ASCII, so a relay escapes the rest, as JSON allows.
+    const hooks = JSON.stringify({
+      after_task: "review the task — then fix",
+      after_run: "review the run",
+    }).replace("—", "\\u2014");
+    const hooked = createClient(server.url, server.project, { "X-Rotta-Hooks": hooks });
+    expect(await hooked.tool<string>("prime", { topic: "implementing" })).toContain(
+      "<after_task_prompt>\n     review the task — then fix\n",
+    );
+    expect(await hooked.tool<string>("prime", { topic: "executing" })).toContain(
+      "<after_run_prompt>\nreview the run\n</after_run_prompt>",
+    );
+    const executing = await hooked.request<PromptResult>("prompts/get", {
+      name: "execute",
+      arguments: { ids: "1" },
+    });
+    expect(executing.messages[0].content.text).toContain("review the run");
+    for (const topic of ["implementing", "executing"]) {
+      expect(await client.tool<string>("prime", { topic }), topic).not.toMatch(
+        /after_(task|run)_prompt/,
+      );
+    }
+    const refused = await createClient(server.url, server.project, {
+      "X-Rotta-Hooks": "not json",
+    }).callTool("prime", { topic: "executing" });
+    expect(refused.refusal).toMatchObject({ code: "validation" });
+    expect(refused.refusal?.message).toMatch(/^X-Rotta-Hooks: /);
+  });
+
   test("clientInfo selects distinct planning and executing harness renderings", async () => {
     for (const topic of ["planning", "executing"]) {
       const texts = await Promise.all(

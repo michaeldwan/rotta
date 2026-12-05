@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Run push and pull from this checkout using mise's Node:
+# Run the rotta CLI from this checkout's source with mise's Node, such as:
 #
 #   bin/rotta-dev push <project> <url> [flags]
 #   bin/rotta-dev pull <project> <url> [flags]
+#   bin/rotta-dev setup --from <checkout> [flags]
 #
-# The default SQLite store is this checkout's storage/dev. Pass --dir to
-# select a scratch store.
+# For push and pull, the default SQLite store is this checkout's storage/dev.
+# Pass --dir to select a scratch store.
+#
+# `mise which node` fails with HOME and the XDG variables pointed at a
+# scratch home: mise keeps its trust records under the real home, so it
+# refuses this checkout's mise.toml as untrusted. Resolve Node with
+# `mise which node` before switching HOME, then run
+# `"$node" <checkout>/packages/cli/src/main.ts` directly.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

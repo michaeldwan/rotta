@@ -32,6 +32,7 @@ const layerTestStore = Layer.effect(
       connection,
       database: (name) => Layer.effectContext(connection(name)),
       withEmptyDatabase: unexpected,
+      createProject: unexpected,
       directory: {
         resolveProject: (name) => Effect.succeed(name === project ? project : undefined),
         listProjects: Effect.succeed([{ name: project, aliases: [] }]),

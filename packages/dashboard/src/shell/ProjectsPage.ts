@@ -68,7 +68,7 @@ export const ProjectsPageNoDeps = Html.component({
               projects.length === 0
                 ? h.p
                     .class("empty")
-                    .children(h.b("No projects yet"), "An agent’s first write creates a project.")
+                    .children(h.b("No projects yet"), "Ask an agent to create a project.")
                 : h.div.class("plist").children(
                     projects.map((entry) => {
                       const current = entry.project === from;
@@ -128,8 +128,8 @@ export const ProjectsPageNoDeps = Html.component({
                 .class("pnote")
                 .children(
                   directory === undefined
-                    ? "An agent’s first write creates a project."
-                    : `${directory.text}: the directory of projects and aliases. An agent’s first write creates a project.`,
+                    ? "Ask an agent to create a project."
+                    : `${directory.text}: the directory of projects and aliases. Ask an agent to create a project.`,
                 ),
             ),
         }),

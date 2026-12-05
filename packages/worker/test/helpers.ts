@@ -98,6 +98,12 @@ export const toolResult = async <T>(response: Response) => {
   return JSON.parse(envelope.result.content[0]!.text) as T;
 };
 
+/** Starts a project with MCP's create_project, from a request that names none. */
+export const createProject = async (auth: Auth, project: string) =>
+  toolResult<{ project: string; created: boolean }>(
+    await tool(auth, "", "create_project", { project }),
+  );
+
 /**
  * Runs a directory operation (`Directory` in @rotta/core) in the Directory
  * object, on its storage: for what the hosted server has no route for, such

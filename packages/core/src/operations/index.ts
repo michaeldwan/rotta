@@ -105,7 +105,7 @@ export const tools = {
       "Read things by id: each one's body, goals, comments, edges and frontier, with the plans and tasks above it sent once per call: title, type, status, summary and children.",
     readOnly: true,
     destructive: false,
-    input: Inputs.ShowInput,
+    input: Inputs.withProject(Inputs.ShowInput),
     output: Outputs.ShowOutput,
   }),
   list: define({
@@ -115,7 +115,7 @@ export const tools = {
       "Search the project's things by status, type, frontier, tags, properties or the words in them. Without a status filter it lists open things.",
     readOnly: true,
     destructive: false,
-    input: Inputs.ListInput,
+    input: Inputs.withProject(Inputs.ListInput),
     output: Outputs.ListOutput,
   }),
   tree: define({
@@ -125,7 +125,7 @@ export const tools = {
       "Show the plans, tasks and notes filed under a thing: its child_of subtree, to a depth.",
     readOnly: true,
     destructive: false,
-    input: Inputs.TreeInput,
+    input: Inputs.withProject(Inputs.TreeInput),
     output: Outputs.TreeOutput,
   }),
   ready: define({
@@ -136,7 +136,7 @@ export const tools = {
     readOnly: false,
     writesOnlyRenewals: true,
     destructive: false,
-    input: Inputs.ReadyInput,
+    input: Inputs.withProject(Inputs.ReadyInput),
     output: Outputs.ReadyOutput,
   }),
   create: define({
@@ -146,7 +146,7 @@ export const tools = {
       "Create a note, task or plan, filed under a parent plan or task in the same write. A plan's goals can be declared with it.",
     readOnly: false,
     destructive: false,
-    input: Inputs.CreateInput,
+    input: Inputs.withProject(Inputs.CreateInput),
     output: Outputs.ThingResultOutput,
   }),
   update: define({
@@ -156,7 +156,7 @@ export const tools = {
       "Edit a thing's title, body, type, subtype, tags or properties. Closing, moving, goals and comments have their own tools.",
     readOnly: false,
     destructive: false,
-    input: Inputs.UpdateInput,
+    input: Inputs.withProject(Inputs.UpdateInput),
     output: Outputs.ThingResultOutput,
   }),
   close: define({
@@ -166,7 +166,7 @@ export const tools = {
       "Close a task, plan or note as done or canceled, with a message saying why. Canceling also cancels the open work under it.",
     readOnly: false,
     destructive: false,
-    input: Inputs.CloseInput,
+    input: Inputs.withProject(Inputs.CloseInput),
     output: Outputs.ThingEffectsOutput,
   }),
   reopen: define({
@@ -175,7 +175,7 @@ export const tools = {
     description: "Reopen a done or canceled thing, optionally saying why.",
     readOnly: false,
     destructive: false,
-    input: Inputs.ReopenInput,
+    input: Inputs.withProject(Inputs.ReopenInput),
     output: Outputs.ThingResultOutput,
   }),
   move: define({
@@ -185,7 +185,7 @@ export const tools = {
       "Move a thing under another plan or task, replacing its child_of parents, or detach it from every parent.",
     readOnly: false,
     destructive: false,
-    input: Inputs.MoveInput,
+    input: Inputs.withProject(Inputs.MoveInput),
     output: Outputs.ThingEffectsOutput,
   }),
   delete: define({
@@ -195,7 +195,7 @@ export const tools = {
       "Delete a thing with its goals, comments and edges, and the part of its child_of subtree no other parent holds. It can't be undone.",
     readOnly: false,
     destructive: true,
-    input: Inputs.DeleteInput,
+    input: Inputs.withProject(Inputs.DeleteInput),
     output: Outputs.ThingEffectsOutput,
   }),
   link: define({
@@ -205,7 +205,7 @@ export const tools = {
       "Link two things with a typed edge: child_of to file one under the other, blocks to order work, or duplicate_of, supersedes or relates_to.",
     readOnly: false,
     destructive: false,
-    input: Inputs.LinkInput,
+    input: Inputs.withProject(Inputs.LinkInput),
     output: Outputs.EdgeOutput,
   }),
   unlink: define({
@@ -214,7 +214,7 @@ export const tools = {
     description: "Remove a typed edge between two things.",
     readOnly: false,
     destructive: false,
-    input: Inputs.UnlinkInput,
+    input: Inputs.withProject(Inputs.UnlinkInput),
     output: Outputs.EdgeOutput,
   }),
   add_goal: define({
@@ -223,7 +223,7 @@ export const tools = {
     description: "Add a goal to a plan: an outcome and how to verify it.",
     readOnly: false,
     destructive: false,
-    input: Inputs.AddGoalInput,
+    input: Inputs.withProject(Inputs.AddGoalInput),
     output: Outputs.GoalsResultOutput,
   }),
   edit_goal: define({
@@ -233,7 +233,7 @@ export const tools = {
       "Edit a plan's goal: its outcome, verification or position. Changing its text returns it to declared, so it needs approving again.",
     readOnly: false,
     destructive: false,
-    input: Inputs.EditGoalInput,
+    input: Inputs.withProject(Inputs.EditGoalInput),
     output: Outputs.GoalsResultOutput,
   }),
   remove_goal: define({
@@ -242,7 +242,7 @@ export const tools = {
     description: "Remove a goal from a plan.",
     readOnly: false,
     destructive: true,
-    input: Inputs.RemoveGoalInput,
+    input: Inputs.withProject(Inputs.RemoveGoalInput),
     output: Outputs.GoalsResultOutput,
   }),
   approve_goals: define({
@@ -252,7 +252,7 @@ export const tools = {
       "Approve a plan's goals so work under the plan can start: the ones named, or every goal awaiting approval. With none named, it skips goals already approved or achieved, and goals rejected and not edited since, and says which it skipped.",
     readOnly: false,
     destructive: false,
-    input: Inputs.ApproveGoalsInput,
+    input: Inputs.withProject(Inputs.ApproveGoalsInput),
     output: Outputs.ApproveGoalsOutput,
   }),
   reject_goal: define({
@@ -261,7 +261,7 @@ export const tools = {
     description: "Reject a plan's goal with the reason, so it is revised before work starts.",
     readOnly: false,
     destructive: false,
-    input: Inputs.RejectGoalInput,
+    input: Inputs.withProject(Inputs.RejectGoalInput),
     output: Outputs.GoalsResultOutput,
   }),
   mark_goal_achieved: define({
@@ -271,7 +271,7 @@ export const tools = {
       "Mark a plan's goal achieved after running its verification, with the evidence it produced.",
     readOnly: false,
     destructive: false,
-    input: Inputs.MarkGoalAchievedInput,
+    input: Inputs.withProject(Inputs.MarkGoalAchievedInput),
     output: Outputs.GoalsResultOutput,
   }),
   mark_goal_unmet: define({
@@ -281,7 +281,7 @@ export const tools = {
       "Mark a plan's goal unmet when its verification fails or can't run, with the evidence. A done plan reopens.",
     readOnly: false,
     destructive: false,
-    input: Inputs.MarkGoalUnmetInput,
+    input: Inputs.withProject(Inputs.MarkGoalUnmetInput),
     output: Outputs.GoalsResultOutput,
   }),
   add_comment: define({
@@ -290,7 +290,7 @@ export const tools = {
     description: "Add a comment to a thing, recording progress, a finding or a decision.",
     readOnly: false,
     destructive: false,
-    input: Inputs.AddCommentInput,
+    input: Inputs.withProject(Inputs.AddCommentInput),
     output: Outputs.CommentOutput,
   }),
   delete_comment: define({
@@ -299,7 +299,7 @@ export const tools = {
     description: "Delete a comment from a thing, by the comment's id.",
     readOnly: false,
     destructive: true,
-    input: Inputs.DeleteCommentInput,
+    input: Inputs.withProject(Inputs.DeleteCommentInput),
     output: Outputs.CommentOutput,
   }),
   apply: define({
@@ -309,7 +309,7 @@ export const tools = {
       "Run several writes in one transaction, all or nothing, such as a plan with its tasks and their edges. A create op's ref names the new thing for later ops.",
     readOnly: false,
     destructive: true,
-    input: Inputs.ApplyInput,
+    input: Inputs.withProject(Inputs.ApplyInput),
     output: Outputs.ApplyOutput,
   }),
   claim: define({
@@ -319,7 +319,7 @@ export const tools = {
       "Claim things you are working on, so ready stops offering them. Returns a token to re-claim and release them with. A claim expires 30 minutes after the last call that carried its token: ready, claim, release or any write.",
     readOnly: false,
     destructive: false,
-    input: Inputs.ClaimInput,
+    input: Inputs.withProject(Inputs.ClaimInput),
     output: Outputs.ClaimsOutput,
   }),
   release: define({
@@ -328,7 +328,7 @@ export const tools = {
     description: "Release claimed things, so ready offers them again.",
     readOnly: false,
     destructive: false,
-    input: Inputs.ReleaseInput,
+    input: Inputs.withProject(Inputs.ReleaseInput),
     output: Outputs.ReleasesOutput,
   }),
   prime: define({
@@ -339,6 +339,25 @@ export const tools = {
     readOnly: true,
     destructive: false,
     input: Inputs.PrimeInput,
+  }),
+  projects: define({
+    name: "projects",
+    title: "List projects",
+    description: "List the projects on this server, with their aliases.",
+    readOnly: true,
+    destructive: false,
+    input: Inputs.ProjectsInput,
+    output: Outputs.ProjectsOutput,
+  }),
+  create_project: define({
+    name: "create_project",
+    title: "Create a project",
+    description:
+      "Start a new, empty project. Other tools refuse a project that doesn't exist, so a mistyped name never creates one: call this only when the human wants a new project by this name.",
+    readOnly: false,
+    destructive: false,
+    input: Inputs.CreateProjectInput,
+    output: Outputs.CreateProjectOutput,
   }),
 };
 
@@ -365,9 +384,11 @@ const isOpName = (name: unknown): name is Inputs.ApplyOpName =>
  * is refused with that op's own problems, located by its index. An op whose
  * `op` names no write tool is refused with the names it may take.
  */
-const decodeApply = (args: unknown): Effect.Effect<Inputs.ApplyInput, ValidationError | Refused> =>
+const ApplyShellWithProject = Inputs.withProject(Inputs.ApplyShell);
+
+const decodeApply = (args: unknown): Effect.Effect<InputOf<"apply">, ValidationError | Refused> =>
   Effect.gen(function* () {
-    const shell = yield* decodeStrict(Inputs.ApplyShell, args);
+    const shell = yield* decodeStrict(ApplyShellWithProject, args);
     const ops: Array<Inputs.ApplyOp> = [];
     for (const [index, raw] of shell.ops.entries()) {
       const name =
@@ -381,7 +402,11 @@ const decodeApply = (args: unknown): Effect.Effect<Inputs.ApplyInput, Validation
         ),
       );
     }
-    return shell.token === undefined ? { ops } : { ops, token: shell.token };
+    return {
+      ops,
+      ...(shell.token === undefined ? {} : { token: shell.token }),
+      ...(shell.project === undefined ? {} : { project: shell.project }),
+    };
   });
 
 /**
@@ -401,7 +426,17 @@ export const decodeToolInput = <K extends ToolName>(
     ValidationError | Refused
   >;
 
-/** Decodes a tool's raw arguments and runs its operation. */
+/**
+ * A decoded input without its `project`: the host has already chosen the
+ * project the operation runs in, and the operation doesn't take one.
+ */
+export const withoutProject = <I extends object>(input: I): Omit<I, "project"> => {
+  if (!("project" in input)) return input;
+  const { project: _, ...rest } = input as I & { readonly project?: unknown };
+  return rest;
+};
+
+/** Decodes a tool's raw arguments and runs its operation, ignoring `project`. */
 export const runTool = <K extends OperationName>(
   name: K,
   args: unknown,
@@ -411,5 +446,5 @@ export const runTool = <K extends OperationName>(
       operations[name] as (
         input: unknown,
       ) => Effect.Effect<OutputOf<K>, OperationError, OperationServices>
-    )(input),
+    )(withoutProject(input)),
   );

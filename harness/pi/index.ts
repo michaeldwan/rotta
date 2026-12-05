@@ -1,47 +1,52 @@
 /**
  * pi rotta extension
  *
- * A session's project is `ROTTA_PROJECT` when set; else, in the session's
- * directory, the `rotta.project` git config, else the repository name from
- * the `origin` remote's URL. With a project and `ROTTA_MCP_URL` set, the
- * extension registers the `rotta` MCP server at that URL, with the project
- * in the `X-Rotta-Project` header, and adds the rotta procedures: the `rotta-plan`, `rotta-execute`
- * and `rotta-triage` skills, and the `/rotta-plan`, `/rotta-execute` and
- * `/rotta-triage` commands (prompt templates). Each tells the model to load
- * its procedure from the server's `prime` tool. Without a project it registers
- * nothing. With a project and no `ROTTA_MCP_URL` it registers nothing and says
- * so once, since there's no server to find without it.
+ * Registers the `rotta` MCP server for every session: a stdio server running
+ * the rotta CLI's relay, `rotta mcp --harness pi`, which pi starts in the
+ * session's directory. The relay finds the session's server, project and
+ * sign-in itself, from the rotta config file `rotta setup` wrote, so a session
+ * in any directory gets the tools, and a call it can't place says what's
+ * missing and how to fix it. The command is the absolute Node and CLI paths
+ * `rotta setup` recorded as the config file's `relay`, since the CLI may not
+ * be on pi's PATH. When the recorded Node is gone, as after an upgrade, it
+ * runs the CLI on the Node running pi, or when pi isn't running on Node, the
+ * `node` on PATH. Without a CLI, the extension registers
+ * no server and says once to run `rotta setup`.
  *
- * The server records who made each write from `X-Rotta-Host`, the machine
- * (`ROTTA_HOST`, else the hostname up to its first dot), `X-Rotta-Session`,
- * pi's session id, and `X-Rotta-Model`, the current model as `provider/id`.
- * pi resolves header values when it connects, so the server is registered on
- * `session_start`, once the session and model are known, and registered again
- * whenever either changes, which reconnects it.
+ * pi gives a stdio server its own environment, which holds no session or
+ * model, so the extension adds them: `PI_SESSION_ID`, pi's session id, and
+ * `PI_PROVIDER` and `PI_MODEL`, the current model, the variables pi gives its
+ * shell commands. The relay records each write with them. pi reads a server's
+ * environment when it starts the server, so the server is registered on
+ * `session_start`, once the session and model are known, and again on
+ * `model_select`, which restarts it with the new model. A new, resumed or
+ * forked session reloads the extension, which registers it again.
  *
- * Skills and prompts go through `resources_discover` rather than the package
- * manifest's `skills` and `prompts` keys, so they can depend on the opt-in.
+ * It also adds the rotta procedures in every directory: the `rotta-plan`,
+ * `rotta-execute` and `rotta-triage` skills, and the `/rotta-plan`,
+ * `/rotta-execute` and `/rotta-triage` commands (prompt templates). Each
+ * tells the model to load its procedure from the server's `prime` tool. They
+ * go through `resources_discover` rather than the package manifest's `skills`
+ * and `prompts` keys, so only the copy that claimed the session adds them.
  *
  * pi loads a local package once per path, so a worktree's copy loaded with
- * `pi -e ./harness/pi` runs beside the one installed from the main checkout.
- * pi throws when a second extension registers the same MCP server name, so the
- * first copy to load (the `-e` one) claims the session and any other copy adds
+ * `pi -e ./harness/pi` runs beside the one `rotta setup` installed. pi throws
+ * when a second extension registers the same MCP server name, so the first
+ * copy to load (the `-e` one) claims the session and any other copy adds
  * nothing.
  */
 
-import { readdirSync } from "node:fs";
-import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { projectFor } from "./project.ts";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  McpServerConfig,
+} from "@earendil-works/pi-coding-agent";
 
 const here = dirname(fileURLToPath(import.meta.url));
-
-/** The rotta server's MCP URL, `ROTTA_MCP_URL`, or undefined when unset or blank. */
-function serverUrl(): string | undefined {
-  return process.env.ROTTA_MCP_URL?.trim() || undefined;
-}
 
 /** Each `skills/<name>/SKILL.md` next to this file. */
 function skillPaths(): string[] {
@@ -59,29 +64,144 @@ function promptPaths(): string[] {
     .map((name) => join(dir, name));
 }
 
+/** The rotta config file: `$XDG_CONFIG_HOME/rotta/config.json`, else `~/.config/rotta/config.json`. */
+export function configFile(env: NodeJS.ProcessEnv = process.env): string {
+  const xdg = env["XDG_CONFIG_HOME"];
+  const base = xdg && isAbsolute(xdg) ? xdg : join(env["HOME"] || homedir(), ".config");
+  return join(base, "rotta", "config.json");
+}
+
+/** Whether this process is Node, rather than Bun or a binary built with it. */
+const runsOnNode = (): boolean =>
+  process.versions.bun === undefined && /^node(\.exe)?$/.test(basename(process.execPath));
+
+/** The first executable `node` on `PATH`, or undefined. */
+const nodeOnPath = (env: NodeJS.ProcessEnv): string | undefined => {
+  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, "node");
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined;
+};
+
+/** The Node and CLI paths that start the relay. */
+export interface RelayPaths {
+  readonly node: string;
+  readonly cli: string;
+}
+
+const runSetup = "Run `rotta setup` (install the CLI first with `npm install -g rotta`)";
+
 /**
- * The value as a literal header value, or undefined when nothing is left. A
- * header value can't hold control characters, and fetch refuses characters
- * outside Latin-1, so only printable ASCII is kept, up to 200 characters. pi
- * expands `$NAME` in a header value and runs one starting with `!` as a
+ * The Node and CLI paths in the plain `relay` file setup writes beside the
+ * config file, as `node=<path>` and `cli=<path>` lines, or undefined.
+ */
+function relayFilePaths(
+  file: string,
+): { node?: string | undefined; cli?: string | undefined } | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(dirname(file), "relay"), "utf8");
+  } catch {
+    return undefined;
+  }
+  const value = (key: string) =>
+    text
+      .split("\n")
+      .find((line) => line.startsWith(`${key}=`))
+      ?.slice(key.length + 1);
+  return { node: value("node"), cli: value("cli") };
+}
+
+/**
+ * The relay's command as `rotta setup` recorded it in the config file's
+ * `relay`, or why there's none to run: no config file, no record, or a
+ * recorded path that's gone, as after Node is upgraded. When the config file
+ * isn't valid JSON, the same paths come from the `relay` file setup writes
+ * beside it, so the relay still starts and reports the invalid file itself.
+ */
+export function relayPaths(
+  env: NodeJS.ProcessEnv = process.env,
+  onNode: boolean = runsOnNode(),
+): RelayPaths | { readonly problem: string } {
+  const file = configFile(env);
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return { problem: `rotta isn't set up on this machine: ${file} doesn't exist. ${runSetup}` };
+  }
+  let relay: unknown;
+  try {
+    relay = (JSON.parse(text) as { relay?: unknown } | null)?.relay;
+  } catch {
+    relay = relayFilePaths(file);
+    if (relay === undefined) {
+      return { problem: `${file} isn't valid JSON. Fix it, then run \`rotta setup\`` };
+    }
+  }
+  const { node, cli } = (relay ?? {}) as { node?: unknown; cli?: unknown };
+  if (typeof node !== "string" || typeof cli !== "string") {
+    return { problem: `${file} doesn't say where the rotta CLI is. ${runSetup}` };
+  }
+  const there = (path: string) => isAbsolute(path) && existsSync(path);
+  // After Node is upgraded the recorded one may be gone, while the CLI is
+  // still there: run it on the Node running pi, when pi runs on Node, else
+  // the `node` on PATH.
+  const fallback = there(node) ? undefined : onNode ? process.execPath : nodeOnPath(env);
+  const gone = [fallback ?? node, cli].find((path) => !there(path));
+  if (gone !== undefined) {
+    return {
+      problem: `${gone}, which ${file} names to start rotta, isn't there. Run \`rotta setup\` again`,
+    };
+  }
+  return { node: fallback ?? node, cli };
+}
+
+/**
+ * The value as pi passes it on literally. pi expands `$NAME` and `${NAME}`
+ * in an MCP server's environment values, and runs one starting with `!` as a
  * command: `$$` and `$!` stand for a literal `$` and `!`.
  */
-function headerValue(value: string | undefined): string | undefined {
-  const clean = value
-    ?.replace(/[^\x20-\x7e]/g, "")
-    .trim()
-    .slice(0, 200);
-  if (!clean) return undefined;
-  const escaped = clean.replaceAll("$", () => "$$");
+export function literal(value: string): string {
+  const escaped = value.replaceAll("$", () => "$$");
   return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-/** This machine: `ROTTA_HOST`, else the hostname without its domain, which can change with the network. */
-function host(): string | undefined {
-  return headerValue(process.env.ROTTA_HOST || hostname().split(".")[0]);
-}
+export type ModelRef = { readonly provider: string; readonly id: string } | undefined;
 
-type ModelRef = { provider: string; id: string } | undefined;
+/**
+ * The `rotta` server's registration for a session: the relay, with the
+ * session id and model in its environment. An unknown value is registered
+ * empty, which the relay reads as unset, so a pi started from another pi's
+ * shell doesn't pass on the outer session's.
+ */
+export function relayServer(
+  paths: RelayPaths,
+  session: string | undefined,
+  model: ModelRef,
+): McpServerConfig {
+  return {
+    type: "stdio",
+    command: paths.node,
+    args: [paths.cli, "mcp", "--harness", "pi"],
+    env: {
+      PI_SESSION_ID: literal(session ?? ""),
+      PI_PROVIDER: literal(model?.provider ?? ""),
+      PI_MODEL: literal(model?.id ?? ""),
+    },
+    // pi lists the server in its system prompt with this sentence, and tool
+    // search ranks the server's tools by it.
+    description:
+      "This project's notes, tasks and plans: read, file, close and claim work, and load the procedures for planning, building and review with the prime tool.",
+  };
+}
 
 /**
  * The path of the copy that claimed this process, shared by every copy pi
@@ -95,49 +215,29 @@ export default function (pi: ExtensionAPI) {
   shared[owner] ??= here;
   if (shared[owner] !== here) return;
 
-  // Registering again reconnects the server, so only a change registers.
+  // Registering again restarts the server, so only a change registers.
   let registered: string | undefined;
   let warned = false;
   const register = (ctx: ExtensionContext, model: ModelRef) => {
-    const project = headerValue(projectFor(ctx.cwd));
-    if (!project) return;
-    const url = serverUrl();
-    if (!url) {
+    const paths = relayPaths();
+    if ("problem" in paths) {
       if (!warned) {
         warned = true;
-        ctx.ui.notify(
-          "rotta: ROTTA_MCP_URL isn't set, so this session has no rotta server or commands. Set it to your server's MCP URL and start a new session.",
-          "warning",
-        );
+        const message = `rotta: ${paths.problem}, and start a new session or run /reload. Until then this session has no rotta tools.`;
+        // Print and JSON modes have no UI to notify, and their stdout is the answer.
+        if (ctx.hasUI) ctx.ui.notify(message, "warning");
+        else process.stderr.write(`${message}\n`);
       }
       return;
     }
-    const headers: Record<string, string> = { "X-Rotta-Project": project };
-    const parts = {
-      "X-Rotta-Host": host(),
-      "X-Rotta-Session": headerValue(ctx.sessionManager.getSessionId()),
-      "X-Rotta-Model": headerValue(model && `${model.provider}/${model.id}`),
-    };
-    for (const [name, value] of Object.entries(parts)) if (value) headers[name] = value;
-    const key = JSON.stringify(headers);
+    const config = relayServer(paths, ctx.sessionManager.getSessionId(), model);
+    const key = JSON.stringify(config);
     if (key === registered) return;
     registered = key;
-    pi.registerMcpServer("rotta", {
-      type: "http",
-      url,
-      // pi lists the server in its system prompt with this sentence, and tool
-      // search ranks the server's tools by it.
-      description:
-        "This project's notes, tasks and plans: read, file, close and claim work, and load the procedures for planning, building and review with the prime tool.",
-      headers,
-    });
+    pi.registerMcpServer("rotta", config);
   };
 
   pi.on("session_start", (_event, ctx) => register(ctx, ctx.model));
   pi.on("model_select", (event, ctx) => register(ctx, event.model));
-  pi.on("resources_discover", (event) =>
-    projectFor(event.cwd) && serverUrl()
-      ? { skillPaths: skillPaths(), promptPaths: promptPaths() }
-      : {},
-  );
+  pi.on("resources_discover", () => ({ skillPaths: skillPaths(), promptPaths: promptPaths() }));
 }

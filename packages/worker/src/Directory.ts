@@ -2,13 +2,13 @@
 // that runs the core's directory (`Directory` in @rotta/core) over its own
 // storage, the same users, projects and aliases a local store keeps in
 // directory.db. Anyone allowed onto the server reaches every project in it.
-// A project is registered by its first write, or by importing a snapshot into
+// A project is registered by `create_project`, or by importing a snapshot into
 // it, before its Project object creates its database.
 //
 // It also serves @rotta/server's app for what isn't one project's: the
 // dashboard's shell, assets and project list, MCP for a request that names no
-// project, and the redirect or 404 for a dashboard path that isn't a
-// project's own name.
+// project or names one the directory doesn't have, and the redirect or 404
+// for a dashboard path that isn't a project's own name.
 //
 // The first request from a signed-in person registers the user named by the
 // deployment's authentication middleware.
@@ -55,7 +55,7 @@ type Fields<T extends abstract new (...args: any) => any> = ConstructorParameter
  * A directory operation's outcome as it crosses RPC, which keeps an error's
  * fields but not its class: its value, or the refusal it failed with.
  */
-type Outcome<A> =
+export type Outcome<A> =
   | { readonly value: A }
   | {
       readonly error:
@@ -114,6 +114,7 @@ export class Directory extends DurableObject<WorkerEnv> {
             connection: () => unserved,
             database: () => Layer.effectContext(unserved),
             withEmptyDatabase: () => unserved,
+            createProject,
             directory: this.#directory,
           }),
         ),
@@ -174,7 +175,7 @@ export class Directory extends DurableObject<WorkerEnv> {
  * Runs a directory operation for an RPC caller: its outcome, with a refusal
  * as data. Any other failure rejects.
  */
-const outcomeOf = async <A>(
+export const outcomeOf = async <A>(
   operation: Effect.Effect<
     A,
     | CoreDirectory.NameTakenError
@@ -194,7 +195,9 @@ const outcomeOf = async <A>(
 export const directory = () => workerExports.Directory.getByName("directory");
 
 /** An RPC call's outcome as an Effect: its value, its refusal, or a `StoreError`. */
-const fromOutcome = <A, E>(call: () => Promise<Outcome<A>>): Effect.Effect<A, E | StoreError> =>
+export const fromOutcome = <A, E>(
+  call: () => Promise<Outcome<A>>,
+): Effect.Effect<A, E | StoreError> =>
   Effect.tryPromise({
     try: call,
     catch: (cause) =>
@@ -230,8 +233,8 @@ const fromOutcome = <A, E>(call: () => Promise<Outcome<A>>): Effect.Effect<A, E 
 /**
  * The server's directory (`Store.directory`) on the Directory object, for the
  * Worker's own app and each Project object's. It has no databases to
- * register: a hosted project's database is created only by its first write or
- * an import, each of which registers the project first.
+ * register: a hosted project's database is created only by `create_project`
+ * or an import, each of which registers the project first.
  */
 export const hostedDirectory: StoreDirectory = {
   resolveProject: (name) => fromOutcome(() => directory().resolveProject(name)),
@@ -240,3 +243,13 @@ export const hostedDirectory: StoreDirectory = {
   unregisterProject: (name) => fromOutcome(() => directory().unregisterProject(name)),
   registerDatabases: () => Effect.void,
 };
+
+/**
+ * `Store.createProject` for the Worker's apps: the project's own object
+ * registers it and creates its database (`Project.create`).
+ */
+export const createProject: Store["Service"]["createProject"] = (name) =>
+  fromOutcome<
+    { readonly project: string; readonly created: boolean },
+    CoreDirectory.NameTakenError | CoreDirectory.InvalidNameError
+  >(() => workerExports.Project.getByName(name).create());

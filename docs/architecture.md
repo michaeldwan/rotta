@@ -16,7 +16,7 @@ in the catalog in `pnpm-workspace.yaml`.
 
 - **Overview:** [Packages](#packages) · [A request, start to finish](#a-request-start-to-finish)
 - **Core & storage:** [Storage](#storage) · [Derived state: the frontier](#derived-state-the-frontier) · [Writes](#writes) · [Migrations](#migrations)
-- **Surfaces:** [The MCP server](#the-mcp-server) · [Prime](#prime) · [The dashboard](#the-dashboard) · [Push and pull](#push-and-pull)
+- **Surfaces:** [The MCP server](#the-mcp-server) · [Prime](#prime) · [The dashboard](#the-dashboard) · [Push and pull](#push-and-pull) · [Identity, config and stored sign-in](#identity-config-and-stored-sign-in) · [The relay and setup](#the-relay-and-setup)
 - **Operations:** [Summaries](#summaries) · [Backups and restore](#backups-and-restore) · [Deploying and running locally](#deploying-and-running-locally) · [Packaging and releases](#packaging-and-releases)
 
 ## Packages
@@ -27,9 +27,9 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
 | `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
+| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta setup`, which connects a machine's agents; `rotta mcp`, the relay they run; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
+| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: how each agent starts the relay, and the plan, execute and triage entry points                 |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
 | `tests/workerd`                                      |                             | The core's schema, directory and snapshots on Durable Object SQLite                                                |
 | `examples/cloudflare`                                |                             | The reference deployment repo, depending on the worker package at the current release                              |
@@ -74,7 +74,7 @@ Worker fetch                packages/worker/src/index.ts
       ▼
 route()                     packages/worker/src/routing.ts
       ├── /_/me, /_/export, /_/import        answered by the Worker
-      ├── /, /_/…, /mcp naming no project ──► Directory object
+      ├── /, /_/…, /mcp naming no known project ──► Directory object
       └── /mcp naming a project, /<project>/… ──► Project object "<project>"
                                                   │
                                                   ▼
@@ -98,9 +98,10 @@ client sent. For a project, it resolves the name the client used -- the
 project's own name, an alias, or either in another case -- to the project's
 own name through the `Directory` object, then calls
 `Project.getByName(name)`. Durable Object names are exact strings, so this
-resolution is what makes `Acme/Web` and `acme/web` reach the same object. A
-name the directory doesn't know is a new project, and its MCP request goes to
-an object of that name anyway; nothing is created until the first write.
+resolution is what makes `Acme/Web` and `acme/web` reach the same object. An
+MCP request naming a project the directory doesn't know goes to the
+`Directory` object, whose server refuses each call with `unknown_project`;
+only `create_project` creates a project.
 
 **The two Durable Objects.** Both run the same app, `layerApp` from
 `packages/server/src/router.ts`, built once per object by `appHandler` in
@@ -112,7 +113,7 @@ gives the app a project's database, and reaches the directory:
   `directory`. Its store has no project of its own. It serves the dashboard
   shell at `/`, the assets under `/_/assets/`, the project list at
   `/_/projects`, `/_/version` and `/_/status`, MCP for a request naming no
-  project, and the redirect or 404 for a dashboard path that isn't a
+  project or one the directory doesn't have, and the redirect or 404 for a dashboard path that isn't a
   project's own name. It also answers RPC calls from the Worker and from each
   `Project` object: `resolveProject`, `listProjects`, `registerProject`,
   `unregisterProject` and `registerUser`.
@@ -129,8 +130,10 @@ then routes:
 - `/mcp` goes to the MCP server for the project in `X-Rotta-Project`
   (`headerProject` in `packages/server/src/project.ts`). Each project's
   server is built on first use and kept in an `RcMap` until it's been idle
-  for five minutes. A request with no project header gets the prime-only
-  server. A header that isn't a usable project name gets a 400.
+  for five minutes. A request with no project header, or naming a project
+  the directory doesn't have, gets the server whose operation tools refuse
+  the call (`layerUnservedServer`). A header that isn't a usable project name
+  gets a 400.
 - `/_/version` and `/_/status` report the version. `/_/status` lists a
   host's periodic backups through the `Backups` service, which the Worker
   doesn't provide, so on Cloudflare it lists none.
@@ -287,9 +290,10 @@ places:
   `codex-mcp-client` recorded as `codex` (`agentOfClient` in
   `packages/core/src/Actor.ts`). Dashboard writes record agent `web`.
 - **host, session, model** -- the `X-Rotta-Host`, `X-Rotta-Session` and
-  `X-Rotta-Model` headers the harness sends. Codex can't send per-session
-  headers, so without them the session and model come from the
-  `x-codex-turn-metadata` `_meta` on each tool call.
+  `X-Rotta-Model` headers the relay sends. Codex gives the relay no session
+  or model, so without those headers they come from the
+  `x-codex-turn-metadata` `_meta` on each tool call, which the relay
+  forwards.
 
 `actorOf` in `packages/server/src/mcp.ts` puts the MCP parts together on every
 request, since a 2026-07-28 request has no `initialize` to remember them from.
@@ -309,15 +313,24 @@ in the same file maps each name to its Effect program.
 `packages/server/src/tools.ts` turns those into an Effect `Toolkit` and
 handlers. A read runs through `ProjectDatabase.read`, and a write through
 `ProjectDatabase.write` (`packages/server/src/ProjectDatabase.ts`). `ready`
-counts as a read even though it renews claims, so it never creates a project.
+counts as a read even though it renews claims.
 
-Creating a project works like this. While a project has no database, a read
-runs on the object's storage migrated inside a transaction that's then rolled
-back, so it leaves nothing behind. A write is tried that way first, so a
-refused write creates nothing. If it succeeds there, the project is
-registered in the directory, the object's storage is migrated for real, and
-the write runs again. Its result carries `created_project`, and the server's
-instructions stop marking the project `(new)`.
+**Choosing a project.** The request's `X-Rotta-Project` header picks the
+project a call runs in. Every tool but `prime`, `projects` and
+`create_project` also takes an optional `project` argument, which a local
+relay sends as the header; the server refuses a call whose argument names a
+different project from the header (an alias of the same project is fine).
+`projects` lists the directory's projects. `create_project` is the only way a
+project starts: it registers the project in the directory and creates its
+database (`Store.createProject`; on the Worker, `Project.create` in the
+project's own object). A write never creates a project.
+
+A project registered without a database (one whose creation failed after
+registering, say) reads as empty: a read runs on the object's storage
+migrated inside a transaction that's then rolled back, so it leaves nothing
+behind. A write is tried that way first, so a refused write creates nothing;
+if it succeeds there, the object's storage is migrated for real and the write
+runs again.
 
 `registerToolkit` in `packages/server/src/mcp.ts` publishes the tools. It
 stands in for Effect's `McpServer.registerToolkit` to control exactly what the
@@ -340,14 +353,17 @@ model reads:
 (`protocols` in `mcp.ts`). The newer one is stateless and discovers the
 server with `server/discover`; the older one opens a session with
 `initialize`. The server doesn't let a client end a session. Instructions are
-rendered fresh on each `initialize` and `server/discover` by a middleware in
-`layerMcp`, so a project that gets its first write stops reading as new
-without rebuilding the server.
+rendered on each `initialize` and `server/discover` by a middleware in
+`layerMcp`, from the request, so one server can describe the project each
+request names.
 
-**The prime-only server.** An MCP request naming no project gets
-`layerNoProjectServer`: one tool, `prime`, which returns the same text as its
-instructions -- `prime/partials/no-project.md`, which says how to pick a
-project.
+**The server for no project.** An MCP request naming no project, or a project
+the directory doesn't have, gets `layerUnservedServer`. It lists every tool,
+so a client sees the same tools whatever it names. `prime`, `projects` and
+`create_project` work there; every other tool is refused with `no_project`
+or with `unknown_project` and the projects there are. Its instructions are
+the header with `prime/partials/no-project.md` as the context, or the
+header naming the missing project `(unknown)`.
 
 **Prompts.** Each project's server also registers three MCP prompts --
 `planning`, `triage`, and `execute` with an `ids` argument -- each returning
@@ -374,11 +390,14 @@ templates:
 `renderTopic` in `packages/server/src/prime.ts` picks the harness from the
 client's `clientInfo` (`claude-code`, `codex` or `pi`, anything else renders
 the neutral text) and the deployment's config from `Store.config`. The
-config, `models`, `hooks` and per-harness overrides, comes from the
+config, `models` and per-harness overrides of them, comes from the
 deployment's `config` option and reaches the Worker as the `ROTTA_CONFIG`
-text binding. It fills the model tiers and the `after_task` and `after_run`
-prompts into `executing` and `implementing`, and the planning topic names the
-harness's question tool. Rendering doesn't HTML-escape.
+text binding; it fills the model tiers into `executing`. The `after_task` and
+`after_run` hooks are the session's, not the server's: a relay resolves them
+from the user's local config and sends them as JSON in the `X-Rotta-Hooks`
+request header (`parseHooks`), and they fill `implementing` and `executing`.
+The planning topic names the harness's question tool. Rendering doesn't
+HTML-escape.
 
 The Worker can't read files, so `packages/worker/scripts/primeModule.ts`
 writes every `.md` under `prime/` into `packages/worker/src/prime.generated.ts`
@@ -528,8 +547,8 @@ for `/_/me`, `/_/export` and `/_/import`.
 
 ## Push and pull
 
-`packages/cli` is a small CLI with two commands, published as
-`rotta` and run from a checkout as `bin/rotta-dev`. `push`
+`packages/cli` is the CLI published as `rotta` and run from a checkout as
+`bin/rotta-dev`. `push`
 copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
@@ -572,6 +591,80 @@ and PKCE against Access, using the MCP SDK's client auth
 A loopback server needs no sign-in, so the commands work against
 `mise run worker-dev`.
 
+## Identity, config and stored sign-in
+
+`rotta identify` (`packages/cli/src/identify.ts`) works out, for a
+directory, the server URL, the project, the host, the harness with its
+session and model, and the hooks. It reads only the environment, git, the
+process table and the config file, so it works offline. The relay calls
+`identify` in-process with the harness it was registered for.
+
+The config file (`packages/cli/src/config.ts`) is
+`$XDG_CONFIG_HOME/rotta/config.json`, else `~/.config/rotta/config.json`. It
+holds a `url`, `hooks`, per-harness `harness.<name>.hooks`, and `paths`
+rules by directory, each with an optional `url`, `project` and `hooks`. The
+longest matching rule wins, per key. `ROTTA_MCP_URL` and `ROTTA_PROJECT`
+beat the file. A project comes from `ROTTA_PROJECT`, then a `paths` rule,
+then `git config rotta.project`, then the `origin` repository's name. Hooks
+merge per key: the global ones, then the harness's, then each matching
+`paths` rule's from the broadest to the most specific. `rotta config set`
+and `rotta config unset` edit the file.
+
+`rotta login` signs in through the browser as push and pull do, registering
+for a refresh token, and stores the sign-in by server origin in
+`credentials.json` beside the config file, mode 0600
+(`packages/cli/src/credentials.ts`). `authorize` returns the stored access
+token, refreshing it when it has expired. Access rotates the refresh token
+on every refresh, and several relays can find a token expired at once, so
+a refresh holds a lock directory, `credentials.json.lock`, and reads the
+file again after taking it. `rotta logout` removes the entry.
+
+## The relay and setup
+
+`rotta mcp` (`packages/cli/src/relay.ts`) is the MCP server every agent
+integration runs: a stdio server the agent starts in the session's
+directory. For each request it calls `identify` again, so a config, sign-in
+or git change applies to the next call. It sends each `tools/call` and
+`prompts/get` to the server as one stateless `2026-07-28` request
+(`upstream.ts`), with `X-Rotta-Project` set from the call's `project`
+argument or else the directory's project, the host, session and model
+headers, the resolved hooks as `X-Rotta-Hooks`, and the stored sign-in as a
+bearer token, refreshed once when the server refuses it. `initialize` answers
+with the server's instructions and a context block naming the session's
+project and server, or what's missing and how to fix it. `tools/list` and
+`prompts/list` are the server's, or, when it can't be reached, the
+definitions built into the CLI (`listTools` and `promptList` from
+`@rotta/server`), so a session never loses its tools. After listing those,
+the relay asks the server again every 30 seconds and, once it answers, sends
+`list_changed`, since a client checks results against the output schemas it
+listed and a server of another version may have different ones. Each failure the relay
+meets comes back as the call's result, with a `code` and a `fix`.
+
+`rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
+records the absolute Node and CLI paths in the config file's `relay` (and as
+`node=` and `cli=` lines in the `relay` file beside it, for a launcher with
+no Node to read JSON), and runs one adapter per harness. An adapter
+(`packages/cli/src/harnesses/adapter.ts`, listed in `harnesses/index.ts`)
+detects its harness, registers `<node> <cli> mcp --harness <name>` with it,
+installs its skills or commands, and can remove both. `--from <checkout>`
+installs from a checkout's `harness/` instead of the published integrations.
+A new harness also needs an entry in `identify.ts`'s `harnesses` table, for its
+session and model variables and process detection, which the relay reads.
+
+- **Claude Code** (`harnesses/claude-code.ts`): the plugin's `.mcp.json` runs
+  `harness/claude-code/scripts/relay`, which reads the `relay` file and execs
+  the recorded Node and CLI. Setup installs the plugin from the `rotta`
+  marketplace.
+- **Codex** (`harnesses/codex.ts`): a plugin's `.mcp.json` can't name a file
+  in the plugin, so setup registers the relay with `codex mcp add`, and the
+  plugin carries only the skills. `harness/codex/README.md` records what
+  Codex gives a stdio server.
+- **pi** (`harnesses/pi.ts`): the extension (`harness/pi/index.ts`) registers
+  the relay with pi's session and model in its environment, again on each
+  model change.
+- **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
+  agent and installs the skills into `--skills-dir`.
+
 ## Deploying and running locally
 
 A deployment is a small repo outside this one that depends on
@@ -610,8 +703,8 @@ Three packages publish to npm at one shared `YYYY.M.N` version:
 
 `@rotta/core`, `@rotta/server`, and `@rotta/dashboard` stay private. The Claude
 Code and Codex plugins install directly from GitHub via
-`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, with
-Codex's `config.toml` invoking `scripts/project-header` from its plugin cache.
+`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
+`rotta setup` installs them, and pi's extension from npm.
 
 `scripts/pack.ts` (`mise run pack`) resolves `catalog:`/`workspace:` versions
 and rejects tarballs leaking workspace, catalog, link, file, or `pkg.pr.new`

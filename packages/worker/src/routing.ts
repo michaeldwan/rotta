@@ -11,7 +11,8 @@
 //                                  project's rows a snapshot's, creating the
 //                                  project when it's new
 //   /mcp                           the project X-Rotta-Project names, or with
-//                                  none, the server that offers only `prime`
+//                                  none, or one the directory doesn't have,
+//                                  the server whose operation tools refuse
 //   /<project>/…                   that project's dashboard and API, with
 //                                  /<project>/-/api/changes the WebSocket
 //                                  its object pushes changes over
@@ -242,13 +243,14 @@ export const route = async (request: Request, caller: Caller): Promise<Response>
   // The user the app records writes as is the Worker's to say, never the client's.
   const signedIn = handOn(request, { [userHeader]: user });
   if (path === "/mcp") {
-    // Naming no project, or a name no project can have, gets the app's
-    // prime-only server or 400.
+    // Naming no project, a name no project can have, or a project the
+    // directory doesn't have gets the Directory object's app: the server
+    // whose operation tools refuse the call, or a 400. Only create_project
+    // creates a project.
     const name = request.headers.get(projectHeader) ?? "";
     if (name === "" || projectNameError(name) !== undefined) return directory().fetch(signedIn);
-    // A name the directory doesn't have is a new project, which its first
-    // write creates.
-    const project = (await resolveProject(name)) ?? name;
+    const project = await resolveProject(name);
+    if (project === undefined) return directory().fetch(signedIn);
     return forward(handOn(signedIn, { [projectHeader]: project }), project);
   }
   if (path === "/" || path.startsWith("/_/")) return directory().fetch(signedIn);

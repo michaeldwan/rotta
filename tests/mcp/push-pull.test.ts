@@ -96,6 +96,7 @@ describe("push and pull", { timeout: 60_000 }, () => {
   });
 
   test("a destination that has other things is refused and left as it was", async () => {
+    await createClient(remote.url, "beta").tool("create_project", { project: "beta" });
     await createClient(remote.url, "beta").tool("create", { title: "beta's own" });
     const before = await titles(remote, "beta");
 
@@ -113,6 +114,7 @@ describe("push and pull", { timeout: 60_000 }, () => {
 
   test("push --replace makes the hosted project the local one's copy, and the file it saved puts the old rows back", async () => {
     const project = "replace-target";
+    await createClient(remote.url, project).tool("create_project", { project });
     await createClient(remote.url, project).tool("create", { title: "replace target’s own" });
     const before = await titles(remote, project);
     const pushed = await run([
@@ -146,6 +148,7 @@ describe("push and pull", { timeout: 60_000 }, () => {
 
   test("pull --replace makes the local project the hosted one's copy, backing it up first", async () => {
     const project = "pull-source";
+    await createClient(remote.url, project).tool("create_project", { project });
     await createClient(remote.url, project).tool("create", {
       title: "written on the hosted server",
     });

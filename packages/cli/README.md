@@ -1,12 +1,34 @@
 # rotta
 
-The `rotta` CLI copies whole projects between a [rotta](https://github.com/michaeldwan/rotta) server and a local directory of SQLite files. Use it to move a project between deployments or to keep a local archive.
+The `rotta` CLI connects your coding agents to a [rotta](https://github.com/michaeldwan/rotta) server, and copies whole projects between a server and a local directory of SQLite files.
 
-rotta is a planning and execution workflow for coding agents, backed by an MCP server you deploy to your Cloudflare account. You don't need this CLI to use it -- see the [README](https://github.com/michaeldwan/rotta#readme) to get started.
+rotta is a planning and execution workflow for coding agents, backed by an MCP server you deploy to your Cloudflare account. See the [README](https://github.com/michaeldwan/rotta#readme) to get started.
 
-## Usage
+## Connect your agents
 
 Requires Node 24.
+
+```sh
+npm install -g rotta
+rotta setup --url https://rotta.example.com
+```
+
+`rotta setup` saves the server's URL in `~/.config/rotta/config.json` (under `$XDG_CONFIG_HOME` when that's set), signs you in through Cloudflare Access in your browser, and connects each of Claude Code, Codex and pi on your `PATH`. Each one then starts the CLI's relay, `rotta mcp`, in every session's directory. The relay finds the server and project for that directory on each call and signs the call in. Run setup again after upgrading Node or the CLI.
+
+| Command                                                                                        | What it does                                                                                                                      |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<harness>...]` | Connect the agents on this machine, or with `--remove` take rotta out of them. `generic` prints an MCP entry for any other agent. |
+| `rotta identify [<directory>] [--harness <name>]`                                              | Print, as JSON, the server, project, host, agent and hooks a session in a directory uses, and how to fix what's missing.          |
+| `rotta config set url <url> [--path <dir>]`                                                    | Set the server URL, for every directory or for one tree.                                                                          |
+| `rotta config set project <name> [--path <dir>]`                                               | Set the project for a directory tree (default: the current directory).                                                            |
+| `rotta config set hook <after_task\|after_run> <prompt> [--harness <name> \| --path <dir>]`    | Set a review hook for every session, one agent or one tree.                                                                       |
+| `rotta config unset url\|project\|hook ...`                                                    | Remove a value set the same way.                                                                                                  |
+| `rotta login [<url>]` / `rotta logout [<url>]`                                                 | Sign in to a server once for every session, or forget the sign-in.                                                                |
+| `rotta mcp [--harness <name>]`                                                                 | The stdio relay an agent starts. Setup registers it for you.                                                                      |
+
+[Connect agents](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md) covers choosing projects, the config file, hooks and the errors an agent can see.
+
+## Move a project
 
 ```sh
 # Pull from a server into ~/rotta-scratch/projects/acme+web.db
@@ -16,10 +38,10 @@ npx rotta pull acme/web https://rotta.example.com --dir ~/rotta-scratch
 npx rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 ```
 
-- `--dir` is required. `npx rotta --help` lists every flag.
+- `--dir` is required. `rotta --help` lists every command, and `rotta <command> --help` every flag.
 - Every id, plan, task, note, goal, comment and history entry moves intact.
 - Writing over a non-empty project needs `--replace`. A `push --replace` saves the server's rows under `<dir>/backups/@hosted/` first, so you can push them back.
 - Both ends must be on the same database version. Use `npx rotta@<version>` to match an older deployment.
-- Remote servers sign you in through Cloudflare Access in your browser. A server on `http://127.0.0.1` needs no sign-in.
+- Remote servers sign you in through Cloudflare Access in your browser on every run. A server on `http://127.0.0.1` needs no sign-in.
 
 The [deployment guide](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#move-a-project-in-or-out) has the details.

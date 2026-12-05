@@ -92,6 +92,8 @@ describe("MCP protocols", () => {
         "claim",
         "release",
         "apply",
+        "projects",
+        "create_project",
       ].sort(),
     );
   });
@@ -140,10 +142,13 @@ describe("MCP protocols", () => {
 
   test("tools publish usable input and output schemas, titles and mutation annotations", async () => {
     const inputs: Record<string, { properties: string[]; required: string[] }> = {
-      show: { properties: ["ids", "fields"], required: ["ids"] },
-      list: { properties: ["filter", "fields"], required: [] },
-      tree: { properties: ["ids", "depth", "fields"], required: ["ids"] },
-      ready: { properties: ["targets", "include_claimed", "fields", "token"], required: [] },
+      show: { properties: ["ids", "fields", "project"], required: ["ids"] },
+      list: { properties: ["filter", "fields", "project"], required: [] },
+      tree: { properties: ["ids", "depth", "fields", "project"], required: ["ids"] },
+      ready: {
+        properties: ["targets", "include_claimed", "fields", "token", "project"],
+        required: [],
+      },
       create: {
         properties: [
           "title",
@@ -155,60 +160,85 @@ describe("MCP protocols", () => {
           "goals",
           "parent",
           "token",
+          "project",
         ],
         required: ["title"],
       },
       update: {
-        properties: ["id", "title", "body", "type", "subtype", "tags", "properties", "token"],
+        properties: [
+          "id",
+          "title",
+          "body",
+          "type",
+          "subtype",
+          "tags",
+          "properties",
+          "token",
+          "project",
+        ],
         required: ["id"],
       },
       close: {
-        properties: ["id", "status", "message", "reparent_notes_to", "token"],
+        properties: ["id", "status", "message", "reparent_notes_to", "token", "project"],
         required: ["id", "status", "message"],
       },
-      reopen: { properties: ["id", "message", "token"], required: ["id"] },
-      move: { properties: ["id", "parent", "token"], required: ["id", "parent"] },
-      delete: { properties: ["id", "token"], required: ["id"] },
+      reopen: { properties: ["id", "message", "token", "project"], required: ["id"] },
+      move: { properties: ["id", "parent", "token", "project"], required: ["id", "parent"] },
+      delete: { properties: ["id", "token", "project"], required: ["id"] },
       link: {
-        properties: ["source", "target", "type", "token"],
+        properties: ["source", "target", "type", "token", "project"],
         required: ["source", "target", "type"],
       },
       unlink: {
-        properties: ["source", "target", "type", "token"],
+        properties: ["source", "target", "type", "token", "project"],
         required: ["source", "target", "type"],
       },
       add_goal: {
-        properties: ["id", "outcome", "verification", "position", "token"],
+        properties: ["id", "outcome", "verification", "position", "token", "project"],
         required: ["id", "outcome", "verification"],
       },
       edit_goal: {
-        properties: ["id", "goal", "outcome", "verification", "position", "token"],
+        properties: ["id", "goal", "outcome", "verification", "position", "token", "project"],
         required: ["id", "goal"],
       },
-      remove_goal: { properties: ["id", "goal", "token"], required: ["id", "goal"] },
-      approve_goals: { properties: ["id", "goals", "reason", "token"], required: ["id"] },
+      remove_goal: { properties: ["id", "goal", "token", "project"], required: ["id", "goal"] },
+      approve_goals: {
+        properties: ["id", "goals", "reason", "token", "project"],
+        required: ["id"],
+      },
       reject_goal: {
-        properties: ["id", "goal", "reason", "token"],
+        properties: ["id", "goal", "reason", "token", "project"],
         required: ["id", "goal", "reason"],
       },
       mark_goal_achieved: {
-        properties: ["id", "goal", "evidence", "token"],
+        properties: ["id", "goal", "evidence", "token", "project"],
         required: ["id", "goal", "evidence"],
       },
       mark_goal_unmet: {
-        properties: ["id", "goal", "evidence", "token"],
+        properties: ["id", "goal", "evidence", "token", "project"],
         required: ["id", "goal", "evidence"],
       },
-      add_comment: { properties: ["id", "title", "body", "token"], required: ["id"] },
-      delete_comment: { properties: ["id", "token"], required: ["id"] },
-      apply: { properties: ["ops", "token"], required: ["ops"] },
-      claim: { properties: ["ids", "token"], required: ["ids"] },
-      release: { properties: ["ids", "token"], required: ["ids"] },
+      add_comment: { properties: ["id", "title", "body", "token", "project"], required: ["id"] },
+      delete_comment: { properties: ["id", "token", "project"], required: ["id"] },
+      apply: { properties: ["ops", "token", "project"], required: ["ops"] },
+      claim: { properties: ["ids", "token", "project"], required: ["ids"] },
+      release: { properties: ["ids", "token", "project"], required: ["ids"] },
       prime: { properties: ["topic"], required: ["topic"] },
+      projects: { properties: [], required: [] },
+      create_project: { properties: ["project"], required: ["project"] },
     };
-    const readOnly = new Set(["show", "list", "tree", "prime"]);
+    const readOnly = new Set(["show", "list", "tree", "prime", "projects"]);
     const destructive = new Set(["delete", "delete_comment", "remove_goal", "apply"]);
-    const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release"]);
+    const wrapped = new Set([
+      "show",
+      "list",
+      "tree",
+      "ready",
+      "apply",
+      "claim",
+      "release",
+      "projects",
+    ]);
     const { tools } = await client.request<{ tools: Tool[] }>("tools/list");
     expect(tools.map((tool) => tool.name).sort()).toEqual(Object.keys(inputs).sort());
     for (const tool of tools) {
@@ -238,7 +268,9 @@ describe("MCP protocols", () => {
               ? ["source_id", "target_id", "type"]
               : tool.name.endsWith("_comment")
                 ? ["id", "thing_id", "body"]
-                : ["id"],
+                : tool.name === "create_project"
+                  ? ["project", "created"]
+                  : ["id"],
           ),
         );
       }
