@@ -32,6 +32,7 @@ import {
 import { adapters as knownAdapters } from "./harnesses/index.ts";
 import { identify } from "./identify.ts";
 import type { SignedIn } from "./signIn.ts";
+import { send } from "./upstream.ts";
 
 /** A setup that can't start: an unknown harness, a bad URL or checkout, an unreadable config file. */
 export class SetupError extends Error {
@@ -59,6 +60,8 @@ export interface SetupOptions {
   readonly run?: RunCommand | undefined;
   /** Signs in in the browser. Default: signIn.ts. */
   readonly signIn?: ((origin: string) => Promise<SignedIn>) | undefined;
+  /** For checking a stored sign-in with the server and renewing it. Default: fetch. */
+  readonly fetchFn?: typeof fetch | undefined;
   /** Progress, a line at a time. Default: stderr. */
   readonly log?: ((line: string) => void) | undefined;
 }
@@ -215,14 +218,32 @@ const ensureSignIn = async (
   env: NodeJS.ProcessEnv,
   log: (line: string) => void,
   signIn: (origin: string) => Promise<SignedIn>,
+  fetchFn?: typeof fetch,
 ): Promise<SignInReport> => {
   const server = originOf(url);
   if (isLoopbackHost(new URL(url).host)) return { status: "not_needed", server };
-  const authorization = await authorize(url, { env });
-  if (authorization.kind === "bearer" || authorization.kind === "none") {
-    return { status: "signed_in", server };
+  let authorization = await authorize(url, { env, fetchFn });
+  // A token that hasn't expired by its own clock may still have been revoked:
+  // ask the server, and renew it once if the server refuses it. A server that
+  // can't be reached leaves the stored sign-in as it is. Once the server has
+  // refused it, a renewal that fails for any reason means signing in again.
+  let refused = false;
+  for (let attempt = 0; authorization.kind === "bearer"; attempt++) {
+    const checked = await send({
+      url,
+      method: "server/discover",
+      params: {},
+      authorization: authorization.header,
+      timeoutMs: 10_000,
+      fetchFn,
+    });
+    if (checked.kind !== "unauthorized") return { status: "signed_in", server };
+    refused = true;
+    if (attempt > 0) break;
+    authorization = await authorize(url, { env, stale: authorization.token, fetchFn });
   }
-  if (authorization.kind === "unavailable") {
+  if (authorization.kind === "none") return { status: "signed_in", server };
+  if (authorization.kind === "unavailable" && !refused) {
     return {
       status: "failed",
       server,
@@ -298,6 +319,7 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
       log,
       options.signIn ??
         (async (origin) => (await import("./signIn.ts")).signIn(origin, { refresh: true })),
+      options.fetchFn,
     );
   }
 

@@ -256,9 +256,21 @@ describe("rotta setup", () => {
     const first = await setup(s, { url: `${server}/mcp`, adapters: [], signIn });
     assert.deepStrictEqual(first.sign_in, { status: "new", server });
     assert.strictEqual(storedSignIn(server, s.env)?.access_token, "a1");
-    const second = await setup(s, { adapters: [], signIn });
+    // The server accepts the stored token.
+    const accepts = (async (_input: string | URL | Request, init?: RequestInit) =>
+      Response.json({
+        jsonrpc: "2.0",
+        id: (JSON.parse(String(init?.body)) as { id: number }).id,
+        result: { instructions: "" },
+      })) as typeof fetch;
+    const second = await setup(s, { adapters: [], signIn, fetchFn: accepts });
     assert.deepStrictEqual(second.sign_in, { status: "signed_in", server });
     assert.strictEqual(signIns, 1);
+    // A token the server refuses, with no way to renew it, means signing in again.
+    const refuses = (async () => new Response(null, { status: 401 })) as typeof fetch;
+    const third = await setup(s, { adapters: [], signIn, fetchFn: refuses });
+    assert.deepStrictEqual(third.sign_in, { status: "new", server });
+    assert.strictEqual(signIns, 2);
   });
 
   it("reports a failed sign-in and still sets up the harnesses", async () => {
@@ -368,6 +380,18 @@ describe("the generic adapter", () => {
       skillsDir: skills,
     });
     assert.strictEqual(second.harnesses[0]?.steps?.["skills"]?.status, "unchanged");
+    // An edited skill is left in place.
+    const edited = piSkills[0]!;
+    await writeFile(join(skills, edited.name, "SKILL.md"), "my own\n");
+    const kept = await setup(s, {
+      harnesses: ["generic"],
+      adapters: [generic],
+      skillsDir: skills,
+      remove: true,
+    });
+    assert.include(kept.harnesses[0]?.steps?.["remove"]?.detail ?? "", `left ${edited.name}`);
+    assert.deepStrictEqual(readSkills(skills), [{ name: edited.name, content: "my own\n" }]);
+    await setup(s, { harnesses: ["generic"], adapters: [generic], skillsDir: skills });
     const removed = await setup(s, {
       harnesses: ["generic"],
       adapters: [generic],

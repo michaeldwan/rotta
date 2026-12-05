@@ -22,11 +22,17 @@
 // keeping keys they don't know.
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isObject } from "@rotta/core";
+import { type Hooks as CoreHooks, isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
 
-/** The hooks the server's procedures name, each a prompt for the agent. */
-export const hookNames = ["after_task", "after_run"] as const;
+/**
+ * The hooks the server's procedures name, each a prompt for the agent. Each
+ * must be a key of the server's `Hooks` schema, which drops any other key
+ * from `X-Rotta-Hooks`.
+ */
+export const hookNames = ["after_task", "after_run"] as const satisfies ReadonlyArray<
+  keyof CoreHooks
+>;
 export type HookName = (typeof hookNames)[number];
 
 /** Hook prompts by name. An absent key is unset; `""` is an explicit empty value. */
