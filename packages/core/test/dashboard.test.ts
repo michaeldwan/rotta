@@ -209,6 +209,7 @@ describe("projectActivity", () => {
       assert.strictEqual(live.active_claims?.[0]?.id, step.id);
       assert.strictEqual(live.active_claims?.[0]?.parent_id, work.id);
       assert.strictEqual(live.focus?.id, work.id);
+      assert.strictEqual(live.focus?.live, true);
       assert.strictEqual(live.focus?.done, 0);
       assert.strictEqual(live.focus?.total, 2);
       yield* TestClock.adjust("31 minutes");
@@ -221,7 +222,33 @@ describe("projectActivity", () => {
         inbox: 1,
       });
       assert.isUndefined(expired.active_claims);
+      assert.strictEqual(expired.focus?.live, false);
       assert.strictEqual(expired.updated_at, new Date(T0).toISOString());
+    }));
+
+  test("focus.live reflects only the chosen plan subtree, and multi-parent claims match thingList parent order", () =>
+    Effect.gen(function* () {
+      const older = yield* approvedPlan("older plan");
+      yield* tick;
+      const newer = yield* approvedPlan("newer plan");
+      const step = yield* task("shared step", newer.id);
+      // Link to older plan second: attachParents orders by parent created_at, so older comes first.
+      yield* parent(step.id, older.id);
+      const loose = yield* create("claimed note");
+      yield* run("claim", { ids: [loose.id] });
+      const withLooseClaim = yield* projectActivity;
+      // Claim is on an unrelated note, so the focus plan is not marked live.
+      assert.strictEqual(withLooseClaim.counts.claimed, 1);
+      assert.strictEqual(withLooseClaim.focus?.live, false);
+      // Claiming the multi-parent task matches thingList's first parent (older plan).
+      yield* run("claim", { ids: [step.id] });
+      const { things } = yield* thingList;
+      const listedStep = things.find((thing) => thing.id === step.id);
+      const withTaskClaim = yield* projectActivity;
+      const claimPreview = withTaskClaim.active_claims?.find((claim) => claim.id === step.id);
+      assert.strictEqual(claimPreview?.parent_id, listedStep?.parent_ids?.[0]);
+      assert.strictEqual(claimPreview?.parent_id, older.id);
+      assert.strictEqual(withTaskClaim.focus?.live, true);
     }));
 });
 

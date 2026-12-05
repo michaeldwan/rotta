@@ -144,16 +144,29 @@ export const thingList: Effect.Effect<ThingList, never, SqlClient> = orDie(
   }),
 );
 
+/** How many live claims per project `projectActivity` returns (matches the home strip's global cap). */
+export const activeClaimLimit = 8;
+
 /**
  * A project's counts (`ProjectCounts`), its last activity (the newest
  * `updated_at` of its live things or `claimed_at` of its live claims),
- * up to 5 live claims, and its most active open root plan: what /_/projects
+ * up to 8 live claims, and its most active open root plan: what /_/projects
  * lists for each project.
  */
 export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> = orDie(
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const at = yield* now;
+    // One live-claim predicate shared by counts, timestamp, claim previews and focus ranking.
+    // `claims.thing_id` is a primary key, so each open live-claimed thing appears at most once.
+    const liveClaimsCte = sql`
+      held AS (
+        SELECT c.thing_id, c.claimed_at, c.claimed_by
+        FROM claims c
+        JOIN things_live t ON t.id = c.thing_id
+        WHERE t.status = 'open' AND c.expires_at > ${at}
+      )
+    `;
     const rows = yield* sql<{
       readonly needs_you: number;
       readonly reviewable: number;
@@ -162,7 +175,7 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
       readonly inbox: number;
       readonly updated_at: number | null;
     }>`
-      WITH held AS (SELECT DISTINCT thing_id FROM claims WHERE expires_at > ${at})
+      WITH ${liveClaimsCte}
       SELECT
         (SELECT COUNT(*) FROM things_live t JOIN things_frontier f ON f.id = t.id
           WHERE t.status = 'open' AND t.type = 'plan'
@@ -171,8 +184,7 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
             ))) AS needs_you,
         (SELECT COUNT(*) FROM things_live t JOIN things_frontier f ON f.id = t.id
           WHERE t.status = 'open' AND t.type = 'plan' AND f.frontier = 'reviewable') AS reviewable,
-        (SELECT COUNT(*) FROM things_live t
-          WHERE t.status = 'open' AND t.id IN (SELECT thing_id FROM held)) AS claimed,
+        (SELECT COUNT(*) FROM held) AS claimed,
         (SELECT COUNT(*) FROM things_live t JOIN things_frontier f ON f.id = t.id
           WHERE f.frontier = 'ready' AND t.id NOT IN (SELECT thing_id FROM held)) AS ready,
         (SELECT COUNT(*) FROM things_live t
@@ -182,9 +194,7 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
         (SELECT MAX(ts) FROM (
           SELECT updated_at AS ts FROM things_live
           UNION ALL
-          SELECT c.claimed_at AS ts FROM claims c
-          JOIN things_live t ON t.id = c.thing_id
-          WHERE t.status = 'open' AND c.expires_at > ${at}
+          SELECT claimed_at AS ts FROM held
         )) AS updated_at
     `;
     const row = rows[0]!;
@@ -198,20 +208,20 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
         readonly parent_id: number | null;
         readonly parent_title: string | null;
       }>`
-        SELECT t.id, t.title, c.claimed_at, ${sql.literal(actorJson("c.claimed_by"))} AS claimed_by,
+        WITH ${liveClaimsCte}
+        SELECT t.id, t.title, h.claimed_at, ${sql.literal(actorJson("h.claimed_by"))} AS claimed_by,
                p.id AS parent_id, p.title AS parent_title
-        FROM claims c
-        JOIN things_live t ON t.id = c.thing_id
+        FROM held h
+        JOIN things_live t ON t.id = h.thing_id
         LEFT JOIN things_live p ON p.id = (
           SELECT e.target_id FROM edges_live e
           JOIN things_live p2 ON p2.id = e.target_id
           WHERE e.source_id = t.id AND e.type = 'child_of'
-          ORDER BY e.created_at, e.target_id
+          ORDER BY p2.created_at, p2.id
           LIMIT 1
         )
-        WHERE t.status = 'open' AND c.expires_at > ${at}
-        ORDER BY c.claimed_at DESC, t.id
-        LIMIT 5
+        ORDER BY h.claimed_at DESC, t.id
+        LIMIT ${activeClaimLimit}
       `;
       if (claimRows.length > 0) {
         activeClaims = claimRows.map((claim): ActiveClaim => ({
@@ -231,10 +241,12 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
         readonly id: number;
         readonly title: string;
         readonly frontier: Frontier;
+        readonly live: number;
         readonly done: number;
         readonly total: number;
       }>`
         WITH RECURSIVE
+        ${liveClaimsCte},
         roots(id) AS (
           SELECT t.id FROM things_live t
           WHERE t.status = 'open' AND t.type = 'plan'
@@ -251,13 +263,9 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
           FROM tree tr
           JOIN edges_live e ON e.target_id = tr.id AND e.type = 'child_of'
           JOIN things_live c ON c.id = e.source_id
-        ),
-        held AS (
-          SELECT thing_id, MAX(claimed_at) AS claimed_at
-          FROM claims WHERE expires_at > ${at}
-          GROUP BY thing_id
         )
         SELECT r.id, rt.title, COALESCE(rf.frontier, rt.status) AS frontier,
+               MAX(CASE WHEN h.thing_id IS NOT NULL THEN 1 ELSE 0 END) AS live,
                SUM(CASE WHEN tr.id != r.id AND d.type != 'note' AND d.status = 'done' THEN 1 ELSE 0 END) AS done,
                SUM(CASE WHEN tr.id != r.id AND d.type != 'note' AND d.status != 'canceled' THEN 1 ELSE 0 END) AS total
         FROM roots r
@@ -265,11 +273,17 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
         LEFT JOIN things_frontier rf ON rf.id = r.id
         JOIN tree tr ON tr.root_id = r.id
         JOIN things_live d ON d.id = tr.id
-        LEFT JOIN held h ON h.thing_id = d.id AND d.status = 'open'
+        LEFT JOIN held h ON h.thing_id = d.id
         GROUP BY r.id
         ORDER BY
           MAX(CASE WHEN h.thing_id IS NOT NULL THEN 1 ELSE 0 END) DESC,
           MAX(CASE WHEN h.claimed_at IS NOT NULL AND h.claimed_at > d.updated_at THEN h.claimed_at ELSE d.updated_at END) DESC,
+          CASE
+            WHEN rf.frontier = 'reviewable' THEN 0
+            WHEN EXISTS (SELECT 1 FROM held h0 WHERE h0.thing_id = r.id) THEN 1
+            WHEN rf.frontier = 'ready' THEN 2
+            ELSE 3
+          END ASC,
           r.id DESC
         LIMIT 1
       `;
@@ -279,6 +293,7 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
           id: picked.id,
           title: picked.title,
           frontier: picked.frontier,
+          live: picked.live > 0,
           done: picked.done,
           total: picked.total,
         };

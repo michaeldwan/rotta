@@ -93,7 +93,7 @@ const projects: ProjectsResponse = {
           claimed_by: { agent: "claude-code" },
         },
       ],
-      focus: { id: 4, title: "Active epic", frontier: "blocked", done: 1, total: 3 },
+      focus: { id: 4, title: "Active epic", frontier: "blocked", live: true, done: 1, total: 3 },
     },
     {
       project: "things",
@@ -153,6 +153,7 @@ describe("ProjectsPage", () => {
           host: "rotta.dwan.dev",
           from: null,
         });
+        // Unreadable scratch/demo stays out of Quiet so its error remains visible.
         s.shared(Shell, shellValue({ project: null }))
           .loaded("projects", projects)
           .loaded("status", { version: "dev", backups: [] })
@@ -162,7 +163,11 @@ describe("ProjectsPage", () => {
           .toHaveAttribute("href", "/choreo/-/9")
           .expect(Locator.text("T4 Active epic"))
           .toExist()
-          .expect(HtmlLocator.role("heading", { name: /^Active\s*2$/ }))
+          .expect(Locator.text("Its database couldn't be read."))
+          .toExist()
+          .expect(Locator.text("3 more need you"))
+          .toExist()
+          .expect(HtmlLocator.role("heading", { name: /^Active\s*3$/ }))
           .toExist()
           .expect(HtmlLocator.role("heading", { name: /^Quiet/ }))
           .toExist()

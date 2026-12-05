@@ -140,10 +140,7 @@ const initial: ListPaneModel = {
   shown: null,
 };
 
-const filterOf = (model: ListPaneModel): ViewFilter => ({
-  subtype: model.subtype,
-  planSort: model.planSort,
-});
+const filterOf = (model: ListPaneModel): ViewFilter => ({ subtype: model.subtype });
 
 /** The row ids the view shows, top to bottom: what the arrow keys walk. */
 export const rowIds = (

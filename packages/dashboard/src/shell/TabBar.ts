@@ -1,15 +1,15 @@
 import { icons, LineIcon } from "#components/Glyph";
 import { indexThings } from "#domain/Thing";
-import { isActivityView, ViewName, viewInfo, views } from "#domain/View";
+import { ViewName, viewInfo, views } from "#domain/View";
 import { ProjectMeta } from "#queries/ProjectMeta";
 import { ThingList } from "#queries/ThingList";
 import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { reviewablePlans, viewCount } from "../list/views.ts";
 import { projectHref } from "../routes.ts";
 import { devPill } from "./footer.ts";
+import { navItemState } from "./nav.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.ts";
 import { Shell, ShellAction } from "./Shell.ts";
 
@@ -74,22 +74,11 @@ export const TabBarNoDeps = Html.component({
         }),
         h.div.class("tscroll").children(
           views.map((name) => {
-            const count = Option.getOrUndefined(
-              Option.map(things, (index) => viewCount(name, index)),
+            const { active, count, badgeTone } = navItemState(
+              name,
+              view,
+              Option.getOrUndefined(things),
             );
-            const active = name === "activity" ? isActivityView(view) : view === name;
-            const hasReviewable = Option.getOrElse(
-              Option.map(things, (index) => reviewablePlans(index).length > 0),
-              () => false,
-            );
-            const badgeTone =
-              name === "activity" && count !== undefined && count > 0
-                ? "agent"
-                : name === "needs-you" && count !== undefined && count > 0
-                  ? hasReviewable
-                    ? "hot"
-                    : "soft-you"
-                  : undefined;
             return h.a
               .key(name)
               .class("nav", active && "on")

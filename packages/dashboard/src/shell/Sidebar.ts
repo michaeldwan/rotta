@@ -1,7 +1,7 @@
 import { icons, LineIcon } from "#components/Glyph";
 import { ThemeChoice } from "#domain/Theme";
 import { indexThings } from "#domain/Thing";
-import { graphIcon, isActivityView, ViewName, viewInfo, views } from "#domain/View";
+import { graphIcon, ViewName, viewInfo, views } from "#domain/View";
 import { projectBackup } from "#domain/Project";
 import { ProjectChanges } from "#queries/ProjectChanges";
 import { ProjectMeta } from "#queries/ProjectMeta";
@@ -11,9 +11,9 @@ import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { reviewablePlans, viewCount } from "../list/views.ts";
 import { projectHref } from "../routes.ts";
 import { backupLine, devPill, type FooterLine, syncLine } from "./footer.ts";
+import { navItemState } from "./nav.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.ts";
 import { Shell, ShellAction } from "./Shell.ts";
 
@@ -88,22 +88,10 @@ export const SidebarNoDeps = SidebarDef.make({
     const meta = Option.getOrUndefined(AsyncResult.value(h.queries.meta));
     const sync = Option.getOrUndefined(AsyncResult.value(h.queries.changes));
     const pill = devPill(import.meta.env.DEV, meta?.store);
-    const hasReviewable = Option.getOrElse(
-      Option.map(things, (index) => reviewablePlans(index).length > 0),
-      () => false,
-    );
+    const index = Option.getOrUndefined(things);
     const navLink = (name: ViewName) => {
       const info = viewInfo[name];
-      const count = Option.getOrUndefined(Option.map(things, (index) => viewCount(name, index)));
-      const active = name === "activity" ? isActivityView(view) : view === name;
-      const badgeTone =
-        name === "activity" && count !== undefined && count > 0
-          ? "agent"
-          : name === "needs-you" && count !== undefined && count > 0
-            ? hasReviewable
-              ? "hot"
-              : "soft-you"
-            : undefined;
+      const { active, count, badgeTone } = navItemState(name, view, index);
       return h.a
         .key(name)
         .class("nav", active && "on")

@@ -24,6 +24,7 @@ import {
   indexThings,
   insideCounts,
   isClosed,
+  isProgressWork,
   progressOf,
   progressText,
   reasonsOf,
@@ -1250,9 +1251,7 @@ const Comments = (
 
 /** Segmented progress strip for a plan card in the Project Pulse pane. */
 const PlanStrip = <M>(h: Html.H<M>, index: ThingIndex, plan: ListThing) => {
-  const work = index
-    .descendants(plan.id)
-    .filter((child) => child.type !== "note" && child.status !== "canceled");
+  const work = index.descendants(plan.id).filter(isProgressWork);
   if (work.length === 0) return null;
   const maxSegments = 24;
   if (work.length > maxSegments) {

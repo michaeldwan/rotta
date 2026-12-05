@@ -31,12 +31,10 @@ export interface Group {
   readonly things: ReadonlyArray<ListThing>;
 }
 
-/** What the list pane picks within a view: the Inbox's subtype filter and Plans' sort. */
+/** What the list pane picks within a grouped view: the Inbox's subtype filter. */
 export interface ViewFilter {
   /** A subtype, `untyped` for notes with none, or `all`. */
   readonly subtype?: string | undefined;
-  /** Plans root ordering: `active` (subtree liveness, default) or `state`. */
-  readonly planSort?: "active" | "state" | undefined;
 }
 
 export type PlanSort = "active" | "state";
@@ -331,6 +329,16 @@ export const subtreeActivity = (index: ThingIndex, id: number): SubtreeActivity 
     };
   });
 
+/** Compares two plans by subtree liveness (live claims first), then latest subtree activity. */
+const compareSubtreeActivity = (index: ThingIndex, a: ListThing, b: ListThing): number => {
+  const sa = subtreeActivity(index, a.id);
+  const sb = subtreeActivity(index, b.id);
+  if (sa.hasLiveClaim !== sb.hasLiveClaim) return sa.hasLiveClaim ? -1 : 1;
+  if (sa.lastActivityAt !== sb.lastActivityAt)
+    return sa.lastActivityAt < sb.lastActivityAt ? 1 : -1;
+  return 0;
+};
+
 /**
  * The open plans with no open parent.
  * - `active` (default): plans with live claims in their subtree first, then
@@ -354,14 +362,12 @@ export const planRoots = (index: ThingIndex, sort: PlanSort = "active"): Readonl
           (stateRank[thingState(a)] ?? 4) - (stateRank[thingState(b)] ?? 4) || byChange(a, b),
       );
     }
-    return roots.toSorted((a, b) => {
-      const sa = subtreeActivity(index, a.id);
-      const sb = subtreeActivity(index, b.id);
-      if (sa.hasLiveClaim !== sb.hasLiveClaim) return sa.hasLiveClaim ? -1 : 1;
-      if (sa.lastActivityAt !== sb.lastActivityAt)
-        return sa.lastActivityAt < sb.lastActivityAt ? 1 : -1;
-      return (stateRank[thingState(a)] ?? 4) - (stateRank[thingState(b)] ?? 4) || b.id - a.id;
-    });
+    return roots.toSorted(
+      (a, b) =>
+        compareSubtreeActivity(index, a, b) ||
+        (stateRank[thingState(a)] ?? 4) - (stateRank[thingState(b)] ?? 4) ||
+        b.id - a.id,
+    );
   });
 
 /**
@@ -396,14 +402,7 @@ export const treeChildren = (index: ThingIndex, id: number): ReadonlyArray<ListT
   return [
     ...open
       .filter((thing) => thing.type === "plan")
-      .toSorted((a, b) => {
-        const sa = subtreeActivity(index, a.id);
-        const sb = subtreeActivity(index, b.id);
-        if (sa.hasLiveClaim !== sb.hasLiveClaim) return sa.hasLiveClaim ? -1 : 1;
-        if (sa.lastActivityAt !== sb.lastActivityAt)
-          return sa.lastActivityAt < sb.lastActivityAt ? 1 : -1;
-        return byChange(a, b);
-      }),
+      .toSorted((a, b) => compareSubtreeActivity(index, a, b) || byChange(a, b)),
     ...dependencyOrder(open.filter((thing) => thing.type === "task")),
     ...open.filter((thing) => thing.type === "note").toSorted(byChange),
   ];

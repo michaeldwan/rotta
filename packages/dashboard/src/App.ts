@@ -103,6 +103,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedShellAction: { action: ShellAction },
   ChangedNarrow: { narrow: Schema.Boolean },
   TickedClock: { now: Schema.Number },
+  TickedProjects: {},
   ChangedVersion: { version: Schema.Number },
   SawClaims: { expiry: Schema.NullOr(Schema.Number) },
   ClaimExpired: { project: Schema.String },
@@ -131,6 +132,11 @@ export const ApplyTheme = Command.make(
       }
       return Component.noop;
     }),
+);
+
+/** Refetches the projects list while `/` stays open, so live claims and expiries stay current. */
+export const RefreshProjects = Command.make("RefreshProjects", {}, () =>
+  ListProjects.invalidate().pipe(Effect.as(Component.noop)),
 );
 
 /** Refetches a project's reads after its data changed: its list, any open thing, and the projects' counts. */
@@ -352,6 +358,10 @@ export const AppNoDeps = AppDef.make({
     RequestedShellAction: requestedShellAction,
     ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
     TickedClock: ($, { now }) => $.evolve({ now }),
+    TickedProjects: ($) =>
+      placeOf($.model.route)._tag === "Projects"
+        ? $.run(RefreshProjects.make().pipe(Command.asNoop))
+        : $.model,
     ChangedVersion: ($, { version }) => {
       const place = placeOf($.model.route);
       if (place._tag !== "Project") return $.model;
@@ -426,6 +436,11 @@ export const AppNoDeps = AppDef.make({
           Stream.map((now) => AppMessage.TickedClock({ now })),
         ),
       ),
+      place._tag === "Projects" &&
+        Subscription.make(
+          "ProjectsRefresh",
+          Stream.tick("30 seconds").pipe(Stream.as(AppMessage.TickedProjects())),
+        ),
       place._tag === "Project" &&
         model.claimExpiry !== null &&
         Subscription.make(

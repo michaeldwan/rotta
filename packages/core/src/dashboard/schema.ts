@@ -381,6 +381,8 @@ export const ProjectFocus = Schema.Struct({
   id: Schema.Int,
   title: Schema.String,
   frontier: Frontier,
+  /** Whether this plan's own subtree currently holds a live claim. */
+  live: Schema.Boolean,
   done: Schema.Int,
   total: Schema.Int,
 });
@@ -391,7 +393,7 @@ export const ProjectActivity = Schema.Struct({
   counts: ProjectCounts,
   /** The newest `updated_at` of its live things or `claimed_at` of its live claims; left out when empty. */
   updated_at: optional(Timestamp),
-  /** Up to 5 live claims, newest first; left out when none are held. */
+  /** Up to 8 live claims, newest first; left out when none are held. */
   active_claims: optional(Schema.Array(ActiveClaim)),
   /** The most active open root plan; left out when the project has none. */
   focus: optional(ProjectFocus),

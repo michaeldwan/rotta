@@ -74,8 +74,7 @@ export const ProjectsPageNoDeps = Html.component({
     const focusLine = (entry: ProjectEntry) => {
       const focus = entry.focus;
       if (focus === undefined) return null;
-      const live = isLiveProject(entry);
-      const prefix = live
+      const prefix = focus.live
         ? "In flight: "
         : focus.frontier === "reviewable"
           ? "Ready to review: "
@@ -134,7 +133,11 @@ export const ProjectsPageNoDeps = Html.component({
                       h.a
                         .class("ppill", "you-soft")
                         .attr("href", projectHref(entry.project, "needs-you"))
-                        .children(plural(otherNeedsYou, "needs goals", "need goals")),
+                        .children(
+                          reviewable > 0
+                            ? `${otherNeedsYou} more need you`
+                            : plural(otherNeedsYou, "needs you", "need you"),
+                        ),
                     counts.inbox > 0 &&
                       h.a
                         .class("ppill", "neutral")
@@ -215,7 +218,11 @@ export const ProjectsPageNoDeps = Html.component({
           onSuccess: ({ value: { projects } }) => {
             const matches = matchProjects(projects, model.query, model.sort);
             const claims = model.query.trim() === "" ? runningClaims(projects) : [];
-            const liveProjectCount = new Set(claims.map((item) => item.project)).size;
+            const totalClaimed = projects.reduce(
+              (sum, entry) => sum + (entry.counts?.claimed ?? 0),
+              0,
+            );
+            const totalLiveProjects = projects.filter(isLiveProject).length;
             const splitByActivity = model.sort === "active" && model.query.trim() === "";
             const active = splitByActivity
               ? matches.filter((entry) => !isQuietProject(entry, now))
@@ -257,7 +264,7 @@ export const ProjectsPageNoDeps = Html.component({
                       .class("runhead")
                       .children(
                         h.span.class("pdot", "agent", "pulse").attr("aria-hidden", "true"),
-                        `Running now · ${plural(claims.length, "active claim", "active claims")} across ${plural(liveProjectCount, "project", "projects")}`,
+                        `Running now · ${plural(totalClaimed, "active claim", "active claims")} across ${plural(totalLiveProjects, "project", "projects")}${claims.length < totalClaimed ? ` · showing newest ${claims.length}` : ""}`,
                       ),
                     h.div.class("runrows").children(
                       claims.map(({ project, claim }) =>

@@ -207,13 +207,17 @@ export const ThingRow = <M>(
     );
 };
 
-/** What Recent / Activity says happened to a thing: closed, canceled, claimed, ready to review, ready, or updated. */
+/** Whether a live claim is at least as recent as the thing's latest edit. */
+const isClaimLatest = (thing: ListThing): boolean =>
+  thing.claim !== undefined && thing.claim.claimed_at >= thing.updated_at;
+
+/** What Recent / Activity says happened to a thing, matching the latest actor and time shown. */
 export const recentVerb = (thing: ListThing): string =>
   thing.status === "done"
     ? "closed"
     : thing.status === "canceled"
       ? "canceled"
-      : thing.claim !== undefined
+      : isClaimLatest(thing)
         ? "claimed"
         : thing.frontier === "reviewable"
           ? "needs review"
@@ -233,9 +237,9 @@ export const RecentRow = <M>(
 ) => {
   const parentId = thing.parent_ids?.[0];
   const parent = parentId !== undefined ? index.byId.get(parentId) : undefined;
-  const claimNewer = thing.claim !== undefined && thing.claim.claimed_at > thing.updated_at;
-  const actor = claimNewer ? thing.claim!.claimed_by : thing.updated_by;
-  const at = claimNewer ? thing.claim!.claimed_at : thing.updated_at;
+  const claimLatest = isClaimLatest(thing);
+  const actor = claimLatest ? thing.claim!.claimed_by : thing.updated_by;
+  const at = claimLatest ? thing.claim!.claimed_at : thing.updated_at;
   return h.div
     .key(String(thing.id))
     .ref(RowRef.at(thing.id))

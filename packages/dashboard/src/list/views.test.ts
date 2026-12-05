@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ListThing } from "#domain/Api";
+import { matchProjects, type ProjectEntry } from "#domain/Project";
 import { indexThings } from "#domain/Thing";
+import { recentVerb } from "./rows.ts";
 import {
   dependencyOrder,
   expandable,
@@ -229,5 +231,43 @@ describe("views", () => {
     assert.strictEqual(nextAfter([1, 2, 3, 4], 2, [2, 3]), 4);
     assert.strictEqual(nextAfter([1, 2, 3, 4], 4, [4]), 3);
     assert.strictEqual(nextAfter([1], 1, [1]), null);
+  });
+
+  it("recentVerb only says claimed when the claim is at least as recent as the last edit", () => {
+    const claimedLatest = thing(1, {
+      updated_at: day(2),
+      claim: { claimed_at: day(1), expires_at: day(-1) },
+    });
+    const editedAfterClaim = thing(2, {
+      updated_at: day(0),
+      claim: { claimed_at: day(1), expires_at: day(-1) },
+    });
+    assert.strictEqual(recentVerb(claimedLatest), "claimed");
+    assert.strictEqual(recentVerb(editedAfterClaim), "updated");
+  });
+
+  it("matchProjects honors A–Z sort even when filtering", () => {
+    const entries: ReadonlyArray<ProjectEntry> = [
+      {
+        project: "app-z",
+        aliases: [],
+        counts: { needs_you: 0, reviewable: 0, claimed: 1, ready: 0, inbox: 0 },
+        updated_at: day(0),
+      },
+      {
+        project: "app-a",
+        aliases: [],
+        counts: { needs_you: 0, reviewable: 0, claimed: 0, ready: 0, inbox: 0 },
+        updated_at: day(30),
+      },
+    ];
+    assert.deepStrictEqual(
+      matchProjects(entries, "app", "active").map((e) => e.project),
+      ["app-z", "app-a"],
+    );
+    assert.deepStrictEqual(
+      matchProjects(entries, "app", "name").map((e) => e.project),
+      ["app-a", "app-z"],
+    );
   });
 });

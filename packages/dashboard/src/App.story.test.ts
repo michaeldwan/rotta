@@ -12,6 +12,7 @@ import {
   AppNoDeps,
   PostToast,
   RefreshProject,
+  RefreshProjects,
   shellValueOf,
 } from "./App.ts";
 import { AppRoute, projectRoute } from "./routes.ts";
@@ -284,11 +285,15 @@ describe("App", () => {
     }),
   );
 
-  it.effect("story: asks nothing of the router for a thing on the All projects page", () =>
-    Effect.gen(function* () {
-      const s = yield* story("/");
-      s.send(act(ShellAction.RequestedOpenThing({ id: 1 }))).expectNone();
-      assert.deepStrictEqual(s.subscriptions.length, 3);
-    }),
+  it.effect(
+    "story: asks nothing of the router for a thing on the All projects page, and refreshes projects on tick",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story("/");
+        s.send(act(ShellAction.RequestedOpenThing({ id: 1 }))).expectNone();
+        assert.deepStrictEqual(s.subscriptions.length, 4);
+        s.send(AppMessage.TickedProjects()).expectExact(RefreshProjects);
+        s.resolve(RefreshProjects, Component.noop);
+      }),
   );
 });

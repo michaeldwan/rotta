@@ -19,11 +19,12 @@ export interface RunningClaim {
 export const isLiveProject = (entry: ProjectEntry): boolean => (entry.counts?.claimed ?? 0) > 0;
 
 /**
- * Whether a project has no live claims and hasn't moved for two weeks (or has
- * no recorded activity yet).
+ * Whether a project has readable counts, no live claims, and hasn't moved for
+ * two weeks (or has no recorded activity yet). An unreadable database (`counts`
+ * omitted) is kept out of Quiet so its error stays prominent.
  */
 export const isQuietProject = (entry: ProjectEntry, now: number): boolean => {
-  if (isLiveProject(entry)) return false;
+  if (entry.counts === undefined || isLiveProject(entry)) return false;
   if (entry.updated_at === undefined) return true;
   const at = Date.parse(entry.updated_at);
   return Number.isNaN(at) || now - at > staleAfterMs;
@@ -53,7 +54,8 @@ export const sortProjects = (
 /**
  * The projects whose name or an alias holds `query`, ignoring case.
  * An empty query returns every project in the chosen sort order (`active` by default).
- * A typed query ranks prefix matches on the project name first, then activity order.
+ * A typed query honors `name` when selected, or ranks prefix matches on the
+ * project name first and breaks ties by activity.
  */
 export const matchProjects = (
   projects: ReadonlyArray<ProjectEntry>,
@@ -62,17 +64,17 @@ export const matchProjects = (
 ): ReadonlyArray<ProjectEntry> => {
   const needle = query.trim().toLowerCase();
   if (needle === "") return sortProjects(projects, sort);
-  return projects
-    .filter(
-      ({ project, aliases }) =>
-        project.toLowerCase().includes(needle) ||
-        aliases.some((alias) => alias.toLowerCase().includes(needle)),
-    )
-    .toSorted((a, b) => {
-      const aPrefix = a.project.toLowerCase().startsWith(needle) ? 0 : 1;
-      const bPrefix = b.project.toLowerCase().startsWith(needle) ? 0 : 1;
-      return aPrefix - bPrefix || byActivity(a, b);
-    });
+  const filtered = projects.filter(
+    ({ project, aliases }) =>
+      project.toLowerCase().includes(needle) ||
+      aliases.some((alias) => alias.toLowerCase().includes(needle)),
+  );
+  if (sort === "name") return filtered.toSorted(byName);
+  return filtered.toSorted((a, b) => {
+    const aPrefix = a.project.toLowerCase().startsWith(needle) ? 0 : 1;
+    const bPrefix = b.project.toLowerCase().startsWith(needle) ? 0 : 1;
+    return aPrefix - bPrefix || byActivity(a, b);
+  });
 };
 
 /** Up to `limit` live claims across every project, newest claim first. */
