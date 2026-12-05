@@ -17,7 +17,7 @@ Use Node 24 and pnpm. If the human uses mise, `mise use node@24 pnpm` in the dep
 
 Create the deployment repo in an empty directory the human chooses, with `git init -b main`. Write the six files from step 1 of the [Cloudflare guide](https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#1-create-the-deployment-repo): `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `rotta.ts`, `worker.ts` and `cloudflare.config.ts`. The same files are in [examples/cloudflare](https://github.com/michaeldwan/rotta/tree/main/examples/cloudflare).
 
-- In `package.json`, set the deployment's package name and keep it private. Don't write dependency versions by hand: after the files are written, run `pnpm add --save-exact @michaeldwan/rotta-worker` and `pnpm add --save-dev --save-exact cf wrangler typescript @cloudflare/workers-types`. Keep `pnpm-workspace.yaml` as given.
+- In `package.json`, set the deployment's package name and keep it private. Don't write dependency versions by hand: after the files are written, run `pnpm add --save-exact @michaeldwan/rotta-worker` and `pnpm add --save-dev --save-exact cf wrangler tsrs @cloudflare/workers-types`. Keep `pnpm-workspace.yaml` as given.
 - In `rotta.ts`, set `name` to the Worker name and `domain` to the chosen bare hostname. Keep `auth: access()`. rotta's config disables preview URLs and disables workers.dev when you specify a custom domain.
 - Keep `cloudflare.config.ts` and `worker.ts` as given. The package ships the built dashboard and agent instructions, so the build compiles only the Worker.
 

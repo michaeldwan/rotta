@@ -83,7 +83,7 @@ export async function installExample(
   await pnpmInstall(dir, env, "the Cloudflare example");
 
   for (const [what, args] of [
-    ["Typechecking", ["exec", "tsc"]],
+    ["Typechecking", ["exec", "tsrs"]],
     ["Building", ["exec", "cf", "deploy", "--mode", "deploy", "--dry-run"]],
   ] as const) {
     try {

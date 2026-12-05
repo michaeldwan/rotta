@@ -12,17 +12,20 @@ implementation.
 mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
 install through mise's `deps.js` provider with the frozen pnpm lockfile.
 
-- `mise run lint` typechecks the workspace and runs oxlint.
+- `mise run lint` typechecks the workspace with tsrs and runs oxlint.
 - `mise run test` runs package, workerd, Worker and dashboard tests, and the
   black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run ci` runs `test:mcp:example:cloudflare`, then lint, test and
-  fmt-check, as CI does. That task packs the worker and CLI, installs the
+  fmt-check, covering the same checks as CI's parallel jobs. The smoke test
+  packs the worker and CLI, installs the
   Cloudflare example and the CLI from the tarballs outside the workspace in
   temporary directories, dry-runs the example's deploy, and runs the
   deployment smoke test and the push and pull tests against it through the
   packed CLI. It runs first so packing builds the dashboard and embedded
-  prime from a fresh checkout. The example depends on the worker at its
+  prime from a fresh checkout. The regular test step reuses those dashboard
+  assets. Workspace lint typechecks the dashboard and MCP suite once.
+  The example depends on the worker at its
   release version; the task fails when the two differ.
 - `mise run check` runs lint and test.
 - `mise run release`, run only by the human, cuts the next release from a clean
@@ -38,10 +41,10 @@ install through mise's `deps.js` provider with the frozen pnpm lockfile.
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
 depend on them as `catalog:`. The core, server, CLI and dashboard tests use
-`@effect/vitest` on vitest 5. The dashboard's Stories, Scenes and Plays run in
-Node with no DOM, by `mise run web-test` rather than `test:packages`. `tests/workerd` and
-`packages/worker` (`mise run test:worker`) use vitest 4 for
-`@cloudflare/vitest-pool-workers` compatibility.
+`@effect/vitest`. The workspace shares one Vitest version through the catalog.
+The dashboard's Stories, Scenes and Plays run in Node with no DOM under
+`mise run web-test`. The Durable Object and Worker suites run in workerd
+through `@cloudflare/vitest-plugin`.
 
 ## Stores and safety
 

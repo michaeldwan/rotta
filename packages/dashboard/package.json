@@ -17,8 +17,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "typecheck": "tsrs --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -33,8 +33,8 @@
     "@effect/vitest": "catalog:",
     "@rotta/core": "workspace:*",
     "@types/node": "^26.6.3",
-    "typescript": "^7.0.2",
+    "tsrs": "catalog:",
     "vite": "^8.3.8",
-    "vitest": "^5.0.3"
+    "vitest": "catalog:"
   }
 }

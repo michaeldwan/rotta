@@ -4,15 +4,15 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsrs --noEmit"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.22.0",
-    "@cloudflare/workers-types": "^5.20260930.2",
+    "@cloudflare/vitest-plugin": "1.10.3",
+    "@cloudflare/workers-types": "5.20261202.1",
     "@effect/sql-sqlite-do": "catalog:",
     "@rotta/core": "workspace:*",
     "effect": "catalog:",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.11"
+    "tsrs": "catalog:",
+    "vitest": "catalog:"
   }
 }
