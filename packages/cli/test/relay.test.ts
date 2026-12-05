@@ -358,6 +358,28 @@ describe("rotta mcp", () => {
     assert.include(refused.body["fix"], "rotta identify");
   });
 
+  it("says to check the URL when it answers with something other than MCP", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    // A server's dashboard API answering at the wrong path, with an `error` that isn't JSON-RPC's.
+    const notMcp: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: "no project", code: "not_found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    const { call } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: notMcp,
+    });
+    const refused = await call("list");
+    assert.strictEqual(refused.body["code"], "server_error");
+    assert.include(refused.body["message"], "HTTP 404");
+    assert.notInclude(refused.body["message"], "undefined");
+    assert.include(refused.body["fix"], "/mcp");
+  });
+
   it("says how to set a server URL, and takes one set while the session runs", async () => {
     const s = await scratchHome();
     await signIn(s, "good");

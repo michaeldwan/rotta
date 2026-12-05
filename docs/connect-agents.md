@@ -219,7 +219,8 @@ rotta config unset hook <after_task|after_run> [--harness <name> | --path <dir>]
 ```
 
 `--path` puts the value in that directory's `paths` rule. A `url` or hook
-without `--path` is the file's top-level one. A project is always set for a
+without `--path` is the file's top-level one. A URL with no path gets `/mcp`,
+as with setup. A project is always set for a
 directory, the current one without `--path`. Each command prints one JSON
 line: `file`, `at` (where in the file, such as `paths["~/src/acme"].project`),
 `value` and `changed`.

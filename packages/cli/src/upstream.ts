@@ -177,7 +177,7 @@ export const send = async (request: UpstreamRequest): Promise<UpstreamOutcome> =
         error?: { code: number; message: string; data?: unknown };
       }
     | undefined;
-  if (envelope?.error) {
+  if (typeof envelope?.error?.code === "number" && typeof envelope.error.message === "string") {
     return {
       kind: "rpc-error",
       code: envelope.error.code,

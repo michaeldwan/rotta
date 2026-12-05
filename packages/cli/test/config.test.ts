@@ -60,6 +60,23 @@ describe("rotta config set", () => {
     assert.strictEqual(identity.project.value, "acme/web");
   });
 
+  it("gives a url that names only the server the /mcp path, as setup does", async () => {
+    const s = await scratchHome();
+    const acme = await s.directory("src", "acme");
+    const set = await runCli(["config", "set", "url", "--path", acme, "http://127.0.0.1:8796"], {
+      env: s.env,
+    });
+    assert.strictEqual(set.code, 0, set.stderr);
+    assert.strictEqual(JSON.parse(set.stdout).value, "http://127.0.0.1:8796/mcp");
+    assert.deepStrictEqual(await readJson(s.configFile), {
+      paths: { "~/src/acme": { url: "http://127.0.0.1:8796/mcp" } },
+    });
+    // A bare origin written by hand resolves the same way.
+    await s.writeConfig({ url: "https://rotta.example" });
+    const identity = identify({ cwd: s.home, env: s.env, processes: () => undefined });
+    assert.strictEqual(identity.url.value, "https://rotta.example/mcp");
+  });
+
   it("adds to an existing rule written another way, and writes a path outside HOME as it is", async () => {
     const s = await scratchHome();
     await s.writeConfig({ paths: { "~/src/": { project: "src" } } });
@@ -148,7 +165,12 @@ describe("rotta config unset", () => {
   it("doesn't create a config file to remove nothing from", async () => {
     const s = await scratchHome();
     const result = editConfig("url", undefined, {}, s.env);
-    assert.deepStrictEqual(result, { file: s.configFile, at: "url", changed: false });
+    assert.deepStrictEqual(result, {
+      file: s.configFile,
+      at: "url",
+      value: undefined,
+      changed: false,
+    });
     await readFile(s.configFile).then(
       () => assert.fail("the config file was created"),
       () => undefined,
