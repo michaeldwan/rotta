@@ -645,6 +645,8 @@ no Node to read JSON), and runs one adapter per harness. An adapter
 detects its harness, registers `<node> <cli> mcp --harness <name>` with it,
 installs its skills or commands, and can remove both. `--from <checkout>`
 installs from a checkout's `harness/` instead of the published integrations.
+A new harness also needs an entry in `identify.ts`'s `harnesses` table, for its
+session and model variables and process detection, which the relay reads.
 
 - **Claude Code** (`harnesses/claude-code.ts`): the plugin's `.mcp.json` runs
   `harness/claude-code/scripts/relay`, which reads the `relay` file and execs

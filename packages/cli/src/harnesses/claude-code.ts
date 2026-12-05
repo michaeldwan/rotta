@@ -6,12 +6,15 @@
 // Code's MCP settings: the plugin's launcher (`scripts/relay`) starts the Node
 // and CLI that setup recorded in the config directory (config.ts's
 // `relayFile`).
+import { isObject } from "@rotta/core";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
   describeFailure,
   type HarnessAdapter,
   type IntegrationSource,
+  isPublishedRepositoryUrl,
+  marketplaceSource,
   type StepResult,
   publishedRepository,
 } from "./adapter.ts";
@@ -37,9 +40,6 @@ interface Plugin {
   readonly version?: string;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Runs `claude` with `args`, throwing with its output unless it exits 0. */
 const claude = (context: AdapterContext, args: ReadonlyArray<string>): string => {
   const program = context.which("claude");
@@ -64,7 +64,7 @@ const listing = <T>(
   }
   if (
     !Array.isArray(parsed) ||
-    !parsed.every((item) => isRecord(item) && typeof item[key] === "string")
+    !parsed.every((item) => isObject(item) && typeof item[key] === "string")
   ) {
     throw new Error(
       `claude ${args.join(" ")} printed a listing rotta can't read: ${stdout.trim()}`,
@@ -82,10 +82,6 @@ const installedPlugin = (context: AdapterContext): Plugin | undefined =>
     (entry) => entry.id === plugin && entry.scope === "user",
   );
 
-/** The source `claude plugin marketplace add` takes for `source`. */
-const marketplaceSource = (source: IntegrationSource): string =>
-  source.kind === "checkout" ? source.root : publishedRepository;
-
 /** Whether the marketplace listed is the one `source` names. */
 const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
   if (source.kind === "checkout") {
@@ -94,11 +90,7 @@ const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
     );
   }
   if (entry.source === "github") return entry.repo === publishedRepository;
-  return (
-    entry.source === "git" &&
-    entry.url !== undefined &&
-    /github\.com[:/]michaeldwan\/rotta(\.git)?\/?$/.test(entry.url)
-  );
+  return entry.source === "git" && entry.url !== undefined && isPublishedRepositoryUrl(entry.url);
 };
 
 const describeMarketplace = (entry: Marketplace): string =>
@@ -109,7 +101,7 @@ const lastJsonLine = (stdout: string): Record<string, unknown> | undefined => {
   const line = stdout.trim().split("\n").at(-1);
   try {
     const parsed: unknown = JSON.parse(line ?? "");
-    return isRecord(parsed) ? parsed : undefined;
+    return isObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }

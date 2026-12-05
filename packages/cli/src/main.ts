@@ -9,7 +9,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
-import { type ConfigKey, editConfig, hookNames } from "./config.ts";
+import { type ConfigKey, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
 import { runRelay } from "./relay.ts";
@@ -301,11 +301,10 @@ const serverUrl = (given: Option.Option<string>) =>
   Effect.suspend(() => {
     if (Option.isSome(given)) {
       const url = given.value;
-      return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol)
+      const problem = urlError(url);
+      return problem === undefined
         ? Effect.succeed(url)
-        : Effect.fail(
-            new ConfigError({ message: `${JSON.stringify(url)} isn't an http or https URL` }),
-          );
+        : Effect.fail(new ConfigError({ message: problem }));
     }
     const { url } = identify({ processes: () => undefined });
     if (url.value !== undefined) return Effect.succeed(url.value);

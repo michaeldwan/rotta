@@ -13,13 +13,15 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isObject } from "@rotta/core";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
   describeFailure,
   type HarnessAdapter,
   type IntegrationSource,
-  publishedRepository,
+  isPublishedRepositoryUrl,
+  marketplaceSource,
   type RelayCommand,
   type StepResult,
 } from "./adapter.ts";
@@ -28,9 +30,6 @@ const name = "codex";
 const server = "rotta";
 const marketplace = "rotta";
 const plugin = "rotta@rotta";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Runs `codex` with `args`, throwing with its output unless it exits 0. */
 const codex = (context: AdapterContext, args: ReadonlyArray<string>): string => {
@@ -76,7 +75,7 @@ const rottaServer = (context: AdapterContext): McpServer | undefined => {
   const listed = json(context, args);
   if (
     !Array.isArray(listed) ||
-    !listed.every((item) => isRecord(item) && typeof item["name"] === "string")
+    !listed.every((item) => isObject(item) && typeof item["name"] === "string")
   ) {
     throw unreadable(args, listed);
   }
@@ -152,10 +151,10 @@ interface Marketplace {
 const marketplaces = (context: AdapterContext): ReadonlyArray<Marketplace> => {
   const args = ["plugin", "marketplace", "list", "--json"];
   const listed = json(context, args);
-  const items = isRecord(listed) ? listed["marketplaces"] : undefined;
+  const items = isObject(listed) ? listed["marketplaces"] : undefined;
   if (
     !Array.isArray(items) ||
-    !items.every((item) => isRecord(item) && typeof item["name"] === "string")
+    !items.every((item) => isObject(item) && typeof item["name"] === "string")
   ) {
     throw unreadable(args, listed);
   }
@@ -173,19 +172,15 @@ interface Plugin {
 const installedPlugin = (context: AdapterContext): Plugin | undefined => {
   const args = ["plugin", "list", "--json"];
   const listed = json(context, args);
-  const items = isRecord(listed) ? listed["installed"] : undefined;
+  const items = isObject(listed) ? listed["installed"] : undefined;
   if (
     !Array.isArray(items) ||
-    !items.every((item) => isRecord(item) && typeof item["pluginId"] === "string")
+    !items.every((item) => isObject(item) && typeof item["pluginId"] === "string")
   ) {
     throw unreadable(args, listed);
   }
   return (items as ReadonlyArray<Plugin>).find((entry) => entry.pluginId === plugin);
 };
-
-/** The source `codex plugin marketplace add` takes for `source`. */
-const marketplaceSource = (source: IntegrationSource): string =>
-  source.kind === "checkout" ? source.root : publishedRepository;
 
 /** Whether the listed marketplace is the one `source` names. */
 const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
@@ -200,7 +195,7 @@ const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
   return (
     listed?.sourceType === "git" &&
     listed.source !== undefined &&
-    /github\.com[:/]michaeldwan\/rotta(\.git)?\/?$/.test(listed.source)
+    isPublishedRepositoryUrl(listed.source)
   );
 };
 

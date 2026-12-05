@@ -5,7 +5,9 @@
 // recorded Node and CLI paths, choosing harnesses and reporting.
 //
 // Adding a harness is one module that exports a `HarnessAdapter`, listed in
-// `index.ts`.
+// `index.ts`, plus an entry in identify.ts's `harnesses` table for the
+// harness's session and model variables and its process detection, which the
+// relay reads.
 import { spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -21,6 +23,12 @@ import type { RelayPaths } from "../config.ts";
  */
 /** The GitHub repository whose root marketplace files publish the Claude Code and Codex plugins. */
 export const publishedRepository = "michaeldwan/rotta";
+
+/** Whether a git remote URL is the published repository, over https or ssh. */
+export const isPublishedRepositoryUrl = (url: string): boolean =>
+  new RegExp(
+    `github\\.com[:/]${publishedRepository.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\.git)?/?$`,
+  ).test(url);
 
 export type IntegrationSource =
   | { readonly kind: "published" }
@@ -202,3 +210,7 @@ export const describeFailure = (
   const ended = result.status === null ? "was killed" : `exited ${result.status}`;
   return `${command} ${ended}${output ? `: ${output}` : ""}`;
 };
+
+/** The source `plugin marketplace add` takes for `source`. */
+export const marketplaceSource = (source: IntegrationSource): string =>
+  source.kind === "checkout" ? source.root : publishedRepository;

@@ -123,11 +123,18 @@ export interface IdentifyOptions {
 // ---------------------------------------------------------------------------
 // URL, project and host
 
+/** What's missing when the config file is invalid: its rules and values can't be trusted, so none is used. */
+const invalidConfig = (file: string, error: string): Missing => ({
+  missing: `the config file ${file} is invalid (${error}), so its server URL, \`paths\` rules and hooks are ignored`,
+  fix: `correct ${file}, or remove it and run \`rotta config set url <the server's MCP URL>\` again`,
+});
+
 const resolveUrl = (
   env: NodeJS.ProcessEnv,
   config: Config,
   rules: ReadonlyArray<MatchingRule>,
   file: string,
+  configError: string | undefined,
 ): Found<UrlSource> | Missing => {
   const fix = `run \`rotta config set url <the server's MCP URL>\`, which writes it to ${file}`;
   const check = (found: Found<UrlSource>): Found<UrlSource> | Missing => {
@@ -147,6 +154,7 @@ const resolveUrl = (
   };
   const fromEnv = env["ROTTA_MCP_URL"];
   if (fromEnv) return check({ value: fromEnv, source: "ROTTA_MCP_URL" });
+  if (configError !== undefined) return invalidConfig(file, configError);
   const rule = ruleFor(rules, "url");
   if (rule) return check({ value: rule.value, source: "paths", file, path: rule.path });
   if (config.url !== undefined) return check({ value: config.url, source: "config", file });
@@ -185,6 +193,7 @@ const resolveProject = (
   rules: ReadonlyArray<MatchingRule>,
   file: string,
   dir: string,
+  configError: string | undefined,
 ): Found<ProjectSource> | Missing => {
   const forDirectory = `run \`rotta config set project <name> --path ${dir}\`, which adds a \`paths\` rule to ${file}`;
   // The first source that names a project decides it: an unusable name there
@@ -205,6 +214,7 @@ const resolveProject = (
       "set ROTTA_PROJECT to a usable name, or unset it",
     );
   }
+  if (configError !== undefined) return invalidConfig(file, configError);
   const rule = ruleFor(rules, "project");
   if (rule) {
     return check(
@@ -443,9 +453,9 @@ export const identify = (options: IdentifyOptions = {}): Identity => {
   const file = configFile(env);
   const { config, exists, error } = readConfig(file);
   const rules = matchingRules(config, directory, homeOf(env));
-  const url = resolveUrl(env, config, rules, file);
+  const url = resolveUrl(env, config, rules, file, error);
   const project = existsSync(directory)
-    ? resolveProject(env, rules, file, directory)
+    ? resolveProject(env, rules, file, directory, error)
     : {
         missing: `no project: the directory ${directory} doesn't exist`,
         fix: "run in an existing directory",

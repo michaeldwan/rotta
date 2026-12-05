@@ -53,7 +53,8 @@ export class Store extends Context.Service<
     /**
      * Runs `effect` on a new, empty, migrated database that is no project's,
      * and discards the database after: what a project with no database reads
-     * as, and where its first write is tried before the project is created.
+     * as, and where a write is tried for a project registered without a
+     * database. Only `create_project` and imports create projects.
      * A database that can't be made is a defect.
      */
     readonly withEmptyDatabase: <A, E>(
