@@ -200,7 +200,13 @@ uses the dev MCP URL.
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
-  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. It publishes
+  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. `rotta
+  identify` (`src/identify.ts`) resolves a directory's server URL, project,
+  host, harness and hooks from the environment, git, the process table and
+  the config file (`src/config.ts`), which `rotta config set` and `unset`
+  edit. `rotta login` and `logout` keep sign-ins in `credentials.json`
+  beside it (`src/credentials.ts`). Tests of these run in a scratch home
+  (`test/home.ts`). It publishes
   as `rotta`: its build (`tsdown.config.ts`) bundles core and
   server into a JS `rotta` bin that prints the package's version.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
