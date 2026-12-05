@@ -9,7 +9,8 @@
 //     "harness": { "codex": { "hooks": { "after_task": "..." } } },
 //     "paths": {
 //       "~/src/acme": { "url": "...", "project": "acme/web", "hooks": { ... } }
-//     }
+//     },
+//     "relay": { "node": "/abs/bin/node", "cli": "/abs/rotta/dist/main.js" }
 //   }
 //
 // A `paths` rule applies to its directory and everything under it, compared
@@ -34,6 +35,17 @@ export interface PathRule {
   readonly hooks?: Hooks;
 }
 
+/**
+ * The command that runs the relay, as `rotta setup` recorded it: absolute
+ * paths, since a harness starts its MCP servers with a minimal PATH.
+ */
+export interface RelayPaths {
+  /** The Node executable. */
+  readonly node: string;
+  /** The CLI's entry script, run by `node`. */
+  readonly cli: string;
+}
+
 /** What one harness uses, wherever it runs. */
 export interface HarnessSettings {
   readonly hooks?: Hooks;
@@ -46,6 +58,8 @@ export interface Config {
   readonly harness?: Readonly<Record<string, HarnessSettings>>;
   /** Rules by directory: an absolute path, or one starting with `~/`. */
   readonly paths?: Readonly<Record<string, PathRule>>;
+  /** Written by `rotta setup`. */
+  readonly relay?: RelayPaths;
 }
 
 /** The config file as read: an empty config when missing, or when invalid, with why. */
@@ -116,6 +130,16 @@ const configShapeError = (value: unknown): string | undefined => {
       if (!isObject(settings)) return `${at} isn't an object`;
       const error = hooksError(settings["hooks"], `${at}.hooks`);
       if (error) return error;
+    }
+  }
+  const relay = value["relay"];
+  if (relay !== undefined) {
+    if (!isObject(relay)) return "`relay` isn't an object";
+    for (const key of ["node", "cli"]) {
+      const path = relay[key];
+      if (typeof path !== "string" || !isAbsolute(path)) {
+        return `\`relay.${key}\` isn't an absolute path`;
+      }
     }
   }
   const paths = value["paths"];
@@ -366,10 +390,33 @@ export const editConfig = (
           : segment,
     )
     .join("");
-  if (!changed) return { file, at, changed };
+  if (changed) writeConfigFile(file, next);
+  return { file, at, changed };
+};
+
+/** Replaces the config file whole, by a rename, so a reader never sees half of it. */
+const writeConfigFile = (file: string, config: Json): void => {
   mkdirSync(dirname(file), { recursive: true });
   const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify(next, null, 2)}\n`);
+  writeFileSync(partial, `${JSON.stringify(config, null, 2)}\n`);
   renameSync(partial, file);
-  return { file, at, changed };
+};
+
+/**
+ * Records the command that runs the relay as the config file's `relay`,
+ * keeping the rest of the file, and returns the file and whether it changed.
+ * Refuses a file that isn't a valid config, rather than overwrite it.
+ */
+export const recordRelay = (
+  relay: RelayPaths,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly file: string; readonly changed: boolean } => {
+  const file = configFile(env);
+  const { config, error } = readConfig(file);
+  if (error) throw new Error(`${file} ${error}; fix or remove it first`);
+  const changed = config.relay?.node !== relay.node || config.relay?.cli !== relay.cli;
+  if (changed) {
+    writeConfigFile(file, { ...(config as Json), relay: { node: relay.node, cli: relay.cli } });
+  }
+  return { file, changed };
 };

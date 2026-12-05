@@ -3,12 +3,16 @@
 // the package's dependencies and Node's modules (`node:*`), nothing from the
 // workspace. src/packed.ts is replaced with the package's version, which
 // `rotta --version` prints and which makes the built CLI refuse a push or
-// pull without --dir (src/environment.ts).
+// pull without --dir (src/environment.ts). src/bundledSkills.ts is replaced
+// with the checkout's skills, which `rotta setup generic` installs.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsdown";
 import cli from "./package.json" with { type: "json" };
+import { readSkills, skillsPath } from "./src/skills.ts";
 
 const packedModulePath = fileURLToPath(new URL("./src/packed.ts", import.meta.url));
+const skillsModulePath = fileURLToPath(new URL("./src/bundledSkills.ts", import.meta.url));
+const skillsDirectory = fileURLToPath(new URL(`../../${skillsPath.join("/")}`, import.meta.url));
 
 export default defineConfig({
   entry: { main: "src/main.ts" },
@@ -38,6 +42,13 @@ export default defineConfig({
       load: (id) =>
         id === packedModulePath
           ? `export const packedVersion = ${JSON.stringify(cli.version)};\n`
+          : undefined,
+    },
+    {
+      name: "rotta-bundled-skills",
+      load: (id) =>
+        id === skillsModulePath
+          ? `export const bundledSkills = () => ${JSON.stringify(readSkills(skillsDirectory))};\n`
           : undefined,
     },
   ],
