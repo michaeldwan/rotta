@@ -238,6 +238,37 @@ const procedurePrompts: ReadonlyArray<ProcedurePrompt> = [
   },
 ];
 
+const executePrompt = {
+  name: "execute",
+  description:
+    "Drive filed plans or tasks to done: claim ready work in dependency order, have each task built, close and commit it, then verify goals. Given plans stay open for your review.",
+  idsDescription: "The plan or task ids to execute. Separate several with commas.",
+} as const;
+
+/** A prompt as `prompts/list` lists it. */
+export interface ListedPrompt {
+  readonly name: string;
+  readonly description: string;
+  readonly arguments?: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly required: boolean;
+  }>;
+}
+
+/**
+ * The prompts every server lists, as `prompts/list` returns them. The local
+ * relay (`rotta mcp`) lists these when it can't reach a server.
+ */
+export const promptList: ReadonlyArray<ListedPrompt> = [
+  {
+    name: executePrompt.name,
+    description: executePrompt.description,
+    arguments: [{ name: "ids", description: executePrompt.idsDescription, required: true }],
+  },
+  ...procedurePrompts.map(({ name, description }) => ({ name, description })),
+];
+
 const promptFailure = (refusal: ToolRefusal) => new Error(refusal.message);
 
 /**
@@ -250,13 +281,10 @@ export const registerPrompts = Effect.gen(function* () {
   const render = (topic: string) =>
     renderTopicForClient(text, store, topic).pipe(Effect.mapError(promptFailure));
   yield* McpServer.registerPrompt({
-    name: "execute",
-    description:
-      "Drive filed plans or tasks to done: claim ready work in dependency order, have each task built, close and commit it, then verify goals. Given plans stay open for your review.",
+    name: executePrompt.name,
+    description: executePrompt.description,
     parameters: {
-      ids: Schema.String.annotate({
-        description: "The plan or task ids to execute. Separate several with commas.",
-      }),
+      ids: Schema.String.annotate({ description: executePrompt.idsDescription }),
     },
     // Claude Code splits a slash command's text on whitespace into positional
     // arguments, so a second id typed after a space never reaches the server;
@@ -322,6 +350,47 @@ const jsonSchemaOf = (schema: Schema.Constraint): JsonSchema.JsonSchema => {
   return Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions };
 };
 
+/** A tool as `tools/list` lists it: its name, title, description, schemas and hints. */
+const mcpToolOf = (tool: Tool.Any) =>
+  Effect.gen(function* () {
+    const annotations = tool.annotations;
+    const text = Context.get(annotations, TextResult);
+    const inputSchema = yield* Schema.decodeUnknownEffect(McpSchema.ToolJson)(
+      jsonSchemaOf(tool.parametersSchema),
+    ).pipe(Effect.orDie);
+    const title = Option.getOrUndefined(Context.getOption(annotations, Tool.Title));
+    return new McpSchema.Tool({
+      name: tool.name,
+      title,
+      description: Tool.getDescription(tool),
+      inputSchema,
+      outputSchema: text ? undefined : (jsonSchemaOf(tool.successSchema) as Schema.JsonObject),
+      annotations: {
+        title,
+        readOnlyHint: Context.get(annotations, Tool.Readonly),
+        destructiveHint: Context.get(annotations, Tool.Destructive),
+        idempotentHint: Context.get(annotations, Tool.Idempotent),
+        openWorldHint: Context.get(annotations, Tool.OpenWorld),
+      },
+    });
+  });
+
+/**
+ * A toolkit's tools as a server lists them in `tools/list`, encoded as JSON.
+ * The local relay (`rotta mcp`) lists these when it can't reach a server, so
+ * a session has its tools before it can.
+ */
+export const listTools = <Tools extends Record<string, Tool.Any>>(
+  toolkit: Toolkit.Toolkit<Tools>,
+): ReadonlyArray<Schema.JsonObject> =>
+  Effect.runSync(
+    Effect.forEach(Object.values(toolkit.tools) as ReadonlyArray<Tool.Any>, (tool) =>
+      Effect.flatMap(mcpToolOf(tool), (listed) =>
+        Schema.encodeUnknownEffect(McpSchema.Tool)(listed),
+      ),
+    ).pipe(Effect.orDie),
+  ) as ReadonlyArray<Schema.JsonObject>;
+
 /**
  * Registers a toolkit with the project's `McpServer`. `McpServer.registerToolkit`
  * isn't used because its results aren't the ones the model reads: a tool whose
@@ -347,9 +416,6 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
     for (const tool of Object.values(built.tools) as ReadonlyArray<Tool.Any>) {
       const annotations = tool.annotations;
       const text = Context.get(annotations, TextResult);
-      const inputSchema = yield* Schema.decodeUnknownEffect(McpSchema.ToolJson)(
-        jsonSchemaOf(tool.parametersSchema),
-      ).pipe(Effect.orDie);
       const encodeSuccess = Schema.encodeUnknownEffect(tool.successSchema) as (
         success: unknown,
         options: typeof encodeOptions,
@@ -359,26 +425,12 @@ export const registerToolkit = <Tools extends Record<string, Tool.Any>>(
         options: typeof encodeOptions,
       ) => Effect.Effect<unknown, Schema.SchemaError>;
       const isDeclaredFailure = Schema.is(tool.failureSchema);
-      const title = Option.getOrUndefined(Context.getOption(annotations, Tool.Title));
       const internal = (cause: Cause.Cause<unknown>) =>
         Effect.logError(`tool ${tool.name} failed`, cause).pipe(
           Effect.as(toolError({ code: "internal", message: messageOf(Cause.squash(cause)) })),
         );
       yield* server.addTool({
-        tool: new McpSchema.Tool({
-          name: tool.name,
-          title,
-          description: Tool.getDescription(tool),
-          inputSchema,
-          outputSchema: text ? undefined : (jsonSchemaOf(tool.successSchema) as Schema.JsonObject),
-          annotations: {
-            title,
-            readOnlyHint: Context.get(annotations, Tool.Readonly),
-            destructiveHint: Context.get(annotations, Tool.Destructive),
-            idempotentHint: Context.get(annotations, Tool.Idempotent),
-            openWorldHint: Context.get(annotations, Tool.OpenWorld),
-          },
-        }),
+        tool: yield* mcpToolOf(tool),
         annotations,
         handle: (payload) =>
           // The input is decoded here first, by the core, so a refusal can
