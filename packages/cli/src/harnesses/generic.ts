@@ -2,17 +2,10 @@
 // register anything itself, so it prints the stdio MCP entry to add to the
 // agent's configuration, and installs the skills into the directory the user
 // names with `--skills-dir`.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundledSkills } from "../bundledSkills.ts";
+import { readOrUndefined } from "../config.ts";
 import { readSkills, type Skill, skillsPath } from "../skills.ts";
 import type { AdapterContext, HarnessAdapter, StepResult } from "./adapter.ts";
 
@@ -28,14 +21,6 @@ const noDirectory: StepResult = {
   status: "skipped",
   detail:
     "no skills directory: pass --skills-dir <dir>, the directory your agent loads skills from, to install rotta-plan, rotta-execute and rotta-triage there",
-};
-
-const readOrUndefined = (file: string): string | undefined => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return undefined;
-  }
 };
 
 export const generic: HarnessAdapter = {

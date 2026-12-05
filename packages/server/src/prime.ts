@@ -60,6 +60,9 @@ const partials = (text: PrimeText["Service"]) => (name: string) =>
 const fill = (text: PrimeText["Service"], template: string, view: object): string =>
   writer.render(template, view, partials(text), renderOptions);
 
+/** The heading of the instructions' context block, which a relay replaces with its own. */
+export const contextHeading = "## Current context";
+
 /**
  * The instructions an MCP server carries: the header, then a context block
  * naming the project the request's `X-Rotta-Project` header chose, marked
@@ -70,7 +73,7 @@ export const renderInstructions = (
   text: PrimeText["Service"],
   context: { readonly project: string; readonly unknown?: boolean },
 ): string =>
-  `${fill(text, file(text, "header.md"), {})}\n## Current context\n\n` +
+  `${fill(text, file(text, "header.md"), {})}\n${contextHeading}\n\n` +
   `  project: ${context.project}${context.unknown === true ? " (unknown)" : ""}\n`;
 
 /**
@@ -78,7 +81,7 @@ export const renderInstructions = (
  * context block that says how to choose one.
  */
 export const renderNoProject = (text: PrimeText["Service"]): string =>
-  `${fill(text, file(text, "header.md"), {})}\n## Current context\n\n` +
+  `${fill(text, file(text, "header.md"), {})}\n${contextHeading}\n\n` +
   fill(text, file(text, "partials/no-project.md"), {});
 
 /** The request header a relay sends the hooks it resolved for the session in. */

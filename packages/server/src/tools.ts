@@ -12,6 +12,7 @@
 // the argument as the header, and a client that sends both must agree.
 import {
   Caller,
+  isObject,
   operations,
   projectNameError,
   refusalOf,
@@ -25,6 +26,7 @@ import {
   type ToolDefinition,
   type ToolName,
 } from "@rotta/core";
+import { sameProjectName } from "@rotta/core/projectName";
 import { Effect, Layer, Option, Schema } from "effect";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import { HttpServerRequest } from "effect/http";
@@ -138,10 +140,7 @@ const projectMismatch = (argument: string, header: string): ToolRefusal =>
 
 /** The `project` a call's input carries, if it carries a string. */
 const projectArgument = (input: unknown): string | undefined => {
-  const project =
-    typeof input === "object" && input !== null
-      ? (input as { readonly project?: unknown }).project
-      : undefined;
+  const project = isObject(input) ? input["project"] : undefined;
   return typeof project === "string" ? project : undefined;
 };
 
@@ -262,7 +261,7 @@ const layerUnservedHandlers = RottaToolkit.toLayer(
         const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
         const header = Option.isSome(request) ? (request.value.headers[projectHeader] ?? "") : "";
         if (header === "") return yield* Effect.fail(noProject(argument));
-        if (argument !== undefined && argument.toLowerCase() !== header.toLowerCase()) {
+        if (argument !== undefined && !sameProjectName(argument, header)) {
           return yield* Effect.fail(projectMismatch(argument, header));
         }
         const existing = yield* store.directory.listProjects.pipe(Effect.mapError(internal));
@@ -277,11 +276,15 @@ const layerUnservedHandlers = RottaToolkit.toLayer(
   }),
 );
 
+/** Registers the tools and prompts on an `McpServer`, the tools served by `handlers`. */
+const registrationsWith = <A, E, R>(handlers: Layer.Layer<A, E, R>) =>
+  Layer.mergeAll(
+    Layer.effectDiscard(registerToolkit(RottaToolkit)),
+    Layer.effectDiscard(registerPrompts),
+  ).pipe(Layer.provide(handlers));
+
 /** Registers the tools and prompts on a project's `McpServer`. */
-export const layerRegistrations = Layer.mergeAll(
-  Layer.effectDiscard(registerToolkit(RottaToolkit)),
-  Layer.effectDiscard(registerPrompts),
-).pipe(Layer.provide(layerHandlers));
+export const layerRegistrations = registrationsWith(layerHandlers);
 
 /** A project's MCP server over the project's database. */
 export const layerProjectServer = (project: string, version: string) =>
@@ -314,10 +317,7 @@ export const layerUnservedServer = (version: string) =>
             ? none
             : renderInstructions(text, { project: header, unknown: true });
         },
-        registrations: Layer.mergeAll(
-          Layer.effectDiscard(registerToolkit(RottaToolkit)),
-          Layer.effectDiscard(registerPrompts),
-        ).pipe(Layer.provide(layerUnservedHandlers)),
+        registrations: registrationsWith(layerUnservedHandlers),
       });
     }),
   );

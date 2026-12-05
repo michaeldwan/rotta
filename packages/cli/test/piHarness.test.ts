@@ -293,9 +293,11 @@ describe("the pi adapter", () => {
 
   it("reports a failed pi command, refuses a checkout without the extension, and leaves skills to the extension", async () => {
     const offline = fakeContext({ fail: "install" });
-    const failed = await pi.register(offline.context);
-    assert.strictEqual(failed.status, "failed");
-    assert.include(failed.detail, "npm is offline");
+    const failed = await pi.register(offline.context).then(
+      () => assert.fail("registered"),
+      (error: Error) => error.message,
+    );
+    assert.include(failed, "npm is offline");
     const empty = await tempDir("rotta-checkout-");
     assert.strictEqual((await pi.register(fakeContext({ from: empty }).context)).status, "failed");
     assert.strictEqual((await pi.installSkills(fakeContext().context)).status, "skipped");

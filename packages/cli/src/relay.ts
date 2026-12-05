@@ -48,11 +48,18 @@ import {
   ListToolsRequestSchema,
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
+import { isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
-import { listTools, promptList, RottaToolkit } from "@rotta/server";
+import { contextHeading, listTools, promptList, RottaToolkit } from "@rotta/server";
 import { hookValues } from "./config.ts";
 import { authorize, credentialsFile, loginFix, originOf } from "./credentials.ts";
-import { identify, readProcessTable, type Identity, type ProcessEntry } from "./identify.ts";
+import {
+  identify,
+  readProcessTable,
+  type Identity,
+  type ProcessEntry,
+  type ProjectSource,
+} from "./identify.ts";
 import { send, type UpstreamOutcome } from "./upstream.ts";
 import { version } from "./version.ts";
 
@@ -152,7 +159,7 @@ const describeFailure = (
   }
 };
 
-const sourceText: Record<string, string> = {
+const sourceText: Record<ProjectSource, string> = {
   ROTTA_PROJECT: "ROTTA_PROJECT",
   paths: "a `paths` rule in the rotta config file",
   "git config": "git config rotta.project",
@@ -168,10 +175,10 @@ export const contextBlock = (
   identity: Identity,
   state: { readonly unknown?: boolean; readonly problem?: Refused } = {},
 ): string => {
-  const lines = ["## Current context", ""];
+  const lines = [contextHeading, ""];
   const { project, url } = identity;
   if (project.value !== undefined) {
-    const from = sourceText[project.source] ?? project.source;
+    const from = sourceText[project.source];
     lines.push(
       state.unknown === true
         ? `  project: ${project.value} (from ${from}), which the server doesn't have. Calls without \`project\` are refused until the human names another (\`projects\` lists them) or wants this one created with \`create_project\`.`
@@ -215,7 +222,7 @@ export const sessionInstructions = (identity: Identity, discovered: Forwarded): 
       : discovered.refused;
     return `${offlineIntro}\n${contextBlock(identity, { problem })}`;
   }
-  const at = upstream.indexOf("\n## Current context");
+  const at = upstream.indexOf(`\n${contextHeading}`);
   const header = at === -1 ? upstream : upstream.slice(0, at);
   const unknown = at !== -1 && /^ {2}project: .*\(unknown\)\s*$/m.test(upstream.slice(at));
   return `${header.trimEnd()}\n\n${contextBlock(identity, { unknown })}`;
@@ -265,21 +272,21 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   const listed = (kind: "tools" | "prompts", from: string) => {
     listedFrom[kind] = from;
     if (from !== "bundled" || probe !== undefined) return;
+    // A probe can outlast the interval while a sign-in renewal waits for the
+    // lock, so a tick is skipped while the last one is still out.
+    let probing = false;
     probe = setInterval(() => {
+      if (probing) return;
+      probing = true;
       const identity = resolve();
-      void forward(
-        identity,
-        "tools/list",
-        {},
-        {
-          project: identity.project.value,
-          timeoutMs: listTimeoutMs,
-        },
-      )
+      void forward(identity, "tools/list", {}, { timeoutMs: listTimeoutMs })
         .then((answer) => {
           if (answer.ok || answer.answered === true) reached(identity.url.value);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          probing = false;
+        });
     }, options.probeMs ?? 30_000);
     // The probe doesn't keep the relay running once the harness is done with it.
     probe.unref?.();
@@ -296,10 +303,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   ): Promise<Record<string, unknown>> => {
     const identity = resolve();
     const answer = await within(
-      forward(identity, `${kind}/list`, params, {
-        project: identity.project.value,
-        timeoutMs: listTimeoutMs,
-      }).catch((): Forwarded => ({ ok: false, refused: { code: "server_error", message: "" } })),
+      forward(identity, `${kind}/list`, params, { timeoutMs: listTimeoutMs }).catch(
+        (): Forwarded => ({ ok: false, refused: { code: "server_error", message: "" } }),
+      ),
       listTimeoutMs,
       (): Forwarded => ({ ok: false, refused: { code: "server_unreachable", message: "" } }),
     );
@@ -322,6 +328,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     method: string,
     params: Record<string, unknown>,
     request: {
+      /** Default: the session directory's. */
       readonly project?: string | undefined;
       readonly meta?: Record<string, unknown> | undefined;
       readonly timeoutMs?: number | undefined;
@@ -368,7 +375,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
         url,
         method,
         params,
-        project: request.project,
+        project: request.project ?? identity.project.value,
         clientInfo: server?.getClientVersion(),
         meta: request.meta,
         actor: {
@@ -377,7 +384,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
           model: harness?.model,
         },
         hooks,
-        authorization: auth.kind === "bearer" ? auth.header : undefined,
+        authorization: auth.kind === "bearer" ? `Bearer ${auth.token}` : undefined,
         timeoutMs: request.timeoutMs,
         fetchFn,
       });
@@ -416,21 +423,15 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   // flight carries on and saves its token.
   const discoverTimeoutMs = options.discoverTimeoutMs ?? 2 * listTimeoutMs;
   const discovered: Forwarded = await within(
-    forward(
-      started,
-      "server/discover",
-      {},
-      {
-        project: started.project.value,
-        timeoutMs: listTimeoutMs,
-      },
-    ).catch((error): Forwarded => ({
-      ok: false,
-      refused: {
-        code: "server_unreachable",
-        message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
-      },
-    })),
+    forward(started, "server/discover", {}, { timeoutMs: listTimeoutMs }).catch(
+      (error): Forwarded => ({
+        ok: false,
+        refused: {
+          code: "server_unreachable",
+          message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
+        },
+      }),
+    ),
     discoverTimeoutMs,
     (): Forwarded => ({
       ok: false,
@@ -474,9 +475,8 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       if (problem !== undefined)
         return toolError({ code: "validation", message: problem, path: "project" });
     }
-    const project = typeof named === "string" ? named : identity.project.value;
     const forwarded = await forward(identity, "tools/call", paramsOf(request.params), {
-      project,
+      project: typeof named === "string" ? named : undefined,
       meta: metaOf(request.params),
     });
     // An answer, even an error such as an unknown tool, shows which server the calls reach.
@@ -488,7 +488,6 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
     const identity = resolve();
     const forwarded = await forward(identity, "prompts/get", paramsOf(request.params), {
-      project: identity.project.value,
       meta: metaOf(request.params),
     });
     if (forwarded.ok || forwarded.answered === true) reached(identity.url.value);
@@ -514,8 +513,8 @@ const withDirectoryFix = (result: CallToolResult, identity: Identity): CallToolR
   } catch {
     return result;
   }
-  if (typeof refusal !== "object" || refusal === null) return result;
-  const { code, fix: serverFix } = refusal as { code?: unknown; fix?: unknown };
+  if (!isObject(refusal)) return result;
+  const { code, fix: serverFix } = refusal;
   if (code !== "no_project") return result;
   const { missing, fix } = identity.project;
   const directory = `The session's directory has none (${missing}); to set one for it, ${fix}.`;

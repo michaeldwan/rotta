@@ -267,7 +267,7 @@ describe("browser sign-in", () => {
     await saveSignIn(`${origin}/mcp`, signedIn, home.env);
     expect(await authorize(`${origin}/mcp`, { env: home.env })).toEqual({
       kind: "bearer",
-      header: "Bearer opaque-import-token",
+
       token: "opaque-import-token",
     });
   });

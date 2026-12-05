@@ -9,18 +9,11 @@
 // harness's session and model variables and its process detection, which the
 // relay reads.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { isObject } from "@rotta/core";
 import type { RelayPaths } from "../config.ts";
 
-/**
- * Where an adapter installs its harness's integration from:
- *
- * - `published`: the released integrations, from the GitHub marketplace
- *   (Claude Code, Codex) or npm (pi), and the skills built into the CLI;
- * - `checkout`: a rotta checkout's `harness/` directory, as `mise run
- *   dogfood` does, or to try a branch's integrations in a scratch home.
- */
 /** The GitHub repository whose root marketplace files publish the Claude Code and Codex plugins. */
 export const publishedRepository = "michaeldwan/rotta";
 
@@ -30,6 +23,14 @@ export const isPublishedRepositoryUrl = (url: string): boolean =>
     `github\\.com[:/]${publishedRepository.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\.git)?/?$`,
   ).test(url);
 
+/**
+ * Where an adapter installs its harness's integration from:
+ *
+ * - `published`: the released integrations, from the GitHub marketplace
+ *   (Claude Code, Codex) or npm (pi), and the skills built into the CLI;
+ * - `checkout`: a rotta checkout's `harness/` directory, as `mise run
+ *   dogfood` does, or to try a branch's integrations in a scratch home.
+ */
 export type IntegrationSource =
   | { readonly kind: "published" }
   | {
@@ -210,6 +211,74 @@ export const describeFailure = (
   const ended = result.status === null ? "was killed" : `exited ${result.status}`;
   return `${command} ${ended}${output ? `: ${output}` : ""}`;
 };
+
+/** A `detect` that finds the harness's `program` on PATH. */
+export const detectProgram =
+  (program: string): HarnessAdapter["detect"] =>
+  (context) => {
+    const found = context.which(program);
+    return found === undefined
+      ? { installed: false, reason: `no ${program} on PATH` }
+      : { installed: true, detail: found };
+  };
+
+/** Runs `program` from PATH with `args`, throwing with its output unless it exits 0. */
+export const runOrThrow = (
+  context: AdapterContext,
+  program: string,
+  args: ReadonlyArray<string>,
+  options?: RunOptions,
+): CommandResult => {
+  const found = context.which(program);
+  if (found === undefined) throw new Error(`no ${program} on PATH`);
+  const result = context.run(found, args, options);
+  if (result.status !== 0) throw new Error(describeFailure(program, args, result));
+  return result;
+};
+
+/**
+ * The listing a `<program> ... --json` command prints: its output, or the
+ * array at `field` in it, checked to be objects with a string `key`.
+ */
+export const jsonListing = <T>(
+  context: AdapterContext,
+  program: string,
+  args: ReadonlyArray<string>,
+  key: string,
+  field?: string,
+): ReadonlyArray<T> => {
+  const { stdout } = runOrThrow(context, program, args);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    parsed = undefined;
+  }
+  const items = field === undefined ? parsed : isObject(parsed) ? parsed[field] : undefined;
+  if (
+    !Array.isArray(items) ||
+    !items.every((item) => isObject(item) && typeof item[key] === "string")
+  ) {
+    throw new Error(
+      `${program} ${args.join(" ")} printed a listing rotta can't read: ${stdout.trim()}`,
+    );
+  }
+  return items as ReadonlyArray<T>;
+};
+
+/** The `name` in the package.json at `dir`, or undefined. */
+export const packageName = (dir: string | undefined): unknown => {
+  if (dir === undefined) return undefined;
+  try {
+    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The marketplace the Claude Code and Codex plugins are published in, and the plugin's id in it. */
+export const marketplace = "rotta";
+export const plugin = "rotta@rotta";
 
 /** The source `plugin marketplace add` takes for `source`. */
 export const marketplaceSource = (source: IntegrationSource): string =>

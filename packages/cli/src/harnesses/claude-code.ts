@@ -10,18 +10,20 @@ import { isObject } from "@rotta/core";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
-  describeFailure,
+  detectProgram,
   type HarnessAdapter,
   type IntegrationSource,
   isPublishedRepositoryUrl,
+  jsonListing,
+  marketplace,
   marketplaceSource,
-  type StepResult,
+  plugin,
   publishedRepository,
+  runOrThrow,
+  type StepResult,
 } from "./adapter.ts";
 
 const name = "claude-code";
-const marketplace = "rotta";
-const plugin = "rotta@rotta";
 
 /** A marketplace as `claude plugin marketplace list --json` lists it. */
 interface Marketplace {
@@ -40,45 +42,15 @@ interface Plugin {
   readonly version?: string;
 }
 
-/** Runs `claude` with `args`, throwing with its output unless it exits 0. */
-const claude = (context: AdapterContext, args: ReadonlyArray<string>): string => {
-  const program = context.which("claude");
-  if (program === undefined) throw new Error("no claude on PATH");
-  const result = context.run(program, args);
-  if (result.status !== 0) throw new Error(describeFailure("claude", args, result));
-  return result.stdout;
-};
-
-/** A `claude ... list --json` listing, checked to be an array of objects with a string `key`. */
-const listing = <T>(
-  context: AdapterContext,
-  args: ReadonlyArray<string>,
-  key: string,
-): ReadonlyArray<T> => {
-  const stdout = claude(context, args);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    parsed = undefined;
-  }
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every((item) => isObject(item) && typeof item[key] === "string")
-  ) {
-    throw new Error(
-      `claude ${args.join(" ")} printed a listing rotta can't read: ${stdout.trim()}`,
-    );
-  }
-  return parsed as ReadonlyArray<T>;
-};
+const claude = (context: AdapterContext, args: ReadonlyArray<string>): string =>
+  runOrThrow(context, "claude", args).stdout;
 
 const marketplaces = (context: AdapterContext) =>
-  listing<Marketplace>(context, ["plugin", "marketplace", "list", "--json"], "name");
+  jsonListing<Marketplace>(context, "claude", ["plugin", "marketplace", "list", "--json"], "name");
 
 /** The rotta plugin installed for the user, or undefined. */
 const installedPlugin = (context: AdapterContext): Plugin | undefined =>
-  listing<Plugin>(context, ["plugin", "list", "--json"], "id").find(
+  jsonListing<Plugin>(context, "claude", ["plugin", "list", "--json"], "id").find(
     (entry) => entry.id === plugin && entry.scope === "user",
   );
 
@@ -157,12 +129,7 @@ const install = async (context: AdapterContext): Promise<StepResult> => {
 export const claudeCode: HarnessAdapter = {
   name,
   title: "Claude Code",
-  detect: (context) => {
-    const program = context.which("claude");
-    return program === undefined
-      ? { installed: false, reason: "no claude on PATH" }
-      : { installed: true, detail: program };
-  },
+  detect: detectProgram("claude"),
   register: install,
   installSkills: async () => ({
     status: "skipped",

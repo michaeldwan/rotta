@@ -9,7 +9,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
-import { type ConfigKey, editConfig, hookNames, urlError } from "./config.ts";
+import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
 import { runRelay } from "./relay.ts";
@@ -26,7 +26,10 @@ const dirFlag = Flag.String("dir").pipe(
 );
 
 /** A config file `rotta config` refused to change, or a sign-in `rotta login` couldn't make. */
-class ConfigError extends Data.TaggedError("ConfigError")<{ readonly message: string }> {}
+/** A config, sign-in or setup failure, reported as its message alone. */
+class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
+
+const cliError = (error: unknown) => new CliError({ message: (error as Error).message });
 
 /** Prints each value as one line of JSON on stdout. */
 const printLines = (values: ReadonlyArray<unknown>) =>
@@ -184,14 +187,10 @@ const harnessFlag = Flag.String("harness").pipe(
 );
 
 /** Sets or removes one value in the config file and prints where. */
-const changeConfig = (
-  key: ConfigKey,
-  value: string | undefined,
-  scope: { readonly path?: string | undefined; readonly harness?: string | undefined },
-) =>
+const changeConfig = (key: ConfigKey, value: string | undefined, scope: ConfigScope) =>
   Effect.try({
     try: () => editConfig(key, value, scope),
-    catch: (error) => new ConfigError({ message: (error as Error).message }),
+    catch: cliError,
   }).pipe(
     Effect.flatMap(({ file, at, value: stored, changed }) =>
       printLines([{ file, at, ...(stored !== undefined ? { value: stored } : {}), changed }]),
@@ -304,11 +303,11 @@ const serverUrl = (given: Option.Option<string>) =>
       const problem = urlError(url);
       return problem === undefined
         ? Effect.succeed(url)
-        : Effect.fail(new ConfigError({ message: problem }));
+        : Effect.fail(new CliError({ message: problem }));
     }
     const { url } = identify({ processes: () => undefined });
     if (url.value !== undefined) return Effect.succeed(url.value);
-    return Effect.fail(new ConfigError({ message: `${url.missing}; ${url.fix}, or pass the URL` }));
+    return Effect.fail(new CliError({ message: `${url.missing}; ${url.fix}, or pass the URL` }));
   });
 
 const urlArgument = Argument.String("url").pipe(
@@ -332,11 +331,11 @@ const loginCommand = Command.make("login", { url: urlArgument }, ({ url: given }
         const { signIn } = await import("./signIn.ts");
         return signIn(server, { refresh: true });
       },
-      catch: (error) => new ConfigError({ message: `sign-in failed: ${(error as Error).message}` }),
+      catch: (error) => new CliError({ message: `sign-in failed: ${(error as Error).message}` }),
     });
     const file = yield* Effect.tryPromise({
       try: () => saveSignIn(url, signedIn),
-      catch: (error) => new ConfigError({ message: (error as Error).message }),
+      catch: cliError,
     });
     const { expires_in, refresh_token } = signedIn.tokens;
     yield* printLines([
@@ -362,7 +361,7 @@ const logoutCommand = Command.make("logout", { url: urlArgument }, ({ url: given
     const url = yield* serverUrl(given);
     const removed = yield* Effect.tryPromise({
       try: () => removeSignIn(url),
-      catch: (error) => new ConfigError({ message: (error as Error).message }),
+      catch: cliError,
     });
     yield* printLines([{ server: originOf(url), removed }]);
   }),
@@ -434,7 +433,7 @@ const setupCommand = Command.make(
           remove,
           paths: runningPaths(),
         }),
-      catch: (error) => new ConfigError({ message: (error as Error).message }),
+      catch: cliError,
     }).pipe(
       Effect.flatMap((report) =>
         Effect.sync(() => {
@@ -478,7 +477,7 @@ const report = (cause: Cause.Cause<unknown>) => {
     Predicate.isTagged(error, "NameTakenError") ||
     Predicate.isTagged(error, "ProjectNotFoundError") ||
     Predicate.isTagged(error, "AliasNotFoundError") ||
-    Predicate.isTagged(error, "ConfigError");
+    Predicate.isTagged(error, "CliError");
   process.stderr.write(
     `rotta: ${expected ? (error as unknown as Error).message : Cause.pretty(cause)}\n`,
   );

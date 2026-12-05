@@ -13,45 +13,27 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { isObject } from "@rotta/core";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
-  describeFailure,
+  detectProgram,
   type HarnessAdapter,
   type IntegrationSource,
   isPublishedRepositoryUrl,
+  jsonListing,
+  marketplace,
   marketplaceSource,
+  plugin,
   type RelayCommand,
+  runOrThrow,
   type StepResult,
 } from "./adapter.ts";
 
 const name = "codex";
 const server = "rotta";
-const marketplace = "rotta";
-const plugin = "rotta@rotta";
 
-/** Runs `codex` with `args`, throwing with its output unless it exits 0. */
-const codex = (context: AdapterContext, args: ReadonlyArray<string>): string => {
-  const program = context.which("codex");
-  if (program === undefined) throw new Error("no codex on PATH");
-  const result = context.run(program, args);
-  if (result.status !== 0) throw new Error(describeFailure("codex", args, result));
-  return result.stdout;
-};
-
-/** `codex ... --json` output, parsed, or an error naming the command. */
-const json = (context: AdapterContext, args: ReadonlyArray<string>): unknown => {
-  const stdout = codex(context, args);
-  try {
-    return JSON.parse(stdout);
-  } catch {
-    throw new Error(`codex ${args.join(" ")} printed output rotta can't read: ${stdout.trim()}`);
-  }
-};
-
-const unreadable = (args: ReadonlyArray<string>, value: unknown) =>
-  new Error(`codex ${args.join(" ")} printed a listing rotta can't read: ${JSON.stringify(value)}`);
+const codex = (context: AdapterContext, args: ReadonlyArray<string>): string =>
+  runOrThrow(context, "codex", args).stdout;
 
 // ---------------------------------------------------------------------------
 // The MCP server
@@ -70,17 +52,10 @@ interface McpServer {
 }
 
 /** The `rotta` server in Codex's config, or undefined. */
-const rottaServer = (context: AdapterContext): McpServer | undefined => {
-  const args = ["mcp", "list", "--json"];
-  const listed = json(context, args);
-  if (
-    !Array.isArray(listed) ||
-    !listed.every((item) => isObject(item) && typeof item["name"] === "string")
-  ) {
-    throw unreadable(args, listed);
-  }
-  return (listed as ReadonlyArray<McpServer>).find((entry) => entry.name === server);
-};
+const rottaServer = (context: AdapterContext): McpServer | undefined =>
+  jsonListing<McpServer>(context, "codex", ["mcp", "list", "--json"], "name").find(
+    (entry) => entry.name === server,
+  );
 
 const sameEnv = (
   a: Readonly<Record<string, string>> | null | undefined,
@@ -148,18 +123,14 @@ interface Marketplace {
   readonly marketplaceSource?: { readonly sourceType?: string; readonly source?: string };
 }
 
-const marketplaces = (context: AdapterContext): ReadonlyArray<Marketplace> => {
-  const args = ["plugin", "marketplace", "list", "--json"];
-  const listed = json(context, args);
-  const items = isObject(listed) ? listed["marketplaces"] : undefined;
-  if (
-    !Array.isArray(items) ||
-    !items.every((item) => isObject(item) && typeof item["name"] === "string")
-  ) {
-    throw unreadable(args, listed);
-  }
-  return items as ReadonlyArray<Marketplace>;
-};
+const marketplaces = (context: AdapterContext): ReadonlyArray<Marketplace> =>
+  jsonListing<Marketplace>(
+    context,
+    "codex",
+    ["plugin", "marketplace", "list", "--json"],
+    "name",
+    "marketplaces",
+  );
 
 /** A plugin as `codex plugin list --json` lists it under `installed`. */
 interface Plugin {
@@ -169,18 +140,10 @@ interface Plugin {
 }
 
 /** The rotta plugin Codex has installed, or undefined. */
-const installedPlugin = (context: AdapterContext): Plugin | undefined => {
-  const args = ["plugin", "list", "--json"];
-  const listed = json(context, args);
-  const items = isObject(listed) ? listed["installed"] : undefined;
-  if (
-    !Array.isArray(items) ||
-    !items.every((item) => isObject(item) && typeof item["pluginId"] === "string")
-  ) {
-    throw unreadable(args, listed);
-  }
-  return (items as ReadonlyArray<Plugin>).find((entry) => entry.pluginId === plugin);
-};
+const installedPlugin = (context: AdapterContext): Plugin | undefined =>
+  jsonListing<Plugin>(context, "codex", ["plugin", "list", "--json"], "pluginId", "installed").find(
+    (entry) => entry.pluginId === plugin,
+  );
 
 /** Whether the listed marketplace is the one `source` names. */
 const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
@@ -309,12 +272,7 @@ const remove = async (context: AdapterContext): Promise<StepResult> => {
 export const codexAdapter: HarnessAdapter = {
   name,
   title: "Codex",
-  detect: (context) => {
-    const program = context.which("codex");
-    return program === undefined
-      ? { installed: false, reason: "no codex on PATH" }
-      : { installed: true, detail: program };
-  },
+  detect: detectProgram("codex"),
   register,
   installSkills,
   remove,

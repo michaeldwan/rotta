@@ -5,16 +5,15 @@
 // is installing that extension as a pi package: from npm, or with `--from`,
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the
 // extension is removed, so a session loads only the one asked for.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { real } from "../config.ts";
 import {
-  isPublishedRepositoryUrl,
   type AdapterContext,
-  type CommandResult,
-  describeFailure,
+  detectProgram,
   type HarnessAdapter,
-  type StepResult,
+  isPublishedRepositoryUrl,
+  packageName,
+  runOrThrow,
 } from "./adapter.ts";
 
 const name = "pi";
@@ -49,16 +48,6 @@ export const parsePiList = (output: string): ReadonlyArray<PiPackage> => {
     else if (indent <= 2) packages.push({ source: line.trim().replace(/ \(filtered\)$/, "") });
   }
   return packages;
-};
-
-/** The `name` in the package.json at `dir`, or undefined. */
-const packageName = (dir: string | undefined): unknown => {
-  if (dir === undefined) return undefined;
-  try {
-    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name;
-  } catch {
-    return undefined;
-  }
 };
 
 const isNpmRotta = (source: string) => source === npmSource || source.startsWith(`${npmSource}@`);
@@ -102,67 +91,38 @@ const reload = "start a new pi session or run /reload to load it";
  */
 const outsideProjects = { cwd: "/" };
 
-/** pi's absolute path, or a failed step. */
-const piProgram = (context: AdapterContext): string | StepResult =>
-  context.which("pi") ?? {
-    status: "failed",
-    detail: "no executable pi on PATH",
-  };
+const piCommand = (context: AdapterContext, args: ReadonlyArray<string>) =>
+  runOrThrow(context, "pi", args, outsideProjects);
 
-/** The rotta copies pi has installed, or a failed step. */
-const installedCopies = (
-  context: AdapterContext,
-  pi: string,
-): ReadonlyArray<PiPackage> | StepResult => {
-  const listed = context.run(pi, ["list"], outsideProjects);
-  if (listed.status !== 0)
-    return { status: "failed", detail: describeFailure(pi, ["list"], listed) };
-  return parsePiList(listed.stdout).filter(isRotta);
-};
+/** The rotta copies pi has installed. */
+const installedCopies = (context: AdapterContext): ReadonlyArray<PiPackage> =>
+  parsePiList(piCommand(context, ["list"]).stdout).filter(isRotta);
 
-/** Removes each copy, returning the removed sources or the first failure. */
+/** Removes each copy, returning what `pi remove` was given for each. */
 const removeCopies = (
   context: AdapterContext,
-  pi: string,
   copies: ReadonlyArray<PiPackage>,
-): ReadonlyArray<string> | StepResult => {
-  const removed: Array<string> = [];
-  for (const copy of copies) {
-    const args = ["remove", removeArgument(copy)];
-    const result: CommandResult = context.run(pi, args, outsideProjects);
-    if (result.status !== 0) return { status: "failed", detail: describeFailure(pi, args, result) };
-    removed.push(removeArgument(copy));
-  }
-  return removed;
-};
-
-const isStep = (value: unknown): value is StepResult =>
-  typeof value === "object" && value !== null && "status" in value;
+): ReadonlyArray<string> =>
+  copies.map((copy) => {
+    const argument = removeArgument(copy);
+    piCommand(context, ["remove", argument]);
+    return argument;
+  });
 
 export const pi: HarnessAdapter = {
   name,
   title: "pi",
-  detect: (context) => {
-    const program = context.which("pi");
-    return program === undefined
-      ? { installed: false, reason: "no executable pi on PATH" }
-      : { installed: true, detail: program };
-  },
+  detect: detectProgram("pi"),
   register: async (context) => {
-    const program = piProgram(context);
-    if (isStep(program)) return program;
     const source = wantedSource(context);
     if (context.source.kind === "checkout" && packageName(source) !== piPackage) {
       return { status: "failed", detail: `${source} isn't the rotta extension for pi` };
     }
-    const copies = installedCopies(context, program);
-    if (isStep(copies)) return copies;
+    const copies = installedCopies(context);
     const removed = removeCopies(
       context,
-      program,
       copies.filter((copy) => !isWanted(context, copy)),
     );
-    if (isStep(removed)) return removed;
     const replaced = removed.length > 0 ? `; removed ${removed.join(", ")}` : "";
 
     if (copies.some((copy) => isWanted(context, copy))) {
@@ -172,22 +132,14 @@ export const pi: HarnessAdapter = {
           detail: `the extension is installed from ${source}, which pi loads in place${replaced}`,
         };
       }
-      const args = ["update", npmSource];
-      const updated = context.run(program, args, outsideProjects);
-      if (updated.status !== 0) {
-        return { status: "failed", detail: describeFailure(program, args, updated) };
-      }
+      const updated = piCommand(context, ["update", npmSource]);
       const current = /already up to date/i.test(`${updated.stdout}\n${updated.stderr}`);
       return current && removed.length === 0
         ? { status: "unchanged", detail: `${npmSource} is up to date` }
         : { status: "changed", detail: `updated ${npmSource}${replaced}; ${reload}` };
     }
 
-    const args = ["install", source];
-    const installed = context.run(program, args, outsideProjects);
-    if (installed.status !== 0) {
-      return { status: "failed", detail: describeFailure(program, args, installed) };
-    }
+    piCommand(context, ["install", source]);
     return { status: "changed", detail: `installed ${source}${replaced}; ${reload}` };
   },
   installSkills: async () => ({
@@ -196,12 +148,7 @@ export const pi: HarnessAdapter = {
       "the rotta extension adds the rotta-plan, rotta-execute and rotta-triage skills and their /rotta-* commands",
   }),
   remove: async (context) => {
-    const program = piProgram(context);
-    if (isStep(program)) return program;
-    const copies = installedCopies(context, program);
-    if (isStep(copies)) return copies;
-    const removed = removeCopies(context, program, copies);
-    if (isStep(removed)) return removed;
+    const removed = removeCopies(context, installedCopies(context));
     return removed.length > 0
       ? { status: "changed", detail: `removed ${removed.join(", ")}` }
       : { status: "unchanged", detail: "pi has no rotta extension installed" };

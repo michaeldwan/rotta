@@ -22,6 +22,7 @@ export {
   UnknownProjectRefusal,
 } from "./mcp.ts";
 export {
+  contextHeading,
   harnessFor,
   harnesses,
   hooksHeader,

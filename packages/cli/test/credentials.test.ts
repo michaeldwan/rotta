@@ -205,7 +205,7 @@ describe("authorize", () => {
     await writeCredentials(s, { [server]: stand.signIn(Date.now() + hour) });
     assert.deepStrictEqual(await authorize(url, { env: s.env }), {
       kind: "bearer",
-      header: "Bearer a0",
+
       token: "a0",
     });
     // An expiry the server didn't give is taken as unexpired.
@@ -221,7 +221,7 @@ describe("authorize", () => {
     await writeCredentials(s, { [server]: stand.signIn(Date.now() + 10_000) });
     assert.deepStrictEqual(await authorize(url, { env: s.env }), {
       kind: "bearer",
-      header: "Bearer a1",
+
       token: "a1",
     });
     const entry = (await readCredentials(s)).servers[server]!;
@@ -231,7 +231,7 @@ describe("authorize", () => {
     // A token the server refused is refreshed though it hasn't expired.
     assert.strictEqual((await authorize(url, { env: s.env })).kind, "bearer");
     const refused = await authorize(url, { env: s.env, stale: "a1" });
-    assert.deepStrictEqual(refused, { kind: "bearer", header: "Bearer a2", token: "a2" });
+    assert.deepStrictEqual(refused, { kind: "bearer", token: "a2" });
     assert.deepStrictEqual(stand.refreshes, ["r0", "r1"]);
   });
 
@@ -250,7 +250,7 @@ describe("authorize", () => {
       );
     }) as typeof fetch;
     const result = await authorize(url, { env: s.env, fetchFn });
-    assert.deepStrictEqual(result, { kind: "bearer", header: "Bearer a1", token: "a1" });
+    assert.deepStrictEqual(result, { kind: "bearer", token: "a1" });
   });
 
   it("is signed out when the server refuses the refresh token, keeping the entry", async () => {
@@ -340,7 +340,7 @@ describe("authorize", () => {
     assert.deepStrictEqual(codes, [0, 0, 0], relays.map((relay) => relay.stderr()).join("\n"));
     for (const relay of relays) {
       const result = JSON.parse(relay.stdout().split("\n")[1]!);
-      assert.deepStrictEqual(result, { kind: "bearer", header: "Bearer a1", token: "a1" });
+      assert.deepStrictEqual(result, { kind: "bearer", token: "a1" });
     }
     assert.deepStrictEqual(stand.refreshes, ["r0"]);
     assert.strictEqual(storedSignIn(url, s.env)?.refresh_token, "r1");

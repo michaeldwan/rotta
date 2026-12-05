@@ -27,17 +27,9 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { configFile } from "./config.ts";
+import { configFile, writeFileAtomic } from "./config.ts";
 import type { SignedIn } from "./signIn.ts";
 
 /** One server's stored sign-in. */
@@ -91,19 +83,8 @@ const read = (file: string): { readonly content: CredentialsFile; readonly error
   return { content: { servers: {} }, error: `${file} isn't a credentials file` };
 };
 
-const write = (file: string, content: CredentialsFile): void => {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const partial = `${file}.${process.pid}.tmp`;
-  try {
-    writeFileSync(partial, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
-    // `mode` applies only to a file writeFileSync creates; a leftover keeps its own.
-    chmodSync(partial, 0o600);
-    renameSync(partial, file);
-  } catch (error) {
-    rmSync(partial, { force: true });
-    throw error;
-  }
-};
+const write = (file: string, content: CredentialsFile): void =>
+  writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`, 0o600);
 
 /** How long a lock may be held before another process takes it over. */
 const lockStaleMs = 60_000;
@@ -289,8 +270,7 @@ export type Authorization =
   | { readonly kind: "none" }
   | {
       readonly kind: "bearer";
-      /** The `authorization` header's value. */
-      readonly header: string;
+      /** The access token, sent as `authorization: Bearer <token>`. */
       readonly token: string;
       /** Set when the token was renewed but couldn't be saved. */
       readonly warning?: string;
@@ -339,7 +319,6 @@ export const authorize = async (
     (entry.expires_at === undefined || entry.expires_at - expiryMarginMs > now());
   const bearer = (entry: StoredSignIn): Authorization => ({
     kind: "bearer",
-    header: `Bearer ${entry.access_token}`,
     token: entry.access_token,
   });
   // What a sign-in that isn't usable as it is comes to, before refreshing.

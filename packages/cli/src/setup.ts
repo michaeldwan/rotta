@@ -5,7 +5,7 @@
 // and runs each harness's adapter (harnesses/). Running it again changes only
 // what's out of date.
 import { isLoopbackHost } from "@rotta/server";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   configFile,
@@ -24,6 +24,7 @@ import {
   findOnPath,
   type HarnessAdapter,
   type IntegrationSource,
+  packageName,
   relayCommand,
   type RunCommand,
   runWith,
@@ -116,12 +117,7 @@ export const mcpUrl = (url: string): string => {
 /** A rotta checkout's root, checked: the root of a repository with the CLI package and `harness/`. */
 export const checkoutSource = (dir: string): IntegrationSource => {
   const root = real(resolve(dir));
-  let name: unknown;
-  try {
-    name = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).name;
-  } catch {
-    name = undefined;
-  }
+  const name = packageName(join(root, "packages", "cli"));
   const harness = join(root, "harness");
   if (name !== "rotta" || !existsSync(harness) || !statSync(harness).isDirectory()) {
     throw new SetupError(
@@ -233,7 +229,7 @@ const ensureSignIn = async (
       url,
       method: "server/discover",
       params: {},
-      authorization: authorization.header,
+      authorization: `Bearer ${authorization.token}`,
       timeoutMs: 10_000,
       fetchFn,
     });

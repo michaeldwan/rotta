@@ -7,6 +7,7 @@
 //
 // The MCP SDK this package uses (1.x) speaks only the 2025 revisions as a
 // client. A stateless request is one POST, so it's written out here.
+import { isObject } from "@rotta/core";
 import { actorHeaders, hooksHeader, projectHeader } from "@rotta/server";
 
 export const protocolVersion = "2026-07-28";
@@ -187,8 +188,8 @@ export const send = async (request: UpstreamRequest): Promise<UpstreamOutcome> =
   }
   const result: unknown = envelope?.result;
   // A JSON-RPC result is an object; anything else isn't an MCP server's answer.
-  if (!response.ok || typeof result !== "object" || result === null || Array.isArray(result)) {
+  if (!response.ok || !isObject(result)) {
     return { kind: "http-error", status: response.status, body: text.slice(0, 2000) };
   }
-  return { kind: "result", result: result as Record<string, unknown> };
+  return { kind: "result", result };
 };

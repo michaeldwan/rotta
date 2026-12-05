@@ -20,7 +20,15 @@
 // by whole path segments; where several apply, the longest wins, for each key
 // on its own. `rotta config set` and `rotta config unset` edit the file,
 // keeping keys they don't know.
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type Hooks as CoreHooks, isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
@@ -417,18 +425,35 @@ export const editConfig = (
   return { file, at, value, changed };
 };
 
-/** Replaces the config file whole, by a rename, so a reader never sees half of it. */
-const writeConfigFile = (file: string, config: Json): void => {
+/**
+ * Replaces `file` whole, by a rename, so a reader never sees half of it,
+ * making its directory (mode 0700) when missing. With `mode`, the file gets it.
+ */
+export const writeFileAtomic = (file: string, text: string, mode?: number): void => {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const partial = `${file}.${process.pid}.tmp`;
   try {
-    writeFileSync(partial, `${JSON.stringify(config, null, 2)}\n`);
+    writeFileSync(partial, text, mode === undefined ? undefined : { mode });
+    // `mode` applies only to a file writeFileSync creates; a leftover keeps its own.
+    if (mode !== undefined) chmodSync(partial, mode);
     renameSync(partial, file);
   } catch (error) {
     rmSync(partial, { force: true });
     throw error;
   }
 };
+
+/** A file's text, or undefined when it can't be read. */
+export const readOrUndefined = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+const writeConfigFile = (file: string, config: Json): void =>
+  writeFileAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
 
 /**
  * `relay` next to the config file: the recorded Node and CLI paths again, as
@@ -468,16 +493,7 @@ export const recordRelay = (
   }
   const launcherFile = relayFile(env);
   const text = relayFileText(relay);
-  let current: string | undefined;
-  try {
-    current = readFileSync(launcherFile, "utf8");
-  } catch {
-    current = undefined;
-  }
-  if (current !== text) {
-    const partial = `${launcherFile}.${process.pid}.tmp`;
-    writeFileSync(partial, text);
-    renameSync(partial, launcherFile);
-  }
+  const current = readOrUndefined(launcherFile);
+  if (current !== text) writeFileAtomic(launcherFile, text);
   return { file, changed: !inConfig || current !== text };
 };
