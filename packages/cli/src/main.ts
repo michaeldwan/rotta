@@ -3,7 +3,8 @@
 // rotta Worker with push and pull; says which server, project and hooks a
 // directory uses with identify, and edits the config file that decides them
 // with config; signs in to a server for the relay with login and logout; and
-// runs the relay a harness starts in each session with mcp.
+// runs the relay a harness starts in each session with mcp; and connects this
+// machine's harnesses to a server, once, with setup.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
@@ -12,6 +13,7 @@ import { type ConfigKey, editConfig, hookNames } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
 import { runRelay } from "./relay.ts";
+import { runningPaths, runSetup } from "./setup.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
@@ -42,6 +44,9 @@ const serverArgument = Argument.String("server").pipe(
     "The hosted server's URL, such as https://rotta.example.com; only its origin is used. https, or http on loopback for a Worker under cf dev.",
   ),
 );
+
+/** The exit code of a command that ran to the end: 1 for a setup whose sign-in or a step failed. */
+let successExit = 0;
 
 /**
  * A push or pull that SIGINT or SIGTERM interrupts didn't finish, so the
@@ -385,6 +390,66 @@ const mcpCommand = Command.make(
   ),
 );
 
+const setupCommand = Command.make(
+  "setup",
+  {
+    url: Flag.String("url").pipe(
+      Flag.withDescription(
+        "The rotta server's MCP URL, such as https://rotta.example.com/mcp (a URL with no path gets /mcp), saved as the config file's url. Default: the URL already configured.",
+      ),
+      Flag.optional,
+    ),
+    from: Flag.String("from").pipe(
+      Flag.withDescription(
+        "Install the integrations from this rotta checkout instead of the published ones (the GitHub marketplace for Claude Code and Codex, npm for pi), such as to try a branch's integrations in a scratch home.",
+      ),
+      Flag.optional,
+    ),
+    skillsDir: Flag.String("skills-dir").pipe(
+      Flag.withDescription(
+        "For the generic adapter: the directory your agent loads skills from, to install rotta-plan, rotta-execute and rotta-triage into.",
+      ),
+      Flag.optional,
+    ),
+    remove: Flag.Boolean("remove").pipe(
+      Flag.withDescription(
+        "Take the harnesses' rotta registrations and integrations out instead. Leaves the config file and sign-in alone.",
+      ),
+      Flag.withDefault(false),
+    ),
+    harnesses: Argument.String("harness").pipe(
+      Argument.withDescription(
+        "The harnesses to set up: claude-code, codex, pi, or generic for any other agent. Default: every one installed, except generic.",
+      ),
+      Argument.variadic(),
+    ),
+  },
+  ({ url, from, skillsDir, remove, harnesses }) =>
+    Effect.tryPromise({
+      try: () =>
+        runSetup({
+          harnesses,
+          url: Option.getOrUndefined(url),
+          from: Option.getOrUndefined(from),
+          skillsDir: Option.getOrUndefined(skillsDir),
+          remove,
+          paths: runningPaths(),
+        }),
+      catch: (error) => new ConfigError({ message: (error as Error).message }),
+    }).pipe(
+      Effect.flatMap((report) =>
+        Effect.sync(() => {
+          process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+          if (!report.ok) successExit = 1;
+        }),
+      ),
+    ),
+).pipe(
+  Command.withDescription(
+    "Connect this machine's harnesses to a rotta server, once: save the server URL in the config file, sign in when the server needs it (a loopback server doesn't), record the absolute Node and CLI paths a harness starts the relay (`rotta mcp`) with, and set up each harness: register the relay with it and install its skills or commands. Sets up the harnesses named, else every one installed. The generic adapter prints a stdio MCP entry for any other agent and installs the skills into --skills-dir. Running it again changes only what's out of date; run it again after moving or upgrading Node or the CLI. Prints, as JSON, what it did: config, url, sign_in, relay (the recorded paths), source, and for each harness whether it was found and each step's status (changed, unchanged, manual, skipped or failed) and detail. Exits 1 when the sign-in or a step failed, or a harness named isn't installed.",
+  ),
+);
+
 const rotta = Command.make("rotta").pipe(
   Command.withSubcommands([
     pushCommand,
@@ -394,6 +459,7 @@ const rotta = Command.make("rotta").pipe(
     loginCommand,
     logoutCommand,
     mcpCommand,
+    setupCommand,
   ]),
 );
 
@@ -433,7 +499,7 @@ Command.run(rotta, { version }).pipe(
     disableErrorReporting: true,
     // Interrupting a push or pull is a failure (`interruptedExit`).
     teardown: (exit, onExit) => {
-      if (Exit.isSuccess(exit)) return onExit(0);
+      if (Exit.isSuccess(exit)) return onExit(successExit);
       if (Cause.hasInterruptsOnly(exit.cause)) return onExit(interruptedExit);
       // The CLI module renders its own parse errors and help.
       if (!Predicate.isTagged(Cause.squash(exit.cause), "ShowHelp")) report(exit.cause);
