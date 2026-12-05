@@ -634,7 +634,10 @@ with the server's instructions and a context block naming the session's
 project and server, or what's missing and how to fix it. `tools/list` and
 `prompts/list` are the server's, or, when it can't be reached, the
 definitions built into the CLI (`listTools` and `promptList` from
-`@rotta/server`), so a session never loses its tools. Each failure the relay
+`@rotta/server`), so a session never loses its tools. After listing those,
+the relay asks the server again every 30 seconds and, once it answers, sends
+`list_changed`, since a client checks results against the output schemas it
+listed and a server of another version may have different ones. Each failure the relay
 meets comes back as the call's result, with a `code` and a `fix`.
 
 `rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
