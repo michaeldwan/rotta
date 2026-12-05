@@ -62,7 +62,7 @@ describe("MCP routing and write guards", () => {
 
     const refused = await none.callTool("list");
     expect(refused.refusal).toMatchObject({ code: "no_project" });
-    expect(refused.refusal?.message).toContain("rotta identify");
+    expect(refused.refusal?.fix).toContain("rotta identify");
     // The server reads a call's project from the header; the relay sends the argument as one.
     const argument = await none.callTool("list", { project: server.project });
     expect(argument.refusal).toMatchObject({ code: "no_project" });
@@ -88,7 +88,7 @@ describe("MCP routing and write guards", () => {
         project,
         existing: before,
       });
-      expect(refused.refusal?.message, name).toContain("create_project");
+      expect(refused.refusal?.fix, name).toContain("create_project");
     }
     expect(await projectsWithDatabases()).toEqual(before);
 

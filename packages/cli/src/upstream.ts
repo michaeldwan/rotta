@@ -185,8 +185,10 @@ export const send = async (request: UpstreamRequest): Promise<UpstreamOutcome> =
       data: envelope.error.data,
     };
   }
-  if (!response.ok || envelope?.result === undefined) {
+  const result: unknown = envelope?.result;
+  // A JSON-RPC result is an object; anything else isn't an MCP server's answer.
+  if (!response.ok || typeof result !== "object" || result === null || Array.isArray(result)) {
     return { kind: "http-error", status: response.status, body: text.slice(0, 2000) };
   }
-  return { kind: "result", result: envelope.result };
+  return { kind: "result", result: result as Record<string, unknown> };
 };

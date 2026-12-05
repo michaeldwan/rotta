@@ -384,6 +384,18 @@ export const authorize = async (
           });
         } catch (error) {
           const message = (error as Error).message || (error as Error).name;
+          // Another process may have renewed it with the same refresh token
+          // first, as when two relays each took over a lock left behind: use
+          // what that one saved.
+          const saved = read(file).content.servers[origin];
+          if (
+            grantRefused(error) &&
+            saved !== undefined &&
+            saved.refresh_token !== entry.refresh_token &&
+            usable(saved)
+          ) {
+            return bearer(saved);
+          }
           return grantRefused(error)
             ? {
                 kind: "signed-out",

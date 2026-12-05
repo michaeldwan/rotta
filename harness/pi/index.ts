@@ -9,7 +9,8 @@
  * missing and how to fix it. The command is the absolute Node and CLI paths
  * `rotta setup` recorded as the config file's `relay`, since the CLI may not
  * be on pi's PATH. When the recorded Node is gone, as after an upgrade, it
- * runs the CLI on the Node running pi. Without a CLI, the extension registers
+ * runs the CLI on the Node running pi, or when pi isn't running on Node, the
+ * `node` on PATH. Without a CLI, the extension registers
  * no server and says once to run `rotta setup`.
  *
  * pi gives a stdio server its own environment, which holds no session or
@@ -35,9 +36,9 @@
  * nothing.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
@@ -74,6 +75,21 @@ export function configFile(env: NodeJS.ProcessEnv = process.env): string {
 const runsOnNode = (): boolean =>
   process.versions.bun === undefined && /^node(\.exe)?$/.test(basename(process.execPath));
 
+/** The first executable `node` on `PATH`, or undefined. */
+const nodeOnPath = (env: NodeJS.ProcessEnv): string | undefined => {
+  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, "node");
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined;
+};
+
 /** The Node and CLI paths that start the relay. */
 export interface RelayPaths {
   readonly node: string;
@@ -83,12 +99,36 @@ export interface RelayPaths {
 const runSetup = "Run `rotta setup` (install the CLI first with `npm install -g rotta`)";
 
 /**
+ * The Node and CLI paths in the plain `relay` file setup writes beside the
+ * config file, as `node=<path>` and `cli=<path>` lines, or undefined.
+ */
+function relayFilePaths(
+  file: string,
+): { node?: string | undefined; cli?: string | undefined } | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(dirname(file), "relay"), "utf8");
+  } catch {
+    return undefined;
+  }
+  const value = (key: string) =>
+    text
+      .split("\n")
+      .find((line) => line.startsWith(`${key}=`))
+      ?.slice(key.length + 1);
+  return { node: value("node"), cli: value("cli") };
+}
+
+/**
  * The relay's command as `rotta setup` recorded it in the config file's
  * `relay`, or why there's none to run: no config file, no record, or a
- * recorded path that's gone, as after Node is upgraded.
+ * recorded path that's gone, as after Node is upgraded. When the config file
+ * isn't valid JSON, the same paths come from the `relay` file setup writes
+ * beside it, so the relay still starts and reports the invalid file itself.
  */
 export function relayPaths(
   env: NodeJS.ProcessEnv = process.env,
+  onNode: boolean = runsOnNode(),
 ): RelayPaths | { readonly problem: string } {
   const file = configFile(env);
   let text: string;
@@ -101,7 +141,10 @@ export function relayPaths(
   try {
     relay = (JSON.parse(text) as { relay?: unknown } | null)?.relay;
   } catch {
-    return { problem: `${file} isn't valid JSON. Fix it, then run \`rotta setup\`` };
+    relay = relayFilePaths(file);
+    if (relay === undefined) {
+      return { problem: `${file} isn't valid JSON. Fix it, then run \`rotta setup\`` };
+    }
   }
   const { node, cli } = (relay ?? {}) as { node?: unknown; cli?: unknown };
   if (typeof node !== "string" || typeof cli !== "string") {
@@ -109,8 +152,9 @@ export function relayPaths(
   }
   const there = (path: string) => isAbsolute(path) && existsSync(path);
   // After Node is upgraded the recorded one may be gone, while the CLI is
-  // still there: run it on the Node running pi, when pi runs on Node.
-  const fallback = there(node) || !runsOnNode() ? undefined : process.execPath;
+  // still there: run it on the Node running pi, when pi runs on Node, else
+  // the `node` on PATH.
+  const fallback = there(node) ? undefined : onNode ? process.execPath : nodeOnPath(env);
   const gone = [fallback ?? node, cli].find((path) => !there(path));
   if (gone !== undefined) {
     return {

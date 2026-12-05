@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { real } from "../config.ts";
 import {
+  isPublishedRepositoryUrl,
   type AdapterContext,
   type CommandResult,
   describeFailure,
@@ -44,7 +45,8 @@ export const parsePiList = (output: string): ReadonlyArray<PiPackage> => {
     if (!user) continue;
     const last = packages.at(-1);
     if (indent > 2 && last !== undefined && last.path === undefined) last.path = line.trim();
-    else if (indent <= 2) packages.push({ source: line.trim() });
+    // pi marks a package whose resources are filtered, which isn't part of its source.
+    else if (indent <= 2) packages.push({ source: line.trim().replace(/ \(filtered\)$/, "") });
   }
   return packages;
 };
@@ -61,9 +63,20 @@ const packageName = (dir: string | undefined): unknown => {
 
 const isNpmRotta = (source: string) => source === npmSource || source.startsWith(`${npmSource}@`);
 
-/** Whether the package is a copy of the rotta extension, from npm or a directory. */
+/**
+ * Whether the package is the rotta repository, whose root package.json
+ * (`rotta-workspace`) loads the extension: from GitHub, as
+ * `pi install https://github.com/michaeldwan/rotta` installs it, or a checkout.
+ */
+const isRepository = (installed: PiPackage) =>
+  isPublishedRepositoryUrl(installed.source.replace(/@[^/@]*$/, "")) ||
+  packageName(installed.path) === "rotta-workspace";
+
+/** Whether the package is a copy of the rotta extension, from npm, GitHub or a directory. */
 const isRotta = (installed: PiPackage) =>
-  isNpmRotta(installed.source) || packageName(installed.path) === piPackage;
+  isNpmRotta(installed.source) ||
+  packageName(installed.path) === piPackage ||
+  isRepository(installed);
 
 /** What `pi install` takes for the extension setup installs. */
 const wantedSource = (context: AdapterContext): string =>
@@ -83,6 +96,12 @@ const removeArgument = (installed: PiPackage): string =>
 
 const reload = "start a new pi session or run /reload to load it";
 
+/**
+ * Where pi runs: a directory with no project of its own, since in a trusted
+ * project `pi update` also updates the project's copy, which isn't setup's.
+ */
+const outsideProjects = { cwd: "/" };
+
 /** pi's absolute path, or a failed step. */
 const piProgram = (context: AdapterContext): string | StepResult =>
   context.which("pi") ?? {
@@ -95,7 +114,7 @@ const installedCopies = (
   context: AdapterContext,
   pi: string,
 ): ReadonlyArray<PiPackage> | StepResult => {
-  const listed = context.run(pi, ["list"]);
+  const listed = context.run(pi, ["list"], outsideProjects);
   if (listed.status !== 0)
     return { status: "failed", detail: describeFailure(pi, ["list"], listed) };
   return parsePiList(listed.stdout).filter(isRotta);
@@ -110,7 +129,7 @@ const removeCopies = (
   const removed: Array<string> = [];
   for (const copy of copies) {
     const args = ["remove", removeArgument(copy)];
-    const result: CommandResult = context.run(pi, args);
+    const result: CommandResult = context.run(pi, args, outsideProjects);
     if (result.status !== 0) return { status: "failed", detail: describeFailure(pi, args, result) };
     removed.push(removeArgument(copy));
   }
@@ -154,7 +173,7 @@ export const pi: HarnessAdapter = {
         };
       }
       const args = ["update", npmSource];
-      const updated = context.run(program, args);
+      const updated = context.run(program, args, outsideProjects);
       if (updated.status !== 0) {
         return { status: "failed", detail: describeFailure(program, args, updated) };
       }
@@ -165,7 +184,7 @@ export const pi: HarnessAdapter = {
     }
 
     const args = ["install", source];
-    const installed = context.run(program, args);
+    const installed = context.run(program, args, outsideProjects);
     if (installed.status !== 0) {
       return { status: "failed", detail: describeFailure(program, args, installed) };
     }

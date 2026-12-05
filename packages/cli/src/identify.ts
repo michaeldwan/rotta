@@ -146,11 +146,12 @@ const resolveUrl = (
         fix: "set ROTTA_MCP_URL to an http or https URL, or unset it",
       };
     }
-    const where =
-      found.source === "config"
-        ? `\`url\` in ${file}`
-        : `\`paths[${JSON.stringify(found.path)}].url\` in ${file}`;
-    return { missing: `${where}: ${problem}`, fix };
+    if (found.source === "config") return { missing: `\`url\` in ${file}: ${problem}`, fix };
+    // The rule wins over the global `url`, so the fix is the rule's.
+    return {
+      missing: `\`paths[${JSON.stringify(found.path)}].url\` in ${file}: ${problem}`,
+      fix: `run \`rotta config set url <the server's MCP URL> --path ${found.path}\`, or \`rotta config unset url --path ${found.path}\` to use the global URL`,
+    };
   };
   const fromEnv = env["ROTTA_MCP_URL"];
   if (fromEnv) return check({ value: fromEnv, source: "ROTTA_MCP_URL" });

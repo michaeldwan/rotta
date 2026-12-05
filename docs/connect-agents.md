@@ -325,7 +325,8 @@ Problems that keep the relay from starting show up in the agent instead:
   (`mcp-logs-plugin-rotta-rotta`). Run `rotta setup`, then run `/mcp` to
   reconnect or restart Claude Code.
 - **pi:** when the Node setup recorded is gone, the extension runs the CLI on
-  the Node running pi. When it can't find the CLI, it adds no server and warns
+  the Node running pi, or on the `node` on pi's `PATH` when pi isn't running
+  on Node. When it can't find the CLI, it adds no server and warns
   at the start of the session, naming `rotta setup`.
   Run `rotta setup`, then `/reload`.
 - **Codex:** `codex mcp list` shows the `rotta` server's command. If it names
