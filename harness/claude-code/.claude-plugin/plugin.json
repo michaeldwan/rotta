@@ -1,6 +1,6 @@
 {
   "name": "rotta",
-  "version": "2026.12.1",
+  "version": "2026.12.2",
   "description": "rotta task tracker integration for Claude Code: the rotta MCP server, started through the rotta CLI's relay (run `rotta setup` once per machine), which finds the server and project for each session's directory, and /rotta:plan, /rotta:execute and /rotta:triage",
   "author": { "name": "Michael Dwan" },
   "repository": "https://github.com/michaeldwan/rotta",

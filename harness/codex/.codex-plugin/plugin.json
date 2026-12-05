@@ -1,6 +1,6 @@
 {
   "name": "rotta",
-  "version": "2026.12.1",
+  "version": "2026.12.2",
   "description": "rotta task tracker integration for Codex: the rotta:plan, rotta:execute and rotta:triage skills. The rotta MCP server is the local relay, which `rotta setup` registers in config.toml.",
   "author": { "name": "Michael Dwan" },
   "repository": "https://github.com/michaeldwan/rotta",
