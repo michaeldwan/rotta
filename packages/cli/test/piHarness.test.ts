@@ -139,10 +139,13 @@ describe("the pi extension", () => {
     assert.match(problem(relayPaths(s.env)), /isn't valid JSON/);
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
     assert.match(problem(relayPaths(s.env)), /doesn't say where the rotta CLI is/);
-    const gone = join(s.home, "old-node");
-    await s.writeConfig({ relay: { node: gone, cli: main } });
+    const gone = join(s.home, "gone.js");
+    await s.writeConfig({ relay: { node: process.execPath, cli: gone } });
     assert.include(problem(relayPaths(s.env)), gone);
     assert.match(problem(relayPaths(s.env)), /rotta setup` again/);
+    // A recorded Node that's gone is replaced by the one running pi.
+    await s.writeConfig({ relay: { node: join(s.home, "old-node"), cli: main } });
+    assert.deepStrictEqual(relayPaths(s.env), { node: process.execPath, cli: main });
     await s.writeConfig({ relay: paths });
     assert.deepStrictEqual(relayPaths(s.env), paths);
   });

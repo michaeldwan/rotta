@@ -1,11 +1,12 @@
 // `rotta setup`: connects this machine's harnesses to a rotta server, once.
 // It saves the server URL in the config file, signs in when the server needs
-// it, records the absolute Node and CLI paths a harness starts the relay with,
+// it, records the absolute Node and CLI paths a harness starts the relay with
+// (through a version manager's or Homebrew's link where there is one),
 // and runs each harness's adapter (harnesses/). Running it again changes only
 // what's out of date.
 import { isLoopbackHost } from "@rotta/server";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   configFile,
   editConfig,
@@ -130,11 +131,61 @@ export const checkoutSource = (dir: string): IntegrationSource => {
 /**
  * The Node and CLI paths to record for the running CLI: this Node, and the
  * entry script with symlinks resolved, so a global install's `bin` link
- * isn't recorded in place of the package's script.
+ * isn't recorded in place of the package's script. Both go through a link
+ * that outlasts an upgrade when there is one (`lastingPaths`).
  */
 export const runningPaths = (script: string | undefined = process.argv[1]): RelayPaths => {
   if (script === undefined) throw new SetupError("can't tell which script this CLI runs from");
-  return { node: process.execPath, cli: real(resolve(script)) };
+  return lastingPaths({ node: process.execPath, cli: real(resolve(script)) });
+};
+
+/**
+ * The same Node and CLI through a link that outlasts an upgrade, when one
+ * exists, else `paths` as given. mise keeps each Node version in its own
+ * directory, with links to it by major and minor version
+ * (`installs/node/24 -> 24.23.0`); Homebrew keeps `opt/<formula>` linked to
+ * the version in `Cellar`. The shortest such link to the running Node's
+ * version directory replaces that directory in both paths, so a patch or
+ * minor upgrade, which moves the link, keeps the recorded paths working.
+ */
+export const lastingPaths = (paths: RelayPaths): RelayPaths => {
+  const node = real(paths.node);
+  if (basename(dirname(node)) !== "bin") return paths;
+  // The version's directory, holding bin/node and lib/node_modules.
+  const installed = dirname(dirname(node));
+  const link = versionLink(installed) ?? homebrewLink(installed);
+  if (link === undefined) return paths;
+  const through = (path: string): string => {
+    const target = real(path);
+    return target.startsWith(`${installed}${sep}`) ? join(link, relative(installed, target)) : path;
+  };
+  const lasting = { node: through(node), cli: through(paths.cli) };
+  return real(lasting.node) === node && real(lasting.cli) === real(paths.cli) ? lasting : paths;
+};
+
+/** The shortest link beside `installed` named by a prefix of its version, such as `24` for `24.23.0`. */
+const versionLink = (installed: string): string | undefined => {
+  const parent = dirname(installed);
+  const version = basename(installed);
+  let names: ReadonlyArray<string>;
+  try {
+    names = readdirSync(parent);
+  } catch {
+    return undefined;
+  }
+  const [shortest] = names
+    .filter((name) => version.startsWith(`${name}.`) && real(join(parent, name)) === installed)
+    .toSorted((a, b) => a.length - b.length);
+  return shortest === undefined ? undefined : join(parent, shortest);
+};
+
+/** Homebrew's `<prefix>/opt/<formula>` for `<prefix>/Cellar/<formula>/<version>`. */
+const homebrewLink = (installed: string): string | undefined => {
+  const formula = dirname(installed);
+  const cellar = dirname(formula);
+  if (basename(cellar) !== "Cellar") return undefined;
+  const link = join(dirname(cellar), "opt", basename(formula));
+  return real(link) === installed ? link : undefined;
 };
 
 /** Why the recorded CLI may not last, or undefined. */

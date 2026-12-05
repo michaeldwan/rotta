@@ -8,8 +8,9 @@
  * in any directory gets the tools, and a call it can't place says what's
  * missing and how to fix it. The command is the absolute Node and CLI paths
  * `rotta setup` recorded as the config file's `relay`, since the CLI may not
- * be on pi's PATH. Without them, the extension registers no server and says
- * once to run `rotta setup`.
+ * be on pi's PATH. When the recorded Node is gone, as after an upgrade, it
+ * runs the CLI on the Node running pi. Without a CLI, the extension registers
+ * no server and says once to run `rotta setup`.
  *
  * pi gives a stdio server its own environment, which holds no session or
  * model, so the extension adds them: `PI_SESSION_ID`, pi's session id, and
@@ -36,7 +37,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
@@ -68,6 +69,10 @@ export function configFile(env: NodeJS.ProcessEnv = process.env): string {
   const base = xdg && isAbsolute(xdg) ? xdg : join(env["HOME"] || homedir(), ".config");
   return join(base, "rotta", "config.json");
 }
+
+/** Whether this process is Node, rather than Bun or a binary built with it. */
+const runsOnNode = (): boolean =>
+  process.versions.bun === undefined && /^node(\.exe)?$/.test(basename(process.execPath));
 
 /** The Node and CLI paths that start the relay. */
 export interface RelayPaths {
@@ -102,13 +107,17 @@ export function relayPaths(
   if (typeof node !== "string" || typeof cli !== "string") {
     return { problem: `${file} doesn't say where the rotta CLI is. ${runSetup}` };
   }
-  const gone = [node, cli].find((path) => !isAbsolute(path) || !existsSync(path));
+  const there = (path: string) => isAbsolute(path) && existsSync(path);
+  // After Node is upgraded the recorded one may be gone, while the CLI is
+  // still there: run it on the Node running pi, when pi runs on Node.
+  const fallback = there(node) || !runsOnNode() ? undefined : process.execPath;
+  const gone = [fallback ?? node, cli].find((path) => !there(path));
   if (gone !== undefined) {
     return {
       problem: `${gone}, which ${file} names to start rotta, isn't there. Run \`rotta setup\` again`,
     };
   }
-  return { node, cli };
+  return { node: fallback ?? node, cli };
 }
 
 /**

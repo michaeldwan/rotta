@@ -25,8 +25,10 @@ npm install -g rotta
 ```
 
 Agents start MCP servers with a minimal `PATH`, so setup records the absolute
-paths of this Node and the CLI, and every integration runs those. Run
-`rotta setup` again after you upgrade or move either. Install the CLI rather
+paths of this Node and the CLI, and every integration runs those. When Node
+comes from mise or Homebrew, setup records them through the link that follows
+upgrades, such as mise's `installs/node/24`, so a minor or patch upgrade
+keeps working. Run `rotta setup` again after a major upgrade or a move. Install the CLI rather
 than running setup through `npx`: setup warns that a package runner's cache
 can be cleared, and the recorded CLI with it.
 
@@ -293,7 +295,9 @@ needs a project the server has.
 ## When a call fails
 
 The relay always lists rotta's tools. When the server can't be reached, it
-lists the ones built into the CLI. So a problem shows up as a tool call's
+lists the ones built into the CLI, and once the server answers, tells the
+agent to list the server's, which may differ when the versions do. So a
+problem shows up as a tool call's
 result: a JSON object with a `code`, a `message`, and usually a `fix`. Fix it
 from a terminal and ask the agent to retry. The session doesn't need
 restarting.
@@ -313,13 +317,16 @@ restarting.
 
 Problems that keep the relay from starting show up in the agent instead:
 
-- **Claude Code:** `/mcp` shows the plugin's `rotta` server as failed, with
-  "Connection closed", when setup hasn't run or the Node or CLI it recorded is
-  gone. The reason is in Claude Code's MCP log for the server
+- **Claude Code:** when the Node or CLI setup recorded is gone, the plugin
+  runs the `node` or `rotta` on Claude Code's `PATH`, if there is one. When
+  setup hasn't run, or neither works, the plugin's `rotta` server connects
+  with no tools, and its instructions tell the agent what's wrong and to run
+  `rotta setup`. The same reason is in Claude Code's MCP log for the server
   (`mcp-logs-plugin-rotta-rotta`). Run `rotta setup`, then run `/mcp` to
   reconnect or restart Claude Code.
-- **pi:** the extension adds no server and warns at the start of the session,
-  naming `rotta setup`, when it can't find the Node and CLI setup recorded.
+- **pi:** when the Node setup recorded is gone, the extension runs the CLI on
+  the Node running pi. When it can't find the CLI, it adds no server and warns
+  at the start of the session, naming `rotta setup`.
   Run `rotta setup`, then `/reload`.
 - **Codex:** `codex mcp list` shows the `rotta` server's command. If it names
   a Node or CLI that's gone, run `rotta setup`, then start a new thread.

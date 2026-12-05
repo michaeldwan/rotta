@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { chmod, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
 import { recordRelay, relayFile } from "../src/config.ts";
@@ -292,6 +292,43 @@ describe("the Claude Code plugin's launcher", () => {
     assert.include(noCli.stderr, `the rotta CLI that rotta setup recorded, ${cli}, isn't there`);
     await writeFile(relayFile({ HOME: s.home }), "# nothing\n");
     assert.include((await runLauncher(s, s.home)).stderr, "doesn't name the Node and CLI");
+  });
+
+  it("runs the node and rotta on PATH when the recorded ones are gone", async () => {
+    const s = await scratchHome();
+    const cli = await echoCli(s.home);
+    const node = join(s.home, "old-node");
+    recordRelay({ node, cli }, { HOME: s.home });
+    const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
+    const viaNode = await runLauncher(s, s.home, { PATH: path });
+    assert.strictEqual(viaNode.code, 0, viaNode.stderr);
+    assert.deepStrictEqual(JSON.parse(viaNode.stdout).args, ["mcp", "--harness", "claude-code"]);
+    assert.include(viaNode.stderr, `${node}, isn't there any more; running`);
+    const bin = await s.directory("bin");
+    await writeFile(join(bin, "rotta"), '#!/bin/sh\necho "rotta $*"\n');
+    await chmod(join(bin, "rotta"), 0o755);
+    recordRelay({ node: process.execPath, cli: join(s.home, "gone.mjs") }, { HOME: s.home });
+    const viaRotta = await runLauncher(s, s.home, { PATH: `${bin}:/usr/bin:/bin` });
+    assert.strictEqual(viaRotta.code, 0, viaRotta.stderr);
+    assert.strictEqual(viaRotta.stdout, "rotta mcp --harness claude-code\n");
+  });
+
+  it("answers as a server with no tools whose instructions name the fix before setup has run", async () => {
+    const s = await scratchHome();
+    const client = new Client({ name: "claude-code", version: "0" });
+    const transport = new StdioClientTransport({
+      command: launcher,
+      cwd: s.home,
+      env: { PATH: "/usr/bin:/bin", HOME: s.home },
+      stderr: "pipe",
+    });
+    onCleanup(() => client.close());
+    await client.connect(transport);
+    const instructions = client.getInstructions() ?? "";
+    assert.include(instructions, "rotta isn't set up on this machine");
+    assert.include(instructions, "`rotta setup`");
+    assert.deepStrictEqual((await client.listTools()).tools, []);
+    await client.ping();
   });
 
   it("serves the relay's tools after setup, with the server down", async () => {
