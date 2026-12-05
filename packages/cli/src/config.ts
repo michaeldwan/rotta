@@ -178,6 +178,16 @@ export const urlError = (url: string): string | undefined => {
     : `${JSON.stringify(url)} isn't an http or https URL`;
 };
 
+/**
+ * The server's MCP URL for a valid `url`: as given, with `/mcp` as its path
+ * when it names only the server, such as `https://rotta.example.com`.
+ */
+export const withMcpPath = (url: string): string => {
+  const parsed = new URL(url);
+  if (parsed.pathname === "/" || parsed.pathname === "") parsed.pathname = "/mcp";
+  return parsed.href;
+};
+
 // ---------------------------------------------------------------------------
 // Paths rules
 
@@ -357,13 +367,19 @@ const child = (object: Json, key: string): Json => {
  */
 export const editConfig = (
   key: ConfigKey,
-  value: string | undefined,
+  given: string | undefined,
   scope: ConfigScope = {},
   env: NodeJS.ProcessEnv = process.env,
-): { readonly file: string; readonly at: string; readonly changed: boolean } => {
+): {
+  readonly file: string;
+  readonly at: string;
+  readonly value: string | undefined;
+  readonly changed: boolean;
+} => {
   const problem =
-    scopeError(key, scope) ?? (value === undefined ? undefined : valueError(key, value));
+    scopeError(key, scope) ?? (given === undefined ? undefined : valueError(key, given));
   if (problem) throw new Error(problem);
+  const value = key === "url" && given !== undefined ? withMcpPath(given) : given;
   const file = configFile(env);
   const { config, error } = readConfig(file);
   if (error) throw new Error(`${file} ${error}; fix or remove it first`);
@@ -394,7 +410,7 @@ export const editConfig = (
     )
     .join("");
   if (changed) writeConfigFile(file, next);
-  return { file, at, changed };
+  return { file, at, value, changed };
 };
 
 /** Replaces the config file whole, by a rename, so a reader never sees half of it. */

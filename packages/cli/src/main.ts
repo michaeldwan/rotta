@@ -193,8 +193,8 @@ const changeConfig = (
     try: () => editConfig(key, value, scope),
     catch: (error) => new ConfigError({ message: (error as Error).message }),
   }).pipe(
-    Effect.flatMap(({ file, at, changed }) =>
-      printLines([{ file, at, ...(value !== undefined ? { value } : {}), changed }]),
+    Effect.flatMap(({ file, at, value: stored, changed }) =>
+      printLines([{ file, at, ...(stored !== undefined ? { value: stored } : {}), changed }]),
     ),
   );
 

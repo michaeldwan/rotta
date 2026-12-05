@@ -21,6 +21,7 @@ import {
   resolveHooks,
   ruleFor,
   urlError,
+  withMcpPath,
 } from "./config.ts";
 
 // ---------------------------------------------------------------------------
@@ -131,7 +132,7 @@ const resolveUrl = (
   const fix = `run \`rotta config set url <the server's MCP URL>\`, which writes it to ${file}`;
   const check = (found: Found<UrlSource>): Found<UrlSource> | Missing => {
     const problem = urlError(found.value);
-    if (!problem) return found;
+    if (!problem) return { ...found, value: withMcpPath(found.value) };
     if (found.source === "ROTTA_MCP_URL") {
       return {
         missing: `ROTTA_MCP_URL: ${problem}`,

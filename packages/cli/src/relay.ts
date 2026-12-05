@@ -118,6 +118,7 @@ const describeFailure = (
         : {
             code: "server_error",
             message: `the rotta server at ${url} answered HTTP ${outcome.status}: ${outcome.body}`,
+            fix: `check that the URL is the server's MCP URL, such as https://rotta.example.com/mcp (\`rotta identify\` says where it comes from), ${retry}`,
           };
   }
 };

@@ -14,6 +14,7 @@ import {
   recordRelay,
   type RelayPaths,
   urlError,
+  withMcpPath,
 } from "./config.ts";
 import { authorize, loginFix, originOf, saveSignIn } from "./credentials.ts";
 import {
@@ -105,9 +106,7 @@ export interface SetupReport {
 export const mcpUrl = (url: string): string => {
   const problem = urlError(url);
   if (problem) throw new SetupError(problem);
-  const parsed = new URL(url);
-  if (parsed.pathname === "/" || parsed.pathname === "") parsed.pathname = "/mcp";
-  return parsed.href;
+  return withMcpPath(url);
 };
 
 /** A rotta checkout's root, checked: the root of a repository with the CLI package and `harness/`. */
