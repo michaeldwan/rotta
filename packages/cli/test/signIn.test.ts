@@ -1,14 +1,17 @@
-// Browser sign-in against a stand-in OAuth server, and `push` and `pull`
-// carrying the token it gives to a server that isn't on loopback.
+// Browser sign-in against a stand-in OAuth server, `push` and `pull`
+// carrying the token it gives to a server that isn't on loopback, and the
+// sign-in `rotta login` stores.
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type Snapshot, snapshotState } from "@rotta/core";
 import { Effect } from "effect";
-import { credentials } from "../src/signIn.ts";
+import { authorize, saveSignIn } from "../src/credentials.ts";
+import { credentials, signIn } from "../src/signIn.ts";
 import { paths } from "../src/StoreDirectory.ts";
 import { pullProject, pushProject } from "../src/transfer.ts";
+import { scratchHome } from "./home.ts";
 import { onCleanup } from "./processes.ts";
 import { emptyStore, projectRows, storeWith } from "./stores.ts";
 
@@ -234,6 +237,39 @@ describe("browser sign-in", () => {
     expect(imported).toEqual({ project: "scratch-import", snapshot: rows });
     expect(server.requests.filter((request) => request.authorization)).toHaveLength(1);
     await server.assertClosed();
+  });
+
+  it("registers for a refresh token for a sign-in that's stored, and stores what refreshing needs", async () => {
+    const server = await standIn({
+      accessChallenge: true,
+      tokenBody: {
+        access_token: "opaque-import-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        refresh_token: "first-refresh",
+      },
+    });
+    const signedIn = await signIn(origin, { ...server, refresh: true });
+    const registration = server.requests.find(({ path }) => path === "/register-cli")!;
+    expect(JSON.parse(registration.body)).toMatchObject({
+      grant_types: ["authorization_code", "refresh_token"],
+    });
+    expect(signedIn).toMatchObject({
+      tokens: { access_token: "opaque-import-token", refresh_token: "first-refresh" },
+      clientId: "registered-cli",
+      issuer,
+      metadata: { issuer, token_endpoint: `${issuer}/issue-token` },
+      // Access's audience, as advertised: with its trailing slash.
+      resource: `${origin}/`,
+    });
+    await server.assertClosed();
+    const home = await scratchHome();
+    await saveSignIn(`${origin}/mcp`, signedIn, home.env);
+    expect(await authorize(`${origin}/mcp`, { env: home.env })).toEqual({
+      kind: "bearer",
+      header: "Bearer opaque-import-token",
+      token: "opaque-import-token",
+    });
   });
 
   it("discovers Access metadata and accepts a token with fewer scopes than advertised", async () => {
