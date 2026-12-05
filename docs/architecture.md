@@ -27,7 +27,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
 | `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files                        |
+| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
 | `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
@@ -546,8 +546,8 @@ for `/_/me`, `/_/export` and `/_/import`.
 
 ## Push and pull
 
-`packages/cli` is a small CLI with two commands, published as
-`rotta` and run from a checkout as `bin/rotta-dev`. `push`
+`packages/cli` is the CLI published as `rotta` and run from a checkout as
+`bin/rotta-dev`. `push`
 copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
@@ -589,6 +589,34 @@ and PKCE against Access, using the MCP SDK's client auth
 (`packages/cli/src/signIn.ts`), and keeps the token in memory for that run.
 A loopback server needs no sign-in, so the commands work against
 `mise run worker-dev`.
+
+## Identity, config and stored sign-in
+
+`rotta identify` (`packages/cli/src/identify.ts`) works out, for a
+directory, the server URL, the project, the host, the harness with its
+session and model, and the hooks. It reads only the environment, git, the
+process table and the config file, so it works offline. The relay calls
+`identify` in-process with the harness it was registered for.
+
+The config file (`packages/cli/src/config.ts`) is
+`$XDG_CONFIG_HOME/rotta/config.json`, else `~/.config/rotta/config.json`. It
+holds a `url`, `hooks`, per-harness `harness.<name>.hooks`, and `paths`
+rules by directory, each with an optional `url`, `project` and `hooks`. The
+longest matching rule wins, per key. `ROTTA_MCP_URL` and `ROTTA_PROJECT`
+beat the file. A project comes from `ROTTA_PROJECT`, then a `paths` rule,
+then `git config rotta.project`, then the `origin` repository's name. Hooks
+merge per key: the global ones, then the harness's, then each matching
+`paths` rule's from the broadest to the most specific. `rotta config set`
+and `rotta config unset` edit the file.
+
+`rotta login` signs in through the browser as push and pull do, registering
+for a refresh token, and stores the sign-in by server origin in
+`credentials.json` beside the config file, mode 0600
+(`packages/cli/src/credentials.ts`). `authorize` returns the stored access
+token, refreshing it when it has expired. Access rotates the refresh token
+on every refresh, and several relays can find a token expired at once, so
+a refresh holds a lock directory, `credentials.json.lock`, and reads the
+file again after taking it. `rotta logout` removes the entry.
 
 ## Deploying and running locally
 
