@@ -37,3 +37,27 @@ describe("prime over a config it can't render", () => {
     expect(instructions.instructions).toContain("## Current context");
   });
 });
+
+describe("hooks in the server's config", () => {
+  let hooked: TestServer;
+  beforeAll(async () => {
+    hooked = await startServer({
+      config: {
+        hooks: { after_task: "configured task hook", after_run: "configured run hook" },
+        harness: { "claude-code": { hooks: { after_run: "configured harness hook" } } },
+      },
+    });
+  });
+  afterAll(async () => {
+    await hooked?.stop();
+  });
+
+  test("are ignored: hooks come only from the session's X-Rotta-Hooks", async () => {
+    const session = createClient(hooked.url, hooked.project);
+    for (const topic of ["implementing", "executing"]) {
+      expect(await session.tool<string>("prime", { topic }), topic).not.toMatch(
+        /configured (task|run|harness) hook/,
+      );
+    }
+  });
+});

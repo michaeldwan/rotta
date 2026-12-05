@@ -45,50 +45,86 @@ function projectLine(text: string): string | undefined {
 }
 
 describe("MCP routing and write guards", () => {
-  test("a request naming no project gets only prime, which says to set ROTTA_PROJECT", async () => {
+  test("a request naming no project lists every tool and serves prime, projects and create_project", async () => {
     const before = await projectsWithDatabases();
     const none = createClient(server.url, undefined);
-    expect(await instructions(undefined)).toContain("ROTTA_PROJECT");
-    const { tools } = await none.request<{ tools: { name: string }[] }>("tools/list");
-    expect(tools.map((tool) => tool.name)).toEqual(["prime"]);
-    const primed = await none.tool<string>("prime", { topic: "planning" });
-    expect(primed).toContain("ROTTA_PROJECT");
+    const text = await instructions(undefined);
+    expect(projectLine(text)).toMatch(/^none\./);
+    expect(text).toContain("rotta identify");
+    const listed = await none.request<{ tools: { name: string }[] }>("tools/list");
+    const listedHere = await client.request<{ tools: { name: string }[] }>("tools/list");
+    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(
+      listedHere.tools.map((tool) => tool.name).sort(),
+    );
+    expect(await none.tool<string>("prime", { topic: "planning" })).toContain("PLANNING");
+    const projects = await none.tool<{ items: { name: string; aliases: string[] }[] }>("projects");
+    expect(projects.items.map((project) => project.name).sort()).toEqual(before);
+
+    const refused = await none.callTool("list");
+    expect(refused.refusal).toMatchObject({ code: "no_project" });
+    expect(refused.refusal?.fix).toContain("rotta identify");
+    // The server reads a call's project from the header; the relay sends the argument as one.
+    const argument = await none.callTool("list", { project: server.project });
+    expect(argument.refusal).toMatchObject({ code: "no_project" });
+    expect(argument.refusal?.message).toContain("X-Rotta-Project");
     expect(await projectsWithDatabases()).toEqual(before);
   });
 
-  test("a new project reads as empty and is created by its first write, which says so", async () => {
+  test("a project the server lacks is refused with the existing ones, and only create_project creates it", async () => {
     const project = "scratch/fresh";
     const fresh = createClient(server.url, project);
     const before = await projectsWithDatabases();
 
-    expect(projectLine(await instructions(project))).toMatch(/^scratch\/fresh \(new\b/);
-    expect(await fresh.tool("list")).toEqual({ items: [] });
-    expect(await fresh.tool("ready")).toEqual({ items: [] });
-    // A token makes ready renew claims, but it still creates no project.
-    expect(await fresh.tool("ready", { token: "claim_11w0m3hdxr3s87bx371hdyyn1g" })).toEqual({
-      items: [],
-    });
-    const missing = await fresh.callTool("show", { ids: [1] });
-    expect(missing.refusal).toMatchObject({ code: "not_found" });
-    const refused = await fresh.callTool("update", { id: 1, title: "nothing to update" });
-    expect(refused.isError).toBe(true);
+    expect(projectLine(await instructions(project))).toBe(`${project} (unknown)`);
+    for (const [name, args] of [
+      ["list", {}],
+      ["ready", { token: "claim_11w0m3hdxr3s87bx371hdyyn1g" }],
+      ["create", { title: "a typo's first write" }],
+      ["apply", { ops: [{ op: "create", title: "nor in a batch" }] }],
+    ] as const) {
+      const refused = await fresh.callTool(name, args);
+      expect(refused.refusal, name).toMatchObject({
+        code: "unknown_project",
+        project,
+        existing: before,
+      });
+      expect(refused.refusal?.fix, name).toContain("create_project");
+    }
     expect(await projectsWithDatabases()).toEqual(before);
 
-    const created = await fresh.tool<{ id: number; created_project?: string }>("create", {
+    expect(await fresh.tool("create_project", { project })).toEqual({ project, created: true });
+    expect(await projectsWithDatabases()).toEqual([...before, project].sort());
+    expect(projectLine(await instructions(project))).toBe(project);
+    expect(await fresh.tool("list")).toEqual({ items: [] });
+    const created = await fresh.tool<Record<string, unknown>>("create", {
       title: "in the fresh project",
     });
-    expect(created.created_project).toBe(project);
-    expect(await projectsWithDatabases()).toEqual([...before, "scratch/fresh"].sort());
-    const second = await fresh.tool<{ created_project?: string }>("create", { title: "second" });
-    expect(second).not.toHaveProperty("created_project");
-
-    expect(projectLine(await instructions(project))).toBe(project);
+    expect(created).not.toHaveProperty("created_project");
+    // Creating it again, by another case, changes nothing.
+    expect(await client.tool("create_project", { project: "SCRATCH/FRESH" })).toEqual({
+      project,
+      created: false,
+    });
     const listed = await fresh.tool<{ items: { title: string }[] }>("list");
-    expect(listed.items.map((thing) => thing.title).sort()).toEqual(
-      ["in the fresh project", "second"].sort(),
-    );
+    expect(listed.items.map((thing) => thing.title)).toEqual(["in the fresh project"]);
     const original = await client.tool<{ items: { title: string }[] }>("list");
     expect(original.items.some((thing) => thing.title === "in the fresh project")).toBe(false);
+  });
+
+  test("a project argument must name the request's project", async () => {
+    const [, other] = server.projects as [string, string, string];
+    const named = await client.tool<{ id: number }>("create", {
+      title: "named by argument",
+      project: server.project,
+    });
+    expect(
+      await client.tool("show", { ids: [named.id], fields: ["title"], project: server.project }),
+    ).toEqual({ items: [{ title: "named by argument" }] });
+    const refused = await client.callTool("create", { title: "elsewhere", project: other });
+    expect(refused.refusal).toMatchObject({ code: "validation" });
+    expect(refused.refusal?.message).toMatch(/^project: .*X-Rotta-Project/);
+    const elsewhere = await createClient(server.url, other).tool<{ items: unknown[] }>("list");
+    expect(elsewhere.items).toEqual([]);
   });
 
   test("a slash-named project serves its own things", async () => {

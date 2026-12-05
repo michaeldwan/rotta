@@ -1,9 +1,8 @@
 {
   "mcpServers": {
     "rotta": {
-      "type": "http",
-      "url": "${ROTTA_MCP_URL}",
-      "headersHelper": "\"${CLAUDE_PLUGIN_ROOT}/scripts/project-header\""
+      "type": "stdio",
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/relay"
     }
   }
 }

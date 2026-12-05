@@ -8,7 +8,12 @@ export const Models = Schema.Struct({
 });
 export type Models = typeof Models.Type;
 
-/** Prompts fired at execution checkpoints. An absent key is unset; `""` is an explicit empty value. */
+/**
+ * Prompts fired at execution checkpoints. An absent key is unset; `""` is an
+ * explicit empty value. They're local to the agent's machine: a relay
+ * resolves them from the user's config and sends them with each request
+ * (`X-Rotta-Hooks`), so the install's config doesn't carry them.
+ */
 export const Hooks = Schema.Struct({
   after_task: Schema.optionalKey(Schema.String),
   after_run: Schema.optionalKey(Schema.String),
@@ -22,15 +27,8 @@ export type Hooks = typeof Hooks.Type;
 export const ConfigFile = Schema.Struct({
   owner: Schema.optionalKey(Schema.String),
   models: Schema.optionalKey(Models),
-  hooks: Schema.optionalKey(Hooks),
   harness: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        models: Schema.optionalKey(Models),
-        hooks: Schema.optionalKey(Hooks),
-      }),
-    ),
+    Schema.Record(Schema.String, Schema.Struct({ models: Schema.optionalKey(Models) })),
   ),
 });
 export type ConfigFile = typeof ConfigFile.Type;

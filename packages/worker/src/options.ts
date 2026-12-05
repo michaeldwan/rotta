@@ -14,5 +14,5 @@ export interface WorkerOptions {
   readonly auth: AuthMiddleware<WorkerAuthContext, Readonly<NonNullable<WorkerConfig["env"]>>>;
   /** Workers AI model ID for summaries. Omit to use the built-in default. */
   readonly summaryModel?: string;
-  readonly config?: Pick<ConfigFile, "models" | "hooks" | "harness">;
+  readonly config?: Pick<ConfigFile, "models" | "harness">;
 }

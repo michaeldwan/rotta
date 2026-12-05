@@ -1,0 +1,376 @@
+// pi: the extension (harness/pi) that registers the relay in each session
+// with pi's session and model, and the setup adapter that installs it. The
+// extension runs against a fake pi API; the adapter against a fake `pi`
+// program or an injected runner, so no real pi is read or changed.
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, assert, describe, it, vi } from "vitest";
+import extension, { literal, relayPaths, relayServer } from "../../../harness/pi/index.ts";
+import { recordRelay, relayFile } from "../src/config.ts";
+import type { AdapterContext, CommandResult } from "../src/harnesses/adapter.ts";
+import { parsePiList, pi } from "../src/harnesses/pi.ts";
+import { runSetup } from "../src/setup.ts";
+import { scratchHome, type ScratchHome } from "./home.ts";
+import { tempDir } from "./processes.ts";
+
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
+const extensionDir = join(checkout, "harness", "pi");
+const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const paths = { node: process.execPath, cli: main };
+
+/** A fake pi API: the handlers the extension adds, the servers it registers and the notices it gives. */
+const fakePi = () => {
+  const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  const registered: Array<{ name: string; config: unknown }> = [];
+  const notices: Array<string> = [];
+  const api = {
+    on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+      handlers.set(event, handler);
+    },
+    registerMcpServer: (name: string, config: unknown) => {
+      registered.push({ name, config });
+    },
+  };
+  const ctx = (model?: { provider: string; id: string }, hasUI = true) => ({
+    cwd: "/anywhere",
+    hasUI,
+    model,
+    sessionManager: { getSessionId: () => "session-1" },
+    ui: { notify: (message: string) => notices.push(message) },
+  });
+  const emit = (event: string, payload: unknown, context: unknown) =>
+    handlers.get(event)?.(payload, context);
+  return { api, ctx, emit, registered, notices };
+};
+
+const loadExtension = (s: ScratchHome) => {
+  vi.stubEnv("XDG_CONFIG_HOME", s.env["XDG_CONFIG_HOME"]);
+  const fake = fakePi();
+  extension(fake.api as never);
+  return fake;
+};
+
+describe("the pi extension", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("registers the relay with the session and model, again only when the model changes", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay: paths });
+    const fake = loadExtension(s);
+    const model = { provider: "anthropic", id: "claude-opus" };
+    fake.emit("session_start", { reason: "startup" }, fake.ctx(model));
+    fake.emit("model_select", { model }, fake.ctx(model));
+    fake.emit("model_select", { model: { provider: "openai", id: "gpt" } }, fake.ctx(model));
+    assert.deepStrictEqual(
+      fake.registered.map(({ name, config }) => ({
+        name,
+        command: (config as { command: string }).command,
+        args: (config as { args: unknown }).args,
+        env: (config as { env: unknown }).env,
+      })),
+      [
+        {
+          name: "rotta",
+          command: process.execPath,
+          args: [main, "mcp", "--harness", "pi"],
+          env: { PI_SESSION_ID: "session-1", PI_PROVIDER: "anthropic", PI_MODEL: "claude-opus" },
+        },
+        {
+          name: "rotta",
+          command: process.execPath,
+          args: [main, "mcp", "--harness", "pi"],
+          env: { PI_SESSION_ID: "session-1", PI_PROVIDER: "openai", PI_MODEL: "gpt" },
+        },
+      ],
+    );
+    assert.deepStrictEqual(fake.notices, []);
+  });
+
+  it("adds the skills and commands in every directory, and without setup says once to run it", async () => {
+    const s = await scratchHome();
+    const fake = loadExtension(s);
+    fake.emit("session_start", { reason: "startup" }, fake.ctx());
+    fake.emit("model_select", { model: { provider: "a", id: "b" } }, fake.ctx());
+    assert.deepStrictEqual(fake.registered, []);
+    assert.strictEqual(fake.notices.length, 1);
+    assert.match(fake.notices[0]!, /rotta setup/);
+    const resources = fake.emit("resources_discover", { cwd: s.home, reason: "startup" }, {}) as {
+      skillPaths: Array<string>;
+      promptPaths: Array<string>;
+    };
+    assert.deepStrictEqual(resources.skillPaths.sort(), [
+      join(extensionDir, "skills", "rotta-execute", "SKILL.md"),
+      join(extensionDir, "skills", "rotta-plan", "SKILL.md"),
+      join(extensionDir, "skills", "rotta-triage", "SKILL.md"),
+    ]);
+    assert.deepStrictEqual(resources.promptPaths.sort(), [
+      join(extensionDir, "prompts", "rotta-execute.md"),
+      join(extensionDir, "prompts", "rotta-plan.md"),
+      join(extensionDir, "prompts", "rotta-triage.md"),
+    ]);
+  });
+
+  it("says to run setup on stderr in print mode, which has no UI", async () => {
+    const s = await scratchHome();
+    const written: Array<string> = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      const fake = loadExtension(s);
+      fake.emit("session_start", { reason: "startup" }, fake.ctx(undefined, false));
+      assert.deepStrictEqual(fake.notices, []);
+      assert.strictEqual(written.length, 1);
+      assert.match(written[0]!, /^rotta: .*rotta setup/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("names what's wrong with the recorded relay, with `rotta setup` as the fix", async () => {
+    const s = await scratchHome();
+    const problem = (result: ReturnType<typeof relayPaths>) =>
+      "problem" in result ? result.problem : "";
+    assert.match(problem(relayPaths(s.env)), /doesn't exist\. Run `rotta setup`/);
+    await s.writeConfig("{not json");
+    assert.match(problem(relayPaths(s.env)), /isn't valid JSON/);
+    // The relay file setup writes beside it still starts the relay, which reports the invalid file.
+    await s.writeConfig({});
+    recordRelay(paths, s.env);
+    await s.writeConfig("{not json");
+    assert.deepStrictEqual(relayPaths(s.env), paths);
+    await rm(relayFile(s.env));
+    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
+    assert.match(problem(relayPaths(s.env)), /doesn't say where the rotta CLI is/);
+    const gone = join(s.home, "gone.js");
+    await s.writeConfig({ relay: { node: process.execPath, cli: gone } });
+    assert.include(problem(relayPaths(s.env)), gone);
+    assert.match(problem(relayPaths(s.env)), /rotta setup` again/);
+    // A recorded Node that's gone is replaced by the one running pi.
+    await s.writeConfig({ relay: { node: join(s.home, "old-node"), cli: main } });
+    assert.deepStrictEqual(relayPaths(s.env), { node: process.execPath, cli: main });
+    // pi built as a standalone binary runs the `node` on PATH.
+    const bin = await s.directory("bin");
+    await writeFile(join(bin, "node"), "#!/bin/sh\n");
+    await chmod(join(bin, "node"), 0o755);
+    assert.deepStrictEqual(relayPaths({ ...s.env, PATH: `/nowhere:${bin}` }, false), {
+      node: join(bin, "node"),
+      cli: main,
+    });
+    assert.include(problem(relayPaths({ ...s.env, PATH: "/nowhere" }, false)), "old-node");
+    await s.writeConfig({ relay: paths });
+    assert.deepStrictEqual(relayPaths(s.env), paths);
+  });
+
+  it("registers values pi would expand as literals, and unknown ones empty", () => {
+    assert.strictEqual(literal("a$b"), "a$$b");
+    assert.strictEqual(literal("!cmd"), "$!cmd");
+    assert.strictEqual(literal("${HOME}"), "$${HOME}");
+    const config = relayServer(paths, undefined, undefined) as { env: Record<string, string> };
+    assert.deepStrictEqual(config.env, { PI_SESSION_ID: "", PI_PROVIDER: "", PI_MODEL: "" });
+  });
+});
+
+const listing = (...entries: ReadonlyArray<[string, string]>) =>
+  entries.length === 0
+    ? "No packages installed.\n"
+    : `User packages:\n${entries.map(([source, path]) => `  ${source}\n    ${path}\n`).join("")}`;
+
+/** An adapter context whose runner answers `pi list` with `list` and records every call. */
+const fakeContext = (
+  options: {
+    readonly list?: string;
+    readonly update?: string;
+    readonly from?: string;
+    readonly fail?: string;
+  } = {},
+) => {
+  const calls: Array<ReadonlyArray<string>> = [];
+  const ok = (stdout = ""): CommandResult => ({ status: 0, stdout, stderr: "" });
+  const context: AdapterContext = {
+    env: {},
+    source:
+      options.from === undefined ? { kind: "published" } : { kind: "checkout", root: options.from },
+    paths,
+    relay: () => ({ command: paths.node, args: [paths.cli], env: {} }),
+    which: (program) => (program === "pi" ? "/fake/bin/pi" : undefined),
+    run: (program, args, runOptions) => {
+      assert.strictEqual(program, "/fake/bin/pi");
+      // Outside any project, whose own packages aren't setup's.
+      assert.strictEqual(runOptions?.cwd, "/");
+      calls.push(args);
+      if (args[0] === options.fail) return { status: 1, stdout: "", stderr: "npm is offline" };
+      if (args[0] === "list") return ok(options.list ?? listing());
+      if (args[0] === "update") return ok(options.update ?? "Updated\n");
+      return ok();
+    },
+  };
+  return { context, calls };
+};
+
+/** A directory holding a copy of the extension's package.json, as pi lists an installed package. */
+const copyOfExtension = async (packageName = "@michaeldwan/pi-rotta") => {
+  const dir = await tempDir("rotta-pi-copy-");
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name: packageName }));
+  return dir;
+};
+
+describe("the pi adapter", () => {
+  it("reads the user packages pi lists, with the path each loads from", () => {
+    const output = [
+      "User packages:",
+      "  ../../src/rotta/harness/pi",
+      "    /home/me/src/rotta/harness/pi",
+      "  npm:pi-web-access",
+      "    /home/me/.pi/agent/npm/node_modules/pi-web-access",
+      "Project packages:",
+      "  npm:other",
+      "    /work/.pi/npm/node_modules/other",
+      "",
+    ].join("\n");
+    assert.deepStrictEqual(parsePiList(output), [
+      { source: "../../src/rotta/harness/pi", path: "/home/me/src/rotta/harness/pi" },
+      { source: "npm:pi-web-access", path: "/home/me/.pi/agent/npm/node_modules/pi-web-access" },
+    ]);
+    assert.deepStrictEqual(parsePiList("No packages installed.\n"), []);
+  });
+
+  it("installs the extension from npm, then updates it, replacing a checkout's copy", async () => {
+    const fresh = fakeContext();
+    const installed = await pi.register(fresh.context);
+    assert.strictEqual(installed.status, "changed");
+    assert.deepStrictEqual(fresh.calls, [["list"], ["install", "npm:@michaeldwan/pi-rotta"]]);
+
+    const copy = await copyOfExtension();
+    const npmPath = await copyOfExtension();
+    const other = await copyOfExtension("pi-web-access");
+    const both = fakeContext({
+      list: listing(
+        ["../src/rotta/harness/pi", copy],
+        ["npm:pi-web-access", other],
+        ["npm:@michaeldwan/pi-rotta", npmPath],
+      ),
+    });
+    const switched = await pi.register(both.context);
+    assert.strictEqual(switched.status, "changed");
+    assert.deepStrictEqual(both.calls, [
+      ["list"],
+      ["remove", copy],
+      ["update", "npm:@michaeldwan/pi-rotta"],
+    ]);
+
+    const current = fakeContext({
+      list: listing(["npm:@michaeldwan/pi-rotta", npmPath]),
+      update: "npm:@michaeldwan/pi-rotta is already up to date\n",
+    });
+    assert.strictEqual((await pi.register(current.context)).status, "unchanged");
+  });
+
+  it("installs a checkout's extension with --from, replacing npm's, and finds it in place the next time", async () => {
+    const root = await tempDir("rotta-checkout-");
+    const local = join(root, "harness", "pi");
+    await mkdir(local, { recursive: true });
+    await writeFile(join(local, "package.json"), JSON.stringify({ name: "@michaeldwan/pi-rotta" }));
+    const npmPath = await copyOfExtension();
+    const first = fakeContext({
+      from: root,
+      list: listing(["npm:@michaeldwan/pi-rotta", npmPath]),
+    });
+    assert.strictEqual((await pi.register(first.context)).status, "changed");
+    assert.deepStrictEqual(first.calls, [
+      ["list"],
+      ["remove", "npm:@michaeldwan/pi-rotta"],
+      ["install", local],
+    ]);
+    const second = fakeContext({ from: root, list: listing(["../../x/harness/pi", local]) });
+    assert.strictEqual((await pi.register(second.context)).status, "unchanged");
+    assert.deepStrictEqual(second.calls, [["list"]]);
+  });
+
+  it("reports a failed pi command, refuses a checkout without the extension, and leaves skills to the extension", async () => {
+    const offline = fakeContext({ fail: "install" });
+    const failed = await pi.register(offline.context).then(
+      () => assert.fail("registered"),
+      (error: Error) => error.message,
+    );
+    assert.include(failed, "npm is offline");
+    const empty = await tempDir("rotta-checkout-");
+    assert.strictEqual((await pi.register(fakeContext({ from: empty }).context)).status, "failed");
+    assert.strictEqual((await pi.installSkills(fakeContext().context)).status, "skipped");
+  });
+
+  it("removes every copy of the extension and nothing else", async () => {
+    const copy = await copyOfExtension();
+    const other = await copyOfExtension("pi-web-access");
+    const both = fakeContext({
+      list: listing(
+        ["../src/rotta/harness/pi", copy],
+        ["npm:pi-web-access", other],
+        ["npm:@michaeldwan/pi-rotta", copy],
+      ),
+    });
+    assert.strictEqual((await pi.remove(both.context)).status, "changed");
+    assert.deepStrictEqual(both.calls, [
+      ["list"],
+      ["remove", copy],
+      ["remove", "npm:@michaeldwan/pi-rotta"],
+    ]);
+    const none = fakeContext();
+    assert.strictEqual((await pi.remove(none.context)).status, "unchanged");
+  });
+
+  it("replaces the repository installed from GitHub or a checkout's root, and a filtered copy", async () => {
+    const repository = await copyOfExtension("rotta-workspace");
+    const filtered = await copyOfExtension();
+    const old = fakeContext({
+      list: [
+        "User packages:",
+        "  https://github.com/michaeldwan/rotta",
+        `    ${await copyOfExtension("rotta-workspace")}`,
+        "  ../src/rotta",
+        `    ${repository}`,
+        "  npm:@michaeldwan/pi-rotta (filtered)",
+        `    ${filtered}`,
+        "",
+      ].join("\n"),
+    });
+    assert.strictEqual((await pi.register(old.context)).status, "changed");
+    assert.deepStrictEqual(old.calls, [
+      ["list"],
+      ["remove", "https://github.com/michaeldwan/rotta"],
+      ["remove", repository],
+      ["update", "npm:@michaeldwan/pi-rotta"],
+    ]);
+  });
+
+  it("runs from rotta setup against a pi on PATH", async () => {
+    const s = await scratchHome();
+    const bin = await s.directory("bin");
+    const log = join(s.home, "pi-calls");
+    // A fake pi: records its arguments, lists nothing, and succeeds.
+    await writeFile(
+      join(bin, "pi"),
+      `#!/bin/sh\necho "$@" >> '${log}'\n[ "$1" = list ] && echo 'No packages installed.'\nexit 0\n`,
+    );
+    await chmod(join(bin, "pi"), 0o755);
+    const report = await runSetup({
+      env: { ...s.env, PATH: `${bin}:/usr/bin:/bin` },
+      cwd: s.home,
+      url: "http://127.0.0.1:8787",
+      paths,
+      adapters: [pi],
+      log: () => {},
+    });
+    assert.strictEqual(report.ok, true);
+    assert.deepStrictEqual(report.harnesses[0]?.detected, {
+      installed: true,
+      detail: join(bin, "pi"),
+    });
+    assert.strictEqual(report.harnesses[0]?.steps?.["register"]?.status, "changed");
+    assert.strictEqual(await readFile(log, "utf8"), "list\ninstall npm:@michaeldwan/pi-rotta\n");
+  });
+});

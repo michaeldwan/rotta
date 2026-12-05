@@ -678,6 +678,8 @@ export const generate = async (base: string, options: GenerateOptions): Promise<
   const r = random(options.seed);
   const claims = [];
   for (const project of projects) {
+    // Only create_project starts a project; a write to one the Worker lacks is refused.
+    await client(base, project, agents.human)("create_project", { project });
     const leases = await writers[project](base, project, r, options.size);
     if (leases !== undefined) claims.push(...leases);
     log(`${project}: generated`);

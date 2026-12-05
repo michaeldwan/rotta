@@ -13,8 +13,8 @@ operating it afterward.
 A deployment is one Worker at a hostname you choose (such as
 `rotta.example.com`). It serves the dashboard at `/` and agents at `/mcp`:
 
-- **Projects:** each project is its own SQLite Durable Object, created on the
-  first write an agent makes to it.
+- **Projects:** each project is its own SQLite Durable Object, created when an
+  agent calls `create_project`.
 - **Directory:** one additional Durable Object stores users, projects, and
   project aliases.
 - **Backups:** a nightly cron writes the directory and every project to a
@@ -276,7 +276,8 @@ Expected responses:
   itself, meaning Access isn't in front of it.
 
 Then open `https://rotta.example.com/` in a browser and sign in. The project
-list starts empty until an agent writes to a project. Check two status routes:
+list starts empty until an agent creates a project with `create_project`.
+Check two status routes:
 
 - `/_/me`: returns your verified identity (`{"user":"alice@example.com"}`).
 - `/_/health`: returns `{"ok":true,"version":"..."}` matching the
@@ -284,15 +285,16 @@ list starts empty until an agent writes to a project. Check two status routes:
 
 ## Connect your agents
 
-For Claude Code and pi, export your server's `/mcp` URL in your shell profile:
+On each machine, install the `rotta` CLI and run setup with your hostname:
 
 ```sh
-export ROTTA_MCP_URL=https://rotta.example.com/mcp
+npm install -g rotta
+rotta setup --url https://rotta.example.com
 ```
 
-Each agent signs in once through Access in your browser. See
-[Connect agents](connect-agents.md) for Claude Code, pi, and Codex setup and
-project selection.
+Setup signs you in through Access in your browser once, and connects Claude
+Code, Codex and pi. See [Connect agents](connect-agents.md) for choosing
+projects, hooks and the config file.
 
 ## Configure
 
@@ -304,7 +306,7 @@ All deployment settings live in `rotta.ts` and take effect on the next deploy:
 | `domain`       | The hostname it serves                                |
 | `auth`         | How the Worker identifies users; keep `access()`      |
 | `summaryModel` | The Workers AI model that writes dashboard summaries  |
-| `config`       | Model tiers and review hooks for `/rotta:execute`     |
+| `config`       | Model tiers for `/rotta:execute`                      |
 
 ### `domain`
 
@@ -331,11 +333,13 @@ Failed summaries log warnings in Worker logs and retry with backoff.
 - **`models`:** model IDs for subagent tiers: `small` (mechanical work),
   `standard` (default), and `large` (hard tasks). Passed as-is to the agent's
   subagent tool; omitted tiers use the session's model.
-- **`hooks`:** prompts run at two points: `after_task` (inside each subagent
-  after its checks pass) and `after_run` (once over the full branch after
-  checks and goals settle). Code review is the most common use.
-- **`harness`:** overrides `models` or `hooks` for one agent (`claude-code`,
-  `codex`, or `pi`). Setting a hook to `""` disables it for that agent.
+- **`harness`:** overrides `models` for one agent (`claude-code`, `codex`, or
+  `pi`).
+
+Review hooks (`after_task` and `after_run`) aren't a deployment setting. They
+depend on each machine's tools, so each machine sets them in its rotta config
+file, and the relay sends them with each request. See
+[Hooks](connect-agents.md#hooks).
 
 Example:
 
@@ -347,13 +351,8 @@ export const options = {
   domain: "rotta.example.com",
   auth: access(),
   config: {
-    hooks: {
-      after_task: "Review this task's diff and fix what the review finds.",
-      after_run: "Review the whole branch's diff and fix what the review finds.",
-    },
     harness: {
       "claude-code": { models: { small: "haiku", standard: "sonnet", large: "opus" } },
-      pi: { hooks: { after_task: "" } },
     },
   },
 };

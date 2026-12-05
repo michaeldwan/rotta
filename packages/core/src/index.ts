@@ -12,6 +12,7 @@ export {
   decodeToolInput,
   operations,
   runTool,
+  withoutProject,
   tools,
   type InputOf,
   type OperationName,

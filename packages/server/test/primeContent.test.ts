@@ -3,7 +3,7 @@
 // reference names every frontier reason, and nothing teaches a retired status
 // or command-line input syntax.
 import { assert, describe, it } from "@effect/vitest";
-import { frontierReasonTypes, type ConfigFile } from "@rotta/core";
+import { frontierReasonTypes, type ConfigFile, type Hooks } from "@rotta/core";
 import { Result } from "effect";
 import {
   renderInstructions,
@@ -20,20 +20,24 @@ import { everyHarness, primeText } from "./primeText.ts";
 const claudeCodeInstructionsLimit = 2048;
 
 describe("the MCP instructions", () => {
-  it("fit Claude Code's limit for a new project named like GitHub's longest owner/repo", () => {
+  it("fit Claude Code's limit for an unknown project named like GitHub's longest owner/repo", () => {
     const instructions = renderInstructions(primeText, {
       project: `${"o".repeat(39)}/${"p".repeat(100)}`,
-      isNew: true,
+      unknown: true,
     });
     assert.isAtMost(instructions.length, claudeCodeInstructionsLimit);
     assert.isAtMost(renderNoProject(primeText).length, claudeCodeInstructionsLimit);
   });
 
-  it("name every tool the server serves", () => {
-    const instructions = renderInstructions(primeText, { project: "things", isNew: false });
+  it("name every tool the server serves, with or without a project", () => {
     const names = Object.keys(RottaToolkit.tools);
-    assert.include(names, "prime");
-    for (const name of names) assert.include(instructions, `\`${name}\``, name);
+    for (const tool of ["prime", "projects", "create_project"]) assert.include(names, tool);
+    for (const instructions of [
+      renderInstructions(primeText, { project: "things" }),
+      renderNoProject(primeText),
+    ]) {
+      for (const name of names) assert.include(instructions, `\`${name}\``, name);
+    }
   });
 });
 
@@ -101,25 +105,31 @@ describe("the prime text", () => {
     }
   });
 
+  // `rotta identify` is the one command prime names: what an agent runs to
+  // find its session's project.
+  const identify = /`rotta identify`/g;
+
   it("renders none of the CLI's input syntax", () => {
-    const check = (name: string, text: string) => {
+    const check = (name: string, full: string) => {
+      const text = full.replace(identify, "");
       for (const forbidden of ["--body", "@file", "@path", "@-"]) {
         assert.notInclude(text, forbidden, name);
       }
       assert.notMatch(text, /--[a-z]/, `${name} names a CLI flag`);
       assert.notMatch(text, /`(?:rotta|things) [a-z]/, `${name} names a CLI command`);
     };
-    check("instructions", renderInstructions(primeText, { project: "things", isNew: false }));
+    check("instructions", renderInstructions(primeText, { project: "things" }));
     check("no project", renderNoProject(primeText));
 
-    const configured: ConfigFile = {
-      models: { standard: "some-model" },
-      hooks: { after_task: "run the review", after_run: "run the review" },
-    };
+    const configured: ConfigFile = { models: { standard: "some-model" } };
+    const hooks: Hooks = { after_task: "run the review", after_run: "run the review" };
     for (const topic of topics) {
       for (const harness of everyHarness) {
-        for (const config of [{}, configured]) {
-          const rendered = renderTopic(primeText, topic, harness, config);
+        for (const [config, set] of [
+          [{}, {}],
+          [configured, hooks],
+        ] as const) {
+          const rendered = renderTopic(primeText, topic, harness, config, set);
           assert.isTrue(Result.isSuccess(rendered), `${topic}/${harness}`);
           if (Result.isSuccess(rendered)) {
             check(`${topic}/${harness}`, rendered.success);

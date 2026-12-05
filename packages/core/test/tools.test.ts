@@ -7,16 +7,17 @@ import {
   toRefusal,
   tools,
   ValidationError,
+  withoutProject,
 } from "../src/index.ts";
 import { listSets, project, resolveSelector, showSets } from "../src/fields.ts";
 
 // The published shape protocol.test.ts in tests/mcp checks, pinned here so a
 // schema change shows up in the core's own tests.
 const inputs: Record<string, { properties: Array<string>; required: Array<string> }> = {
-  show: { properties: ["ids", "fields"], required: ["ids"] },
-  list: { properties: ["filter", "fields"], required: [] },
-  tree: { properties: ["ids", "depth", "fields"], required: ["ids"] },
-  ready: { properties: ["targets", "include_claimed", "token", "fields"], required: [] },
+  show: { properties: ["ids", "fields", "project"], required: ["ids"] },
+  list: { properties: ["filter", "fields", "project"], required: [] },
+  tree: { properties: ["ids", "depth", "fields", "project"], required: ["ids"] },
+  ready: { properties: ["targets", "include_claimed", "token", "fields", "project"], required: [] },
   create: {
     properties: [
       "title",
@@ -28,60 +29,73 @@ const inputs: Record<string, { properties: Array<string>; required: Array<string
       "goals",
       "parent",
       "token",
+      "project",
     ],
     required: ["title"],
   },
   update: {
-    properties: ["id", "title", "body", "type", "subtype", "tags", "properties", "token"],
+    properties: [
+      "id",
+      "title",
+      "body",
+      "type",
+      "subtype",
+      "tags",
+      "properties",
+      "token",
+      "project",
+    ],
     required: ["id"],
   },
   close: {
-    properties: ["id", "status", "message", "reparent_notes_to", "token"],
+    properties: ["id", "status", "message", "reparent_notes_to", "token", "project"],
     required: ["id", "status", "message"],
   },
-  reopen: { properties: ["id", "message", "token"], required: ["id"] },
-  move: { properties: ["id", "parent", "token"], required: ["id", "parent"] },
-  delete: { properties: ["id", "token"], required: ["id"] },
+  reopen: { properties: ["id", "message", "token", "project"], required: ["id"] },
+  move: { properties: ["id", "parent", "token", "project"], required: ["id", "parent"] },
+  delete: { properties: ["id", "token", "project"], required: ["id"] },
   link: {
-    properties: ["source", "target", "type", "token"],
+    properties: ["source", "target", "type", "token", "project"],
     required: ["source", "target", "type"],
   },
   unlink: {
-    properties: ["source", "target", "type", "token"],
+    properties: ["source", "target", "type", "token", "project"],
     required: ["source", "target", "type"],
   },
   add_goal: {
-    properties: ["id", "outcome", "verification", "position", "token"],
+    properties: ["id", "outcome", "verification", "position", "token", "project"],
     required: ["id", "outcome", "verification"],
   },
   edit_goal: {
-    properties: ["id", "goal", "outcome", "verification", "position", "token"],
+    properties: ["id", "goal", "outcome", "verification", "position", "token", "project"],
     required: ["id", "goal"],
   },
-  remove_goal: { properties: ["id", "goal", "token"], required: ["id", "goal"] },
-  approve_goals: { properties: ["id", "goals", "reason", "token"], required: ["id"] },
+  remove_goal: { properties: ["id", "goal", "token", "project"], required: ["id", "goal"] },
+  approve_goals: { properties: ["id", "goals", "reason", "token", "project"], required: ["id"] },
   reject_goal: {
-    properties: ["id", "goal", "reason", "token"],
+    properties: ["id", "goal", "reason", "token", "project"],
     required: ["id", "goal", "reason"],
   },
   mark_goal_achieved: {
-    properties: ["id", "goal", "evidence", "token"],
+    properties: ["id", "goal", "evidence", "token", "project"],
     required: ["id", "goal", "evidence"],
   },
   mark_goal_unmet: {
-    properties: ["id", "goal", "evidence", "token"],
+    properties: ["id", "goal", "evidence", "token", "project"],
     required: ["id", "goal", "evidence"],
   },
-  add_comment: { properties: ["id", "title", "body", "token"], required: ["id"] },
-  delete_comment: { properties: ["id", "token"], required: ["id"] },
-  apply: { properties: ["ops", "token"], required: ["ops"] },
-  claim: { properties: ["ids", "token"], required: ["ids"] },
-  release: { properties: ["ids", "token"], required: ["ids"] },
+  add_comment: { properties: ["id", "title", "body", "token", "project"], required: ["id"] },
+  delete_comment: { properties: ["id", "token", "project"], required: ["id"] },
+  apply: { properties: ["ops", "token", "project"], required: ["ops"] },
+  claim: { properties: ["ids", "token", "project"], required: ["ids"] },
+  release: { properties: ["ids", "token", "project"], required: ["ids"] },
   prime: { properties: ["topic"], required: ["topic"] },
+  projects: { properties: [], required: [] },
+  create_project: { properties: ["project"], required: ["project"] },
 };
 /** The tools that can delete or overwrite what's there, as their annotations say. */
 const destructive = ["delete", "delete_comment", "remove_goal", "apply"];
-const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release"]);
+const wrapped = new Set(["show", "list", "tree", "ready", "apply", "claim", "release", "projects"]);
 
 describe("tool schemas", () => {
   it("publish object inputs and outputs with the fields and required keys the suite checks", () => {
@@ -90,14 +104,14 @@ describe("tool schemas", () => {
       const input = Schema.toJsonSchemaDocument(tool.input, { onExcessProperty: "error" })
         .schema as {
         type: string;
-        properties: Record<string, unknown>;
+        properties?: Record<string, unknown>;
         required?: Array<string>;
         additionalProperties: boolean;
       };
       assert.strictEqual(input.type, "object", tool.name);
       assert.strictEqual(input.additionalProperties, false, tool.name);
       assert.deepStrictEqual(
-        Object.keys(input.properties),
+        Object.keys(input.properties ?? {}),
         inputs[tool.name]!.properties,
         tool.name,
       );
@@ -126,7 +140,9 @@ describe("tool schemas", () => {
             ? ["source_id", "target_id", "type"]
             : tool.name.endsWith("_comment")
               ? ["id", "thing_id", "body"]
-              : ["id"];
+              : tool.name === "create_project"
+                ? ["project", "created"]
+                : ["id"];
         for (const key of expected) assert.property(output.properties, key, tool.name);
       }
     }
@@ -158,7 +174,7 @@ describe("tool schemas", () => {
     for (const tool of Object.values(tools)) {
       const document = Schema.toJsonSchemaDocument(tool.input, { onExcessProperty: "error" });
       walk({ schema: document.schema, $defs: document.definitions }, tool.name);
-      const fields = (document.schema as { properties: Record<string, Node> }).properties.fields;
+      const fields = (document.schema as { properties?: Record<string, Node> }).properties?.fields;
       if (fields === undefined) continue;
       assert.strictEqual(fields.type, "array", tool.name);
       assert.isArray((fields.items as Node).enum, tool.name);
@@ -169,6 +185,39 @@ describe("tool schemas", () => {
       strings.filter((path) => !path.endsWith(".fields.items")),
       [],
     );
+  });
+
+  it.effect("take an optional project on every tool but prime, projects and create_project", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* decodeToolInput("show", { ids: [1], project: "things" }), {
+        ids: [1],
+        project: "things",
+      });
+      // apply takes it beside ops, not in an op.
+      assert.deepStrictEqual(
+        yield* decodeToolInput("apply", {
+          ops: [{ op: "create", title: "x" }],
+          token: "t",
+          project: "things",
+        }),
+        { ops: [{ op: "create", title: "x" }], token: "t", project: "things" },
+      );
+      for (const [name, args] of [
+        ["apply", { ops: [{ op: "create", title: "x", project: "things" }] }],
+        ["prime", { topic: "planning", project: "things" }],
+        ["projects", { project: "things" }],
+        ["show", { ids: [1], project: 7 }],
+      ] as const) {
+        const error = yield* Effect.flip(decodeToolInput(name, args));
+        assert.strictEqual(toRefusal(error).code, "validation", `${name} ${JSON.stringify(args)}`);
+      }
+    }),
+  );
+
+  it("drop project from a decoded input before its operation runs", () => {
+    assert.deepStrictEqual(withoutProject({ ids: [1], project: "things" }), { ids: [1] });
+    const input = { ids: [1] };
+    assert.strictEqual(withoutProject(input), input);
   });
 
   it.effect("decode strictly, refusing as validation", () =>

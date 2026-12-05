@@ -5,7 +5,7 @@ import { SummaryGenerator, summaryPrompt } from "@rotta/core";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { summaryBatchSize } from "../src/Project.ts";
 import {
   layerWorkersAiSummaries,
@@ -13,7 +13,7 @@ import {
   summaryMaxTokens,
   type TextModels,
 } from "../src/summaries.ts";
-import { digest, request, snapshot, tool, toolResult } from "./helpers.ts";
+import { createProject, digest, request, snapshot, tool, toolResult } from "./helpers.ts";
 
 const author = "author@example.com";
 
@@ -124,6 +124,12 @@ const shownSummary = async (project: string, id: number) =>
   ).items[0]!.summary;
 
 describe("the Project object's summaries alarm", () => {
+  beforeAll(async () => {
+    for (const project of ["sum-new", "sum-fail", "sum-during", "sum-backlog"]) {
+      await createProject(author, project);
+    }
+  });
+
   it("summarizes a new thing with a body, with the configured model, after a write", async () => {
     const { id } = await toolResult<{ id: number }>(
       await tool(author, "sum-new", "create", {

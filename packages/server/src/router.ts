@@ -1,6 +1,7 @@
 // The HTTP app: `/mcp`, serving the project the request's `X-Rotta-Project`
 // header names, by its own name when the header names one of its aliases (a
-// request naming none gets a server offering only `prime`),
+// request naming none, or a project the server doesn't have, gets a server
+// whose operation tools refuse the call and say how to choose a project),
 // `/_/version`, `/_/status` (the version and the backups of each project and
 // the directory), and the
 // dashboard (dashboard.ts): `/` lists the projects, `/<project>/` is a
@@ -20,7 +21,7 @@ import { addDashboard } from "./dashboard.ts";
 import { errorResponse, refuseHost, refuseWrite } from "./guard.ts";
 import { headerProject, isDashboardPageLoad } from "./project.ts";
 import { Store } from "./Store.ts";
-import { layerNoProjectServer, layerProjectServer } from "./tools.ts";
+import { layerProjectServer, layerUnservedServer } from "./tools.ts";
 
 export interface AppOptions {
   /** The server's version, reported by `/_/version` and in MCP `serverInfo`. */
@@ -70,12 +71,11 @@ export interface AppOptions {
 /**
  * The server's routes as a router layer. Each project's MCP server is built on
  * the first request naming the project and released once no request has used
- * it for five minutes, so a name nobody uses again, a mistyped
- * ROTTA_PROJECT say, doesn't hold one for the life of the server. Claude Code
- * keeps a stream open while connected, which keeps its server, and pi carries
- * on when its server is released between calls. A
- * project need not exist to be named: its server holds no database until the
- * project's first write creates one (ProjectDatabase.ts).
+ * it for five minutes, so a project nobody uses again doesn't hold one for the
+ * life of the server. Claude Code keeps a stream open while connected, which
+ * keeps its server, and pi carries on when its server is released between
+ * calls. Only a project the directory has gets a server; `create_project` is
+ * the only tool that adds one.
  */
 export const layerApp = (options: AppOptions) =>
   Layer.mergeAll(
@@ -88,7 +88,7 @@ export const layerApp = (options: AppOptions) =>
           lookup: (project: string) => serverOf(layerProjectServer(project, options.version)),
           idleTimeToLive: Duration.minutes(5),
         });
-        const noProject = yield* serverOf(layerNoProjectServer(options.version));
+        const unserved = yield* serverOf(layerUnservedServer(options.version));
 
         yield* router.add(
           "GET",
@@ -135,7 +135,7 @@ export const layerApp = (options: AppOptions) =>
             }
             const project = yield* headerProject(store, request);
             if (project === undefined) {
-              return yield* noProject.pipe(
+              return yield* unserved.pipe(
                 Effect.provideService(HttpServerRequest.HttpServerRequest, request),
               );
             }

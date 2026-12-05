@@ -1,0 +1,97 @@
+#!/bin/sh
+# Starts rotta's relay (`rotta mcp --harness claude-code`) for a Claude Code
+# session: the plugin's MCP server (../.mcp.json), run in the session's
+# directory.
+#
+# It runs the Node and CLI that `rotta setup` recorded, since Node may not be
+# on the PATH Claude Code gives it. They're in config.json's `relay`, but this
+# script can't parse JSON without Node, so it reads the same paths from the
+# `relay` file setup writes beside config.json: `node=<path>` and
+# `cli=<path>` lines. It reads the file; it never runs it.
+#
+# When the recorded Node is gone, as after Node is upgraded, it runs the
+# `node` on PATH; when the recorded CLI is gone, the `rotta` on PATH. When
+# neither works, or setup hasn't run, it says why on stderr, which Claude
+# Code keeps in the server's MCP log (mcp-logs-plugin-rotta-rotta), and
+# answers as a stand-in MCP server with no tools whose instructions say
+# what's wrong and how to fix it, so the session's model can tell the user.
+# Without that, /mcp shows only that the server failed.
+set -eu
+
+note() {
+  printf 'rotta: %s\n' "$*" >&2
+}
+
+# The message as a JSON string's contents.
+json_text() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\t\n' '  '
+}
+
+# Answers MCP requests on stdin, one JSON-RPC message a line, with no tools
+# and `$1` as the instructions and every error, until stdin closes.
+stand_in() {
+  note "$1"
+  text=$(json_text "rotta isn't connected in this session: $1")
+  while IFS= read -r line || [ -n "$line" ]; do
+    id=$(printf '%s' "$line" | sed -nE 's/.*"id"[[:space:]]*:[[:space:]]*("[^"]*"|-?[0-9]+).*/\1/p')
+    [ -n "$id" ] || continue
+    method=$(printf '%s' "$line" | sed -nE 's/.*"method"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+    case $method in
+      initialize)
+        version=$(printf '%s' "$line" | sed -nE 's/.*"protocolVersion"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p')
+        result="{\"protocolVersion\":\"${version:-2025-06-18}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rotta\",\"version\":\"0\"},\"instructions\":\"$text\"}"
+        ;;
+      ping) result="{}" ;;
+      tools/list) result="{\"tools\":[]}" ;;
+      tools/call) result="{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}" ;;
+      *)
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"%s"}}\n' "$id" "$text"
+        continue
+        ;;
+    esac
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+  done
+  exit 1
+}
+
+# config.ts's configFile: an absolute XDG_CONFIG_HOME, else ~/.config.
+case "${XDG_CONFIG_HOME:-}" in
+  /*) config_home=$XDG_CONFIG_HOME ;;
+  *)
+    [ -n "${HOME:-}" ] || stand_in "neither XDG_CONFIG_HOME nor HOME is set, so the rotta config can't be found"
+    config_home=$HOME/.config
+    ;;
+esac
+file=$config_home/rotta/relay
+setup="run \`rotta setup\` in a terminal (install the CLI first with \`npm install -g rotta\`), then restart Claude Code or run /mcp to reconnect"
+
+[ -f "$file" ] || stand_in "rotta isn't set up on this machine: $file is missing. To connect Claude Code, $setup."
+
+node=
+cli=
+while IFS= read -r line || [ -n "$line" ]; do
+  case $line in
+    node=*) node=${line#node=} ;;
+    cli=*) cli=${line#cli=} ;;
+  esac
+done <"$file"
+
+[ -n "$node" ] && [ -n "$cli" ] || stand_in "$file doesn't name the Node and CLI to run. To fix it, $setup."
+
+if [ ! -f "$cli" ]; then
+  if rotta=$(command -v rotta); then
+    note "the rotta CLI that rotta setup recorded, $cli, isn't there any more; running $rotta. To record it, $setup."
+    exec "$rotta" mcp --harness claude-code
+  fi
+  stand_in "the rotta CLI that rotta setup recorded, $cli, isn't there any more (moved or upgraded?), and there's no rotta on PATH. To fix it, $setup."
+fi
+if [ ! -x "$node" ]; then
+  if found=$(command -v node); then
+    note "the Node that rotta setup recorded, $node, isn't there any more; running $found. To record it, $setup."
+    node=$found
+  else
+    stand_in "the Node that rotta setup recorded, $node, isn't there any more (moved or upgraded?), and there's no node on PATH. To fix it, $setup."
+  fi
+fi
+
+exec "$node" "$cli" mcp --harness claude-code
