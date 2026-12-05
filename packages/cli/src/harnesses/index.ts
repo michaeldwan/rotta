@@ -3,5 +3,6 @@
 import type { HarnessAdapter } from "./adapter.ts";
 import { claudeCode } from "./claude-code.ts";
 import { generic } from "./generic.ts";
+import { pi } from "./pi.ts";
 
-export const adapters: ReadonlyArray<HarnessAdapter> = [claudeCode, generic];
+export const adapters: ReadonlyArray<HarnessAdapter> = [claudeCode, pi, generic];
