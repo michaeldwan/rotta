@@ -1,0 +1,48 @@
+#!/bin/sh
+# Starts rotta's relay (`rotta mcp --harness claude-code`) for a Claude Code
+# session: the plugin's MCP server (../.mcp.json), run in the session's
+# directory.
+#
+# It runs the Node and CLI that `rotta setup` recorded, since Node may not be
+# on the PATH Claude Code gives it. They're in config.json's `relay`, but this
+# script can't parse JSON without Node, so it reads the same paths from the
+# `relay` file setup writes beside config.json: `node=<path>` and
+# `cli=<path>` lines. It reads the file; it never runs it.
+#
+# When setup hasn't run or the recorded paths are gone, it says so on stderr
+# and exits 1. Claude Code keeps the message in the server's MCP log
+# (mcp-logs-plugin-rotta-rotta); /mcp shows only that the server failed.
+set -eu
+
+fail() {
+  printf 'rotta: %s\n' "$*" >&2
+  exit 1
+}
+
+# config.ts's configFile: an absolute XDG_CONFIG_HOME, else ~/.config.
+case "${XDG_CONFIG_HOME:-}" in
+  /*) config_home=$XDG_CONFIG_HOME ;;
+  *)
+    [ -n "${HOME:-}" ] || fail "neither XDG_CONFIG_HOME nor HOME is set, so the rotta config can't be found"
+    config_home=$HOME/.config
+    ;;
+esac
+file=$config_home/rotta/relay
+setup="run \`rotta setup\` in a terminal (install the CLI first with \`npm install -g rotta\`), then restart Claude Code or run /mcp to reconnect"
+
+[ -f "$file" ] || fail "rotta isn't set up on this machine: $file is missing. To connect Claude Code, $setup."
+
+node=
+cli=
+while IFS= read -r line || [ -n "$line" ]; do
+  case $line in
+    node=*) node=${line#node=} ;;
+    cli=*) cli=${line#cli=} ;;
+  esac
+done <"$file"
+
+[ -n "$node" ] && [ -n "$cli" ] || fail "$file doesn't name the Node and CLI to run. To fix it, $setup."
+[ -x "$node" ] || fail "the Node that rotta setup recorded, $node, isn't there any more (moved or upgraded?). To fix it, $setup."
+[ -f "$cli" ] || fail "the rotta CLI that rotta setup recorded, $cli, isn't there any more (moved or upgraded?). To fix it, $setup."
+
+exec "$node" "$cli" mcp --harness claude-code

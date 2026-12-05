@@ -13,6 +13,9 @@
 //     "relay": { "node": "/abs/bin/node", "cli": "/abs/rotta/dist/main.js" }
 //   }
 //
+// `rotta setup` writes `relay`, and the same paths in the `relay` file
+// beside this one (`relayFile`), for launchers that can't read JSON.
+//
 // A `paths` rule applies to its directory and everything under it, compared
 // by whole path segments; where several apply, the longest wins, for each key
 // on its own. `rotta config set` and `rotta config unset` edit the file,
@@ -403,20 +406,53 @@ const writeConfigFile = (file: string, config: Json): void => {
 };
 
 /**
+ * `relay` next to the config file: the recorded Node and CLI paths again, as
+ * `node=<path>` and `cli=<path>` lines, for a launcher that has no Node to
+ * read JSON with until it knows Node's path, such as the Claude Code
+ * plugin's (`harness/claude-code/scripts/relay`). It reads the lines and
+ * doesn't run the file. `recordRelay` writes both, so they agree.
+ */
+export const relayFile = (env: NodeJS.ProcessEnv = process.env): string =>
+  join(dirname(configFile(env)), "relay");
+
+/** The text of `relayFile` for `relay`. */
+export const relayFileText = (relay: RelayPaths): string =>
+  "# Written by `rotta setup`, which also records these in config.json's relay. A harness\n" +
+  "# launcher runs `<node> <cli> mcp`. Run `rotta setup` again to change them.\n" +
+  `node=${relay.node}\ncli=${relay.cli}\n`;
+
+/**
  * Records the command that runs the relay as the config file's `relay`,
- * keeping the rest of the file, and returns the file and whether it changed.
- * Refuses a file that isn't a valid config, rather than overwrite it.
+ * keeping the rest of the file, and in `relayFile`, and returns the file and
+ * whether either changed. Refuses a file that isn't a valid config, rather
+ * than overwrite it, and a path a line can't hold.
  */
 export const recordRelay = (
   relay: RelayPaths,
   env: NodeJS.ProcessEnv = process.env,
 ): { readonly file: string; readonly changed: boolean } => {
+  for (const path of [relay.node, relay.cli]) {
+    if (/[\r\n]/.test(path)) throw new Error(`${JSON.stringify(path)} has a line break`);
+  }
   const file = configFile(env);
   const { config, error } = readConfig(file);
   if (error) throw new Error(`${file} ${error}; fix or remove it first`);
-  const changed = config.relay?.node !== relay.node || config.relay?.cli !== relay.cli;
-  if (changed) {
+  const inConfig = config.relay?.node === relay.node && config.relay?.cli === relay.cli;
+  if (!inConfig) {
     writeConfigFile(file, { ...(config as Json), relay: { node: relay.node, cli: relay.cli } });
   }
-  return { file, changed };
+  const launcherFile = relayFile(env);
+  const text = relayFileText(relay);
+  let current: string | undefined;
+  try {
+    current = readFileSync(launcherFile, "utf8");
+  } catch {
+    current = undefined;
+  }
+  if (current !== text) {
+    const partial = `${launcherFile}.${process.pid}.tmp`;
+    writeFileSync(partial, text);
+    renameSync(partial, launcherFile);
+  }
+  return { file, changed: !inConfig || current !== text };
 };
