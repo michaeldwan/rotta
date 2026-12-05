@@ -1,7 +1,7 @@
 {
   "name": "@michaeldwan/pi-rotta",
   "version": "2026.12.1",
-  "description": "A pi extension that adds the rotta procedures (skills and /rotta-* commands) to projects on the rotta MCP server.",
+  "description": "A pi extension that connects pi to rotta through the rotta CLI's relay, and adds the rotta procedures (skills and /rotta-* commands).",
   "keywords": [
     "agent",
     "ai",
