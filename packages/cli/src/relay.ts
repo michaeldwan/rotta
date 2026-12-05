@@ -9,7 +9,10 @@
 //   how to fix it. They're fetched once, before the relay starts answering.
 // - `tools/list` and `prompts/list` are the server's. When it can't be
 //   reached, they're the definitions bundled with the CLI, so a session
-//   never loses its tools.
+//   never loses its tools. A client checks each result against the output
+//   schema it listed, and a server of another version may have different
+//   ones, so the relay then asks the server again every `probeMs` and, once
+//   it answers, sends `list_changed` so the client lists the server's.
 // - `tools/call` and `prompts/get` go to the server as one stateless
 //   (2026-07-28) request each, in the project the call's `project` argument
 //   names, else the session directory's, sent as `X-Rotta-Project`.
@@ -64,6 +67,8 @@ export interface RelayOptions {
   readonly fetchFn?: typeof fetch | undefined;
   /** How long the instructions and the lists wait for the server. Default: 5 seconds. */
   readonly listTimeoutMs?: number | undefined;
+  /** How often to ask the server again after listing the bundled definitions. Default: 30 seconds. */
+  readonly probeMs?: number | undefined;
 }
 
 /** A failure the relay reports as a call's result: what failed, and how to fix it. */
@@ -209,6 +214,39 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
 
   let server: Server | undefined;
 
+  // Set while the client holds the bundled lists instead of the server's.
+  let probe: ReturnType<typeof setInterval> | undefined;
+  /** The server answered: have the client list its definitions in place of the bundled ones. */
+  const reached = () => {
+    if (probe === undefined) return;
+    clearInterval(probe);
+    probe = undefined;
+    void server?.sendToolListChanged().catch(() => {});
+    void server?.sendPromptListChanged().catch(() => {});
+  };
+  /** The client was given the bundled lists: ask the server again until it answers. */
+  const listedBundled = () => {
+    if (probe !== undefined) return;
+    probe = setInterval(() => {
+      const identity = resolve();
+      void forward(
+        identity,
+        "tools/list",
+        {},
+        {
+          project: identity.project.value,
+          timeoutMs: listTimeoutMs,
+        },
+      )
+        .then((listed) => {
+          if (listed.ok) reached();
+        })
+        .catch(() => {});
+    }, options.probeMs ?? 30_000);
+    // The probe doesn't keep the relay running once the harness is done with it.
+    probe.unref?.();
+  };
+
   /**
    * Sends one request to the session's server, in `project` or none, signed
    * in with the stored sign-in, which is refreshed once if the server refuses
@@ -319,10 +357,15 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   server = new Server(
     { name: "rotta", version },
     {
-      capabilities: { tools: {}, prompts: {} },
+      capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
       instructions: sessionInstructions(started, discovered),
     },
   );
+
+  server.onclose = () => {
+    clearInterval(probe);
+    probe = undefined;
+  };
 
   server.setRequestHandler(ListToolsRequestSchema, async (request) => {
     const identity = resolve();
@@ -330,9 +373,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       project: identity.project.value,
       timeoutMs: listTimeoutMs,
     });
-    return listed.ok && Array.isArray(listed.result["tools"])
-      ? (listed.result as never)
-      : { tools: bundled() as never };
+    if (listed.ok && Array.isArray(listed.result["tools"])) return listed.result as never;
+    listedBundled();
+    return { tools: bundled() as never };
   });
 
   server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
@@ -341,9 +384,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       project: identity.project.value,
       timeoutMs: listTimeoutMs,
     });
-    return listed.ok && Array.isArray(listed.result["prompts"])
-      ? (listed.result as never)
-      : { prompts: promptList as never };
+    if (listed.ok && Array.isArray(listed.result["prompts"])) return listed.result as never;
+    listedBundled();
+    return { prompts: promptList as never };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -363,6 +406,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       meta: metaOf(request.params),
     });
     if (!forwarded.ok) return toolError(forwarded.refused);
+    reached();
     return withDirectoryFix(forwarded.result as CallToolResult, identity);
   });
 
@@ -372,7 +416,10 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       project: identity.project.value,
       meta: metaOf(request.params),
     });
-    if (forwarded.ok) return forwarded.result as never;
+    if (forwarded.ok) {
+      reached();
+      return forwarded.result as never;
+    }
     const { message, fix } = forwarded.refused;
     throw new McpError(ErrorCode.InternalError, fix ? `${message}. Fix: ${fix}` : message);
   });
@@ -408,7 +455,11 @@ const withDirectoryFix = (result: CallToolResult, identity: Identity): CallToolR
 export const runRelay = async (options: RelayOptions = {}): Promise<void> => {
   const server = await makeRelay(options);
   const closed = new Promise<void>((resolve) => {
-    server.onclose = () => resolve();
+    const stop = server.onclose;
+    server.onclose = () => {
+      stop?.();
+      resolve();
+    };
   });
   await server.connect(new StdioServerTransport());
   // A harness that closes stdin is done with the relay.

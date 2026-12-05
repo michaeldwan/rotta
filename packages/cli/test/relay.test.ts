@@ -5,6 +5,7 @@
 // own. tests/mcp/relay.test.ts runs it as a process against a real server.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { listTools, promptList, RottaToolkit } from "@rotta/server";
 import { assert, describe, it } from "vitest";
 import { saveSignIn, storedSignIn } from "../src/credentials.ts";
@@ -356,6 +357,29 @@ describe("rotta mcp", () => {
     assert.strictEqual(refused.body["code"], "server_unreachable");
     assert.include(refused.body["message"], "ECONNREFUSED");
     assert.include(refused.body["fix"], "rotta identify");
+  });
+
+  it("has the client list the server's tools once it answers after the bundled ones were listed", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const down = standIn({ down: true }).fetchFn;
+    const live = standIn().fetchFn;
+    let up = false;
+    const { client } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: ((input, init) => (up ? live : down)(input, init)) as typeof fetch,
+      probeMs: 20,
+    });
+    let changed!: () => void;
+    const notified = new Promise<void>((resolve) => (changed = resolve));
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => changed());
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    up = true;
+    await notified;
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["from_server"]);
+    await client.close();
   });
 
   it("says to check the URL when it answers with something other than MCP", async () => {
