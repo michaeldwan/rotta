@@ -218,7 +218,7 @@ describe("rotta mcp", () => {
       expect(refused.isError).toBe(true);
       expect(refused.body).toMatchObject({ code: "unknown_project", project: "absent" });
       expect(refused.body.existing).toEqual(expect.arrayContaining(["things", "elsewhere"]));
-      expect(refused.body.message).toContain("create_project");
+      expect(refused.body.fix).toContain("create_project");
       const created = await r.call("create_project", { project: "absent" });
       expect(created.isError, created.text).toBe(false);
       const listed = await r.call("list", { project: "absent" });
@@ -239,8 +239,8 @@ describe("rotta mcp", () => {
       const refused = await r.call("ready");
       expect(refused.isError).toBe(true);
       expect(refused.body.code).toBe("no_project");
-      expect(refused.body.message).toContain("Pass `project`");
-      expect(refused.body.message).toContain("rotta config set project <name> --path");
+      expect(refused.body.fix).toContain("Pass `project`");
+      expect(refused.body.fix).toContain("rotta config set project <name> --path");
       const created = await r.call("create_project", { project: "plain-dir" });
       expect(created.isError, created.text).toBe(false);
       const ready = await r.call("ready", { project: "plain-dir" });

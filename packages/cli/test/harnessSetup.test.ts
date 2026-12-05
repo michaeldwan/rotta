@@ -238,6 +238,10 @@ describe("rotta setup", () => {
     assert.strictEqual(report.url, undefined);
     assert.strictEqual(report.relay, undefined);
     assert.isFalse(existsSync(s.configFile));
+    // An invalid config file doesn't stand in the way of removing.
+    await s.writeConfig("{not json");
+    const again = await setup(s, { adapters: [one.adapter], remove: true });
+    assert.isTrue(again.ok);
   });
 
   it("signs in to a server that needs it, once", async () => {

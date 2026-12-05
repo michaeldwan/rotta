@@ -269,8 +269,6 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
   const source: IntegrationSource =
     options.from === undefined ? { kind: "published" } : checkoutSource(options.from);
   const file = configFile(env);
-  const { error } = readConfig(file);
-  if (error) throw new SetupError(`${file} ${error}; fix or remove it first`);
   const { paths } = options;
   const context: AdapterContext = {
     env,
@@ -286,6 +284,9 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
   let signIn: SignInReport | undefined;
   let relay: SetupReport["relay"];
   if (options.remove !== true) {
+    // Removing needs only each harness's own registration, not the config file.
+    const { error } = readConfig(file);
+    if (error) throw new SetupError(`${file} ${error}; fix or remove it first`);
     if (!existsSync(paths.cli)) throw new SetupError(`the CLI script ${paths.cli} doesn't exist`);
     url = saveUrl(options.url, env, options.cwd);
     const recorded = recordRelay(paths, env);

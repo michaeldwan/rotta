@@ -99,8 +99,9 @@ const unknownProject = (project: string, existing: ReadonlyArray<string>): ToolR
   message:
     `no project ${JSON.stringify(project)} on this server. ` +
     (existing.length === 0
-      ? "No projects exist yet. "
-      : `Existing projects: ${existing.join(", ")}. `) +
+      ? "No projects exist yet."
+      : `Existing projects: ${existing.join(", ")}.`),
+  fix:
     "Pass an existing project as `project`, or check the name with `rotta identify`. " +
     `If the human wants a new project by this name, call create_project with project ${JSON.stringify(project)}.`,
   project,
@@ -108,17 +109,24 @@ const unknownProject = (project: string, existing: ReadonlyArray<string>): ToolR
 });
 
 /** A call whose request names no project. */
-const noProject = (argument: string | undefined): ToolRefusal => ({
-  code: "no_project",
-  message:
-    argument === undefined
-      ? "This session names no project. Pass `project`: the project the human names, or the " +
-        "`project.value` of `rotta identify` run in the session's directory. Call `projects` to " +
-        "list the server's projects, and create_project only when the human wants a new one."
-      : "The server reads a call's project from its X-Rotta-Project header, and this request " +
-        "sends none. Connect through the rotta relay (`rotta mcp`), which sends `project` as " +
-        "that header, or send the header yourself.",
-});
+const noProject = (argument: string | undefined): ToolRefusal =>
+  argument === undefined
+    ? {
+        code: "no_project",
+        message: "This session names no project.",
+        fix:
+          "Pass `project`: the project the human names, or the `project.value` of `rotta identify` " +
+          "run in the session's directory. Call `projects` to list the server's projects, and " +
+          "create_project only when the human wants a new one.",
+      }
+    : {
+        code: "no_project",
+        message:
+          "The server reads a call's project from its X-Rotta-Project header, and this request sends none.",
+        fix:
+          "Connect through the rotta relay (`rotta mcp`), which sends `project` as that header, " +
+          "or send the header yourself.",
+      };
 
 /** A call whose `project` argument names a different project from its request's header. */
 const projectMismatch = (argument: string, header: string): ToolRefusal =>

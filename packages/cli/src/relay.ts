@@ -12,7 +12,9 @@
 //   never loses its tools. A client checks each result against the output
 //   schema it listed, and a server of another version may have different
 //   ones, so the relay then asks the server again every `probeMs` and, once
-//   it answers, sends `list_changed` so the client lists the server's.
+//   it answers, sends `list_changed` so the client lists the server's. It
+//   does the same when a call reaches a server other than the one the lists
+//   came from, as after the directory's URL changes.
 // - `tools/call` and `prompts/get` go to the server as one stateless
 //   (2026-07-28) request each, in the project the call's `project` argument
 //   names, else the session directory's, sent as `X-Rotta-Project`.
@@ -67,6 +69,8 @@ export interface RelayOptions {
   readonly fetchFn?: typeof fetch | undefined;
   /** How long the instructions and the lists wait for the server. Default: 5 seconds. */
   readonly listTimeoutMs?: number | undefined;
+  /** How long the relay waits for the server's instructions before starting without them. Default: twice `listTimeoutMs`. */
+  readonly discoverTimeoutMs?: number | undefined;
   /** How often to ask the server again after listing the bundled definitions. Default: 30 seconds. */
   readonly probeMs?: number | undefined;
 }
@@ -214,19 +218,26 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
 
   let server: Server | undefined;
 
-  // Set while the client holds the bundled lists instead of the server's.
+  // Where the client's tool and prompt lists came from: a server's URL, or
+  // `bundled` for the definitions built into the CLI. A client checks results
+  // against the output schemas it listed, so when calls reach a server the
+  // lists didn't come from, it's told to list again.
+  let listedFrom: string | undefined;
+  // Set while the client holds the bundled lists: asks the server again.
   let probe: ReturnType<typeof setInterval> | undefined;
-  /** The server answered: have the client list its definitions in place of the bundled ones. */
-  const reached = () => {
-    if (probe === undefined) return;
+  /** A request reached the server at `url`: if the client's lists came from elsewhere, have it list again. */
+  const reached = (url: string | undefined) => {
+    if (url === undefined || listedFrom === undefined || listedFrom === url) return;
     clearInterval(probe);
     probe = undefined;
+    listedFrom = undefined;
     void server?.sendToolListChanged().catch(() => {});
     void server?.sendPromptListChanged().catch(() => {});
   };
-  /** The client was given the bundled lists: ask the server again until it answers. */
-  const listedBundled = () => {
-    if (probe !== undefined) return;
+  /** The client was given the lists from `from`; for the bundled ones, ask the server again until it answers. */
+  const listed = (from: string) => {
+    listedFrom = from;
+    if (from !== "bundled" || probe !== undefined) return;
     probe = setInterval(() => {
       const identity = resolve();
       void forward(
@@ -238,8 +249,8 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
           timeoutMs: listTimeoutMs,
         },
       )
-        .then((listed) => {
-          if (listed.ok) reached();
+        .then((answer) => {
+          if (answer.ok) reached(identity.url.value);
         })
         .catch(() => {});
     }, options.probeMs ?? 30_000);
@@ -342,18 +353,43 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
 
   const started = resolve();
   // Whatever goes wrong, the relay starts and each call reports its own cause.
-  const discovered: Forwarded = await forward(
-    started,
-    "server/discover",
-    {},
-    { project: started.project.value, timeoutMs: listTimeoutMs },
-  ).catch((error): Forwarded => ({
-    ok: false,
-    refused: {
-      code: "server_unreachable",
-      message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
-    },
-  }));
+  // A harness waits only so long for a server to start, and renewing a
+  // sign-in can wait for another relay's lock, so the relay starts without
+  // the server's instructions after `discoverTimeoutMs`. A renewal still in
+  // flight carries on and saves its token.
+  const discoverTimeoutMs = options.discoverTimeoutMs ?? 2 * listTimeoutMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const discovered: Forwarded = await Promise.race([
+    forward(
+      started,
+      "server/discover",
+      {},
+      {
+        project: started.project.value,
+        timeoutMs: listTimeoutMs,
+      },
+    ).catch((error): Forwarded => ({
+      ok: false,
+      refused: {
+        code: "server_unreachable",
+        message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
+      },
+    })),
+    new Promise<Forwarded>((done) => {
+      timer = setTimeout(
+        () =>
+          done({
+            ok: false,
+            refused: {
+              code: "server_unreachable",
+              message: `the rotta server didn't send its instructions within ${discoverTimeoutMs / 1000} seconds`,
+            },
+          }),
+        discoverTimeoutMs,
+      );
+    }),
+  ]);
+  clearTimeout(timer);
   server = new Server(
     { name: "rotta", version },
     {
@@ -369,23 +405,29 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
 
   server.setRequestHandler(ListToolsRequestSchema, async (request) => {
     const identity = resolve();
-    const listed = await forward(identity, "tools/list", paramsOf(request.params), {
+    const answer = await forward(identity, "tools/list", paramsOf(request.params), {
       project: identity.project.value,
       timeoutMs: listTimeoutMs,
     });
-    if (listed.ok && Array.isArray(listed.result["tools"])) return listed.result as never;
-    listedBundled();
+    if (answer.ok && Array.isArray(answer.result["tools"])) {
+      listed(identity.url.value!);
+      return answer.result as never;
+    }
+    listed("bundled");
     return { tools: bundled() as never };
   });
 
   server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
     const identity = resolve();
-    const listed = await forward(identity, "prompts/list", paramsOf(request.params), {
+    const answer = await forward(identity, "prompts/list", paramsOf(request.params), {
       project: identity.project.value,
       timeoutMs: listTimeoutMs,
     });
-    if (listed.ok && Array.isArray(listed.result["prompts"])) return listed.result as never;
-    listedBundled();
+    if (answer.ok && Array.isArray(answer.result["prompts"])) {
+      listed(identity.url.value!);
+      return answer.result as never;
+    }
+    listed("bundled");
     return { prompts: promptList as never };
   });
 
@@ -406,7 +448,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       meta: metaOf(request.params),
     });
     if (!forwarded.ok) return toolError(forwarded.refused);
-    reached();
+    reached(identity.url.value);
     return withDirectoryFix(forwarded.result as CallToolResult, identity);
   });
 
@@ -417,7 +459,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       meta: metaOf(request.params),
     });
     if (forwarded.ok) {
-      reached();
+      reached(identity.url.value);
       return forwarded.result as never;
     }
     const { message, fix } = forwarded.refused;
@@ -442,12 +484,13 @@ const withDirectoryFix = (result: CallToolResult, identity: Identity): CallToolR
     return result;
   }
   if (typeof refusal !== "object" || refusal === null) return result;
-  const { code, message } = refusal as { code?: unknown; message?: unknown };
-  if (code !== "no_project" || typeof message !== "string") return result;
+  const { code, fix: serverFix } = refusal as { code?: unknown; fix?: unknown };
+  if (code !== "no_project") return result;
   const { missing, fix } = identity.project;
+  const directory = `The session's directory has none (${missing}); to set one for it, ${fix}.`;
   return toolError({
     ...refusal,
-    message: `${message} The session's directory has none (${missing}); to set one for it, ${fix}.`,
+    fix: typeof serverFix === "string" ? `${serverFix} ${directory}` : directory,
   });
 };
 

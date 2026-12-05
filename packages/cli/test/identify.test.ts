@@ -146,6 +146,15 @@ describe("the url", () => {
     assert.include("missing" in identity.url ? identity.url.missing : "", "ftp://file.example");
   });
 
+  it("names the paths rule, not the global URL, as the fix for a rule's bad URL", async () => {
+    const s = await scratch();
+    const dir = await s.directory("a");
+    await s.writeConfig({ url: "https://rotta.example/mcp", paths: { [dir]: { url: "ftp://x" } } });
+    const identity = run(dir, s.env);
+    assert.isUndefined(identity.url.value);
+    assert.include("fix" in identity.url ? identity.url.fix : "", `--path ${dir}`);
+  });
+
   it("ignores a config file that isn't valid, saying why", async () => {
     const s = await scratch();
     await s.writeConfig("{ not json");

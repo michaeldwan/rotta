@@ -208,7 +208,7 @@ describe("a request naming a project the server lacks", () => {
       assert.strictEqual(refusal.code, "unknown_project", name);
       assert.strictEqual(refusal.project, "missing");
       assert.deepStrictEqual(refusal.existing, ["other", "things"]);
-      assert.include(refusal.message, "create_project");
+      assert.include(refusal.fix, "create_project");
     }
     assert.notInclude(await session().succeed("projects"), { name: "missing" });
     // A project argument naming another project is refused as different.
@@ -238,7 +238,7 @@ describe("a request naming no project", () => {
     assert.include(instructions, "`create_project`");
     const refusal = await none.refuse("list");
     assert.strictEqual(refusal.code, "no_project");
-    assert.include(refusal.message, "rotta identify");
+    assert.include(refusal.fix, "rotta identify");
     // The server reads the project from the header, not the argument.
     const argument = await none.refuse("list", { project: "things" });
     assert.strictEqual(argument.code, "no_project");

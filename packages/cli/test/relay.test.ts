@@ -246,7 +246,11 @@ describe("rotta mcp", () => {
     await s.writeConfig({ url });
     await signIn(s, "good");
     const fake = standIn({
-      refusal: { code: "no_project", message: "This session names no project." },
+      refusal: {
+        code: "no_project",
+        message: "This session names no project.",
+        fix: "Pass `project`.",
+      },
     });
     const dir = await s.directory("plain");
     const { call, instructions } = await connect({ cwd: dir, env: s.env, fetchFn: fake.fetchFn });
@@ -257,7 +261,8 @@ describe("rotta mcp", () => {
     assert.isTrue(refused.isError);
     assert.strictEqual(refused.body["code"], "no_project");
     assert.include(refused.body["message"], "This session names no project.");
-    assert.include(refused.body["message"], `rotta config set project <name> --path ${dir}`);
+    assert.include(refused.body["fix"], "Pass `project`.");
+    assert.include(refused.body["fix"], `rotta config set project <name> --path ${dir}`);
     assert.isNull(fake.seen.at(-1)!.headers.get("x-rotta-project"));
   });
 
@@ -380,6 +385,59 @@ describe("rotta mcp", () => {
     await notified;
     assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["from_server"]);
     await client.close();
+  });
+
+  it("has the client list again when calls reach another server than the lists came from", async () => {
+    const s = await scratchHome();
+    /** Loopback servers, which need no sign-in, each listing a tool named for its port. */
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const port = new URL(String(input)).port;
+      const body = JSON.parse(String(init?.body)) as { id: number; method: string };
+      const result =
+        body.method === "tools/list"
+          ? { tools: [{ name: `tool_${port}`, inputSchema: { type: "object" } }] }
+          : body.method === "server/discover"
+            ? { instructions: "From the server." }
+            : { content: [{ type: "text", text: "{}" }] };
+      return Response.json({ jsonrpc: "2.0", id: body.id, result });
+    }) as typeof fetch;
+    const env = { ...s.env, ROTTA_PROJECT: "acme", ROTTA_MCP_URL: "http://127.0.0.1:1001/mcp" };
+    const { client, call } = await connect({ cwd: await s.directory("work"), env, fetchFn });
+    let changed!: () => void;
+    const notified = new Promise<void>((resolve) => (changed = resolve));
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => changed());
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["tool_1001"]);
+    env.ROTTA_MCP_URL = "http://127.0.0.1:1002/mcp";
+    await call("tool_1001");
+    await notified;
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["tool_1002"]);
+    await client.close();
+  });
+
+  it("starts with the bundled tools when the server's instructions aren't an object or are slow", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const nullResult = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number };
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: null });
+    }) as typeof fetch;
+    const odd = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: nullResult,
+    });
+    assert.include(odd.instructions, "couldn't be asked for its instructions");
+    assert.deepStrictEqual(toolNames((await odd.client.listTools()).tools), bundledNames);
+    await odd.client.close();
+
+    const slow = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: (() => new Promise<Response>(() => {})) as typeof fetch,
+      discoverTimeoutMs: 50,
+    });
+    assert.include(slow.instructions, "didn't send its instructions within 0.05 seconds");
   });
 
   it("says to check the URL when it answers with something other than MCP", async () => {

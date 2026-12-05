@@ -2,11 +2,12 @@
 // with pi's session and model, and the setup adapter that installs it. The
 // extension runs against a fake pi API; the adapter against a fake `pi`
 // program or an injected runner, so no real pi is read or changed.
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, assert, describe, it, vi } from "vitest";
 import extension, { literal, relayPaths, relayServer } from "../../../harness/pi/index.ts";
+import { recordRelay, relayFile } from "../src/config.ts";
 import type { AdapterContext, CommandResult } from "../src/harnesses/adapter.ts";
 import { parsePiList, pi } from "../src/harnesses/pi.ts";
 import { runSetup } from "../src/setup.ts";
@@ -137,6 +138,12 @@ describe("the pi extension", () => {
     assert.match(problem(relayPaths(s.env)), /doesn't exist\. Run `rotta setup`/);
     await s.writeConfig("{not json");
     assert.match(problem(relayPaths(s.env)), /isn't valid JSON/);
+    // The relay file setup writes beside it still starts the relay, which reports the invalid file.
+    await s.writeConfig({});
+    recordRelay(paths, s.env);
+    await s.writeConfig("{not json");
+    assert.deepStrictEqual(relayPaths(s.env), paths);
+    await rm(relayFile(s.env));
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
     assert.match(problem(relayPaths(s.env)), /doesn't say where the rotta CLI is/);
     const gone = join(s.home, "gone.js");
@@ -146,6 +153,15 @@ describe("the pi extension", () => {
     // A recorded Node that's gone is replaced by the one running pi.
     await s.writeConfig({ relay: { node: join(s.home, "old-node"), cli: main } });
     assert.deepStrictEqual(relayPaths(s.env), { node: process.execPath, cli: main });
+    // pi built as a standalone binary runs the `node` on PATH.
+    const bin = await s.directory("bin");
+    await writeFile(join(bin, "node"), "#!/bin/sh\n");
+    await chmod(join(bin, "node"), 0o755);
+    assert.deepStrictEqual(relayPaths({ ...s.env, PATH: `/nowhere:${bin}` }, false), {
+      node: join(bin, "node"),
+      cli: main,
+    });
+    assert.include(problem(relayPaths({ ...s.env, PATH: "/nowhere" }, false)), "old-node");
     await s.writeConfig({ relay: paths });
     assert.deepStrictEqual(relayPaths(s.env), paths);
   });
@@ -182,8 +198,10 @@ const fakeContext = (
     paths,
     relay: () => ({ command: paths.node, args: [paths.cli], env: {} }),
     which: (program) => (program === "pi" ? "/fake/bin/pi" : undefined),
-    run: (program, args) => {
+    run: (program, args, runOptions) => {
       assert.strictEqual(program, "/fake/bin/pi");
+      // Outside any project, whose own packages aren't setup's.
+      assert.strictEqual(runOptions?.cwd, "/");
       calls.push(args);
       if (args[0] === options.fail) return { status: 1, stdout: "", stderr: "npm is offline" };
       if (args[0] === "list") return ok(options.list ?? listing());
@@ -301,6 +319,30 @@ describe("the pi adapter", () => {
     ]);
     const none = fakeContext();
     assert.strictEqual((await pi.remove(none.context)).status, "unchanged");
+  });
+
+  it("replaces the repository installed from GitHub or a checkout's root, and a filtered copy", async () => {
+    const repository = await copyOfExtension("rotta-workspace");
+    const filtered = await copyOfExtension();
+    const old = fakeContext({
+      list: [
+        "User packages:",
+        "  https://github.com/michaeldwan/rotta",
+        `    ${await copyOfExtension("rotta-workspace")}`,
+        "  ../src/rotta",
+        `    ${repository}`,
+        "  npm:@michaeldwan/pi-rotta (filtered)",
+        `    ${filtered}`,
+        "",
+      ].join("\n"),
+    });
+    assert.strictEqual((await pi.register(old.context)).status, "changed");
+    assert.deepStrictEqual(old.calls, [
+      ["list"],
+      ["remove", "https://github.com/michaeldwan/rotta"],
+      ["remove", repository],
+      ["update", "npm:@michaeldwan/pi-rotta"],
+    ]);
   });
 
   it("runs from rotta setup against a pi on PATH", async () => {

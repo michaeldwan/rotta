@@ -235,6 +235,24 @@ describe("authorize", () => {
     assert.deepStrictEqual(stand.refreshes, ["r0", "r1"]);
   });
 
+  it("uses the sign-in another process renewed first when its own renewal is refused", async () => {
+    const s = await scratchHome();
+    const stand = await authorizationServer();
+    await writeCredentials(s, { [server]: stand.signIn(Date.now() - hour) });
+    // Another relay renews with the same refresh token just before this one's request arrives.
+    const fetchFn = (async () => {
+      await writeCredentials(s, {
+        [server]: { ...stand.signIn(Date.now() + hour, { refresh: "r1" }), access_token: "a1" },
+      });
+      return Response.json(
+        { error: "invalid_grant", error_description: "refresh token already used" },
+        { status: 400 },
+      );
+    }) as typeof fetch;
+    const result = await authorize(url, { env: s.env, fetchFn });
+    assert.deepStrictEqual(result, { kind: "bearer", header: "Bearer a1", token: "a1" });
+  });
+
   it("is signed out when the server refuses the refresh token, keeping the entry", async () => {
     const s = await scratchHome();
     const stand = await authorizationServer();

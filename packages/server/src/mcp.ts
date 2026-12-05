@@ -38,6 +38,7 @@ export const InternalRefusal = Schema.Struct({
 export const UnknownProjectRefusal = Schema.Struct({
   code: Schema.Literal("unknown_project"),
   message: Schema.String,
+  fix: Schema.String,
   project: Schema.String,
   existing: Schema.Array(Schema.String),
 });
@@ -46,6 +47,7 @@ export const UnknownProjectRefusal = Schema.Struct({
 export const NoProjectRefusal = Schema.Struct({
   code: Schema.Literal("no_project"),
   message: Schema.String,
+  fix: Schema.String,
 });
 
 /**
