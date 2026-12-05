@@ -107,47 +107,51 @@ back.
 
 ## Try a change with an agent
 
-Start `worker-dev`, then start your agent from the checkout with the dev
-server's URL. The integrations have no default server, and a `ROTTA_MCP_URL`
-in your shell profile points at your own deployment, so set it for the session.
-Check too that no other MCP configuration your agent loads names a `rotta`
-server on your deployment, or the session's writes land there.
-
-Claude Code and pi load the integration straight from the checkout:
-
-```sh
-ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
-  claude --plugin-dir harness/claude-code
-ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
-  pi -e ./harness/pi
-```
-
-Codex uses the integration you've installed (see
-[Connect agents](docs/connect-agents.md)), so point it at the dev server for
-the session:
+Start `worker-dev`, then connect agents to it from a scratch home: a
+temporary directory standing in for your home, so setup installs this
+checkout's integrations there and leaves your own agents alone. Point `HOME`,
+every XDG variable and each agent's config directory inside it. Resolve Node
+first: `bin/rotta-dev` runs `mise which node`, which fails once `HOME` points
+at the scratch home, because mise's trust records stay in your real home.
 
 ```sh
-codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
+checkout="$PWD"
+node="$(mise which node)"
+S="$(mktemp -d)"
+export HOME="$S" XDG_CONFIG_HOME="$S/.config" XDG_DATA_HOME="$S/.local/share" XDG_CACHE_HOME="$S/.cache"
+export CLAUDE_CONFIG_DIR="$S/.claude" CODEX_HOME="$S/.codex" PI_CODING_AGENT_DIR="$S/.pi/agent"
+mkdir -p "$CODEX_HOME"   # codex refuses a CODEX_HOME that doesn't exist
+"$node" "$checkout/packages/cli/src/main.ts" setup --url http://127.0.0.1:8787 --from "$checkout"
 ```
 
-Codex copies the plugin when it's installed. To try changes to
-`harness/codex`, run `scripts/install-codex` with `CODEX_HOME` set to a
-scratch directory. It writes the `rotta` server to
-`$CODEX_HOME/config.toml` with `ROTTA_MCP_URL` -- or to
-`~/.codex/config.toml` when `CODEX_HOME` isn't set -- and installs the plugin
-from the checkout.
+Start `claude`, `codex` or `pi` from that shell. The relay runs this
+checkout's CLI from source, and Claude Code and pi load the checkout's
+integrations in place. Codex copies its plugin, so run setup again after
+changing `harness/codex`. Each agent needs its own model sign-in in the
+scratch home: sign in again, or pass an API key in the environment. Run
+`"$node" "$checkout/packages/cli/src/main.ts" identify` there to see which
+server and project a session will use.
+
+To point one session of your installed integration at the dev server
+instead, without changing any files, set the URL for that session:
+`ROTTA_MCP_URL=http://127.0.0.1:8787/mcp claude`, or `pi`. Codex starts the
+relay without your shell's environment, so this doesn't work for Codex. The
+session runs your installed CLI, not this checkout's.
 
 ### Use your checkout every day
 
-`mise run dogfood`, from a `main` checkout, installs the integrations from
-the checkout instead of from GitHub and npm, for each of Claude Code, pi and
-Codex on your PATH. Claude Code and pi load the checkout in place, so each
-`git pull` is the version you run; Codex copies the plugin, so run dogfood
-again after pulling. It refuses on any other branch, since every session
-would run that branch's integration code.
+`mise run dogfood`, from a `main` checkout, runs `rotta setup --from` the
+checkout for each of Claude Code, Codex and pi on your `PATH`, with this
+checkout's CLI as the relay. Claude Code and pi load the checkout in place,
+so each `git pull` is the version you run; Codex copies the plugin, so run
+dogfood again after pulling. It refuses on any other branch, since every
+session would run that branch's code.
 
-Codex needs `ROTTA_MCP_URL` set when you run it. If you installed pi's
-`npm:@michaeldwan/pi-rotta`, remove it first with `pi remove npm:@michaeldwan/pi-rotta`.
+It uses the server URL already in your rotta config file. The first time,
+pass it: `mise run dogfood -- --url https://rotta.example.com`. Arguments
+after `--` go to `rotta setup`, such as harness names to set up only those.
+Setup records mise's Node by its versioned path, so run dogfood again after
+mise upgrades Node.
 
 ## Checks and tests
 

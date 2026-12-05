@@ -1,137 +1,349 @@
 # Connect agents
 
-rotta integrates with [Claude Code](https://github.com/anthropics/claude-code),
-[pi](https://pi.dev), and [Codex](https://github.com/openai/codex). Each
-integration connects your agent to your server over MCP, adds commands for
-planning, executing, and triage, and tells the server which project you're in
-and who made each change. Any other Streamable HTTP MCP client can connect too;
-see [Other MCP clients](#other-mcp-clients).
+rotta connects [Claude Code](https://github.com/anthropics/claude-code),
+[Codex](https://github.com/openai/codex) and [pi](https://pi.dev) through
+the `rotta` CLI. Run `rotta setup` once on a machine. It saves your server's
+URL, signs you in, and installs each agent's integration. After that, every
+session in any directory has rotta's tools and the planning, executing and
+triage commands.
 
-None of the integrations need a clone of this repo.
+Each integration starts the CLI's relay, `rotta mcp`, in the session's
+directory. The relay works out the server and project for that directory on
+every call, and sends the call to the server with your stored sign-in. A
+change to the config file, your sign-in or a repo's git config applies to
+the next call, with no restart. Any other agent that can start a stdio MCP
+server can use the relay too; see [Other agents](#other-agents).
 
-## Install
+None of this needs a clone of this repo.
 
-For **Claude Code** and **pi**, export your server's `/mcp` URL in your shell
-profile and open a new shell (Codex reads its URL from `config.toml` instead):
+## Install the CLI
 
-```sh
-export ROTTA_MCP_URL=https://rotta.example.com/mcp
-```
-
-Each agent signs in once in your browser through Cloudflare Access using an
-email your Access policy allows.
-
-To point an agent at a
-[local deployment](cloudflare.md#run-the-deployment-repo-locally), use
-`http://127.0.0.1:8787/mcp` instead (no sign-in required).
-
-### Claude Code
+The CLI needs [Node](https://nodejs.org) 24.
 
 ```sh
-claude plugin marketplace add michaeldwan/rotta
-claude plugin install rotta@rotta
+npm install -g rotta
 ```
 
-`michaeldwan/rotta` clones over SSH if you have GitHub SSH keys configured;
-otherwise use the HTTPS URL:
+Agents start MCP servers with a minimal `PATH`, so setup records the absolute
+paths of this Node and the CLI, and every integration runs those. Run
+`rotta setup` again after you upgrade or move either. Install the CLI rather
+than running setup through `npx`: setup warns that a package runner's cache
+can be cleared, and the recorded CLI with it.
+
+## Run setup
 
 ```sh
-claude plugin marketplace add https://github.com/michaeldwan/rotta.git
+rotta setup --url https://rotta.example.com
 ```
 
-Start Claude Code from a shell with `ROTTA_MCP_URL` set, run `/mcp`, pick
-`rotta`, and sign in.
+Setup:
 
-**Update:**
+1. Saves the URL as `url` in the [config file](#the-config-file). A URL with
+   no path gets `/mcp`, so the line above saves
+   `https://rotta.example.com/mcp`.
+2. Signs you in through Cloudflare Access in your browser, unless a stored
+   sign-in still works or the server is on loopback. Sign in with an email
+   your Access policy allows.
+3. Records the Node and CLI paths, as `relay` in the config file and in a
+   `relay` file beside it.
+4. Sets up each agent it finds on your `PATH`:
+   - **Claude Code:** installs the `rotta@rotta` plugin from the `rotta`
+     marketplace on GitHub (`michaeldwan/rotta`). The plugin's MCP server
+     starts the relay, and it adds the `/rotta:*` commands.
+   - **Codex:** registers the relay with `codex mcp add rotta`, replacing any
+     older `rotta` server entry, and installs the `rotta@rotta` plugin from
+     the same marketplace for the `$rotta:*` skills.
+   - **pi:** installs the extension with
+     `pi install npm:@michaeldwan/pi-rotta`. It registers the relay and adds
+     the `/rotta-*` commands and skills.
+
+It prints a JSON report: the config file, the URL, the sign-in, the recorded
+paths, and for each agent whether it was found and what each step did
+(`changed`, `unchanged`, `manual`, `skipped` or `failed`, with a detail). It
+exits 1 when the sign-in or a step failed, or when an agent you named isn't
+installed.
+
+Then start a new session: restart Claude Code, start a new Codex thread, or
+start a new pi session or run `/reload`.
+
+Running setup again changes only what's out of date. Without `--url` it uses
+the URL [`rotta identify`](#see-what-a-session-uses) finds in the current
+directory, usually the config file's.
+
+To use a [local deployment](cloudflare.md#run-the-deployment-repo-locally),
+run `rotta setup --url http://127.0.0.1:8787`. A loopback server needs no
+sign-in.
+
+### Setup options
 
 ```sh
-claude plugin marketplace update rotta
-claude plugin update rotta@rotta
+rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<harness>...]
 ```
 
-Then restart Claude Code.
+- **`<harness>...`:** set up only these: `claude-code`, `codex`, `pi`, or
+  `generic` for [any other agent](#other-agents). Default: every one
+  installed, except `generic`.
+- **`--url <url>`:** the server URL to save.
+- **`--from <checkout>`:** install the integrations from a rotta checkout
+  instead of the published ones, such as to try a branch in a scratch home.
+  Claude Code and pi load the checkout in place. Codex copies the plugin, so
+  run setup again after changing it.
+- **`--remove`:** take the agents' rotta registrations and integrations out
+  instead. The config file and your sign-in stay.
+- **`--skills-dir <dir>`:** for `generic`, where to install the skills.
 
-### pi
+## Sign in
+
+Setup signs you in to the server it saves. To sign in again, or to another
+server, such as one a [`paths` rule](#the-config-file) names:
 
 ```sh
-pi install npm:@michaeldwan/pi-rotta
+rotta login https://rotta-team.example.com
 ```
 
-Start pi in a repo, run `/mcp`, choose `rotta`, and sign in. The extension
-([`@michaeldwan/pi-rotta`](../harness/pi/README.md)) only activates in sessions that resolve
-to a project. See [Choose a project](#choose-a-project).
+Without a URL, `rotta login` signs in to the server `rotta identify` resolves
+in the current directory. Only the URL's origin matters. The sign-in is
+stored by origin in `credentials.json` beside the config file, readable only
+by you, with a refresh token the relay uses to keep it current. One sign-in
+serves every session in every agent.
 
-**Update:**
+`rotta logout [<url>]` forgets a server's stored sign-in.
+
+## Choose a project
+
+Each call runs in one project. The relay uses the first of these that names
+one:
+
+1. The call's `project` argument.
+2. `ROTTA_PROJECT` in the relay's environment.
+3. The most specific [`paths` rule](#the-config-file) with a `project` for
+   the session's directory.
+4. The repo's `rotta.project` git config.
+5. The repository name in the `origin` remote's URL: its last path segment
+   without `.git`, so both `git@github.com:acme/web.git` and
+   `https://github.com/acme/web` give `web`.
+
+Common setups:
+
+- **A directory tree, such as every repo under `~/src/acme`:**
+
+  ```sh
+  rotta config set project acme --path ~/src/acme
+  ```
+
+  Without `--path`, the rule is for the current directory. This also gives a
+  plain directory or a repo with no remote a project.
+
+- **One repo and its worktrees:** `git config rotta.project acme`. Git config
+  lives in `.git/config`, so worktrees of a clone share it and a separate
+  clone needs its own.
+- **One session:** `ROTTA_PROJECT=acme claude`. Codex starts the relay
+  without your shell's environment, so `ROTTA_PROJECT` doesn't reach it there;
+  use a `paths` rule or git config instead.
+- **One call:** every tool but `prime` and `projects` takes a `project`
+  argument, so an agent can work in another project without changing
+  anything. A session whose directory has no project still has every tool,
+  and its agent passes `project` on each call.
+
+**Projects are created on request.** A call naming a project the server
+doesn't have is refused with the projects it does have, and connecting,
+reading or writing never creates one. An agent creates a project with
+`create_project` when you ask it to, so a mistyped name can't start a new
+project. The `projects` tool lists the server's projects.
+
+**Naming rules.** Project names are `/`-separated segments of ASCII letters,
+digits, `.`, `_` and `-`, such as `web` or `acme/web`. A segment can't be
+empty or only `.`, `..`, `_` or `-`. Names match without regard to case and
+keep the case they were created with.
+
+## The config file
+
+The config file is `$XDG_CONFIG_HOME/rotta/config.json`, or
+`~/.config/rotta/config.json` when `XDG_CONFIG_HOME` isn't set. Setup
+creates it. For example:
+
+```json
+{
+  "url": "https://rotta.example.com/mcp",
+  "hooks": { "after_run": "Run the code-review skill over the whole change" },
+  "harness": {
+    "codex": { "hooks": { "after_task": "Run the code-review skill on the task's diff" } }
+  },
+  "paths": {
+    "~/src/acme": {
+      "url": "https://rotta-acme.example.com/mcp",
+      "project": "acme",
+      "hooks": { "after_task": "" }
+    }
+  },
+  "relay": {
+    "node": "/usr/local/bin/node",
+    "cli": "/usr/local/lib/node_modules/rotta/dist/main.js"
+  }
+}
+```
+
+- **`url`:** the server's MCP URL.
+- **`paths`:** rules by directory, each an absolute path or one starting with
+  `~/`. A rule applies to its directory and everything under it, compared by
+  whole path segments, so `~/src/acme` doesn't match `~/src/acme-old`. A rule
+  can set `url`, `project` and `hooks`. Where several rules apply, the most
+  specific one that sets a key wins, for each key on its own.
+- **`hooks`:** the [hooks](#hooks) for every session.
+- **`harness.<name>.hooks`:** hooks for one agent: `claude-code`, `codex`,
+  `pi`, or the name an [other agent's](#other-agents) relay is registered
+  with.
+- **`relay`:** the Node and CLI paths, written by setup.
+
+`ROTTA_MCP_URL` in the relay's environment beats every `url` in the file, and
+`ROTTA_PROJECT` beats every `project`. `ROTTA_HOST` sets the machine name
+writes record. Codex doesn't pass any of them to the relay.
+
+A `paths` rule that sends a tree to another server needs a sign-in to that
+server: run `rotta login <its url>` once.
+
+### Edit it
+
+`rotta config` changes one value and keeps the rest of the file, including
+keys it doesn't know. It refuses a file that isn't a valid config rather than
+overwrite it.
 
 ```sh
-pi update npm:@michaeldwan/pi-rotta
+rotta config set url <url> [--path <dir>]
+rotta config set project <name> [--path <dir>]
+rotta config set hook <after_task|after_run> <prompt> [--harness <name> | --path <dir>]
+
+rotta config unset url [--path <dir>]
+rotta config unset project [--path <dir>]
+rotta config unset hook <after_task|after_run> [--harness <name> | --path <dir>]
 ```
 
-Then start a new session or run `/reload`. (You can also install directly from
-GitHub with `pi install https://github.com/michaeldwan/rotta` and update with
-`pi update https://github.com/michaeldwan/rotta`.)
+`--path` puts the value in that directory's `paths` rule. A `url` or hook
+without `--path` is the file's top-level one. A project is always set for a
+directory, the current one without `--path`. Each command prints one JSON
+line: `file`, `at` (where in the file, such as `paths["~/src/acme"].project`),
+`value` and `changed`.
 
-### Codex
+### Hooks
 
-Install the plugin to add the `$rotta:*` skills:
+Hooks add steps to rotta's procedures:
+
+- **`after_task`** runs after each task's checks pass, such as a review of
+  the task's change.
+- **`after_run`** runs once over the whole change at the end of an execute
+  run, after the checks and goals are settled.
+
+Each is a prompt for the agent. They're set on your machine because they
+depend on its tools. The relay resolves them for the session's agent and
+directory and sends them with each request, and the server writes them into
+the `implementing` and `executing` procedures. A procedure leaves out a hook
+that isn't set.
+
+They merge one hook at a time, each level replacing only the hooks it sets:
+
+1. the top-level `hooks`;
+2. the agent's `harness.<name>.hooks`;
+3. each matching `paths` rule's `hooks`, from the broadest directory to the
+   most specific.
+
+An empty prompt sets a hook to nothing, which turns off a hook a broader
+level set. In the example above, a Codex session under `~/src/acme` gets the
+top-level `after_run` and no `after_task`. These commands write those hooks:
 
 ```sh
-codex plugin marketplace add michaeldwan/rotta
-codex plugin add rotta@rotta
+rotta config set hook after_run "Run the code-review skill over the whole change"
+rotta config set hook after_task "Run the code-review skill on the task's diff" --harness codex
+rotta config set hook after_task "" --path ~/src/acme
 ```
 
-Codex doesn't read `ROTTA_MCP_URL`, so add the server to `~/.codex/config.toml`
-with your hostname:
-
-```toml
-[mcp_servers.rotta]
-url = "https://rotta.example.com/mcp"
-http_headers_helper = '"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/rotta/rotta/*/scripts/project-header'
-```
-
-Then sign in:
+## See what a session uses
 
 ```sh
-codex mcp login rotta
+rotta identify [<directory>] [--harness <name>]
 ```
 
-`http_headers_helper` runs the installed plugin's `scripts/project-header` to
-send the session's project on each connection.
+`rotta identify` prints, as JSON, what a session in a directory (default: the
+current one) uses:
 
-- **Custom `CODEX_HOME`:** Codex runs the helper without `CODEX_HOME` in its
-  environment, so `${CODEX_HOME:-...}` always falls back to `~/.codex`. If
-  your config lives elsewhere, put its absolute path inside the double quotes
-  (leaving `*` outside), e.g.
-  `'"/home/alice/codex"/plugins/cache/rotta/rotta/*/scripts/project-header'`.
-- **Switch servers for one session:**
-  `codex -c 'mcp_servers.rotta.url="https://rotta-team.example.com/mcp"'`
-- **Update:** `codex plugin marketplace upgrade rotta`
+- `url` and `project`, each with its `source`, such as `config`, `paths`,
+  `git config` or `origin`, and the rule or file it came from;
+- `host`, the machine name writes record;
+- `harness`, the agent it's running under, with its session and model where
+  the agent sets them. `--harness <name>` names the agent instead of
+  detecting it;
+- `hooks`, each with the level that set it;
+- `config`, the config file it read, and why it was ignored if it's invalid;
+- `ready`, true when both a URL and a project were found.
+
+A value it couldn't find has `missing`, what's missing, and `fix`, a command
+that supplies it. It reads only the config file, git, the environment and the
+process table, never the network, so it doesn't check the server or your
+sign-in. Agents run it too: when a session's directory has no project, the
+server's instructions tell the agent to pass the project you name, or the
+`project.value` that `rotta identify` prints.
 
 ## Check the connection
 
-Open your agent in a repo and ask it to call the rotta `prime` tool with the
-`reference` topic. A healthy connection returns rotta's reference for types,
-goals, and claims.
+Start a new session in a repo and ask the agent to call the rotta `prime`
+tool with the `reference` topic, then to `list` the project's things. `prime`
+answers whenever the server is reachable and you're signed in. `list` also
+needs a project the server has.
 
-If something isn't working:
+## When a call fails
 
-- **Reply says no project is set:** the server is reachable; your directory
-  just needs a project name (see [Choose a project](#choose-a-project)).
-- **Claude Code shows no tools:** check `/mcp`. Without `ROTTA_MCP_URL` in the
-  shell you launched from, `rotta` shows up as failed with
-  `Missing environment variables: ROTTA_MCP_URL`.
-- **pi shows no `rotta` server or commands:** check that `ROTTA_MCP_URL` is set
-  (pi warns on startup if missing) and that the repo resolves to a project.
-- **Codex has no tools or fails auth:** check `[mcp_servers.rotta]` in
-  `config.toml` and run `codex mcp login rotta` again.
+The relay always lists rotta's tools. When the server can't be reached, it
+lists the ones built into the CLI. So a problem shows up as a tool call's
+result: a JSON object with a `code`, a `message`, and usually a `fix`. Fix it
+from a terminal and ask the agent to retry. The session doesn't need
+restarting.
+
+| `code`                | What happened                                                                                                              | Fix                                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `no_server_url`       | No server URL for the session's directory: no `ROTTA_MCP_URL`, and no `url` in the config file or a matching `paths` rule. | `rotta config set url <url>`, or `rotta setup --url <url>`.                                                                        |
+| `not_signed_in`       | No stored sign-in for the server, or it expired and couldn't be refreshed, or the server refused it (HTTP 401).            | `rotta login <server>` in a terminal.                                                                                              |
+| `sign_in_unavailable` | Refreshing the sign-in couldn't reach the authorization server.                                                            | Check the network and retry. If it keeps failing, `rotta login <server>`.                                                          |
+| `server_unreachable`  | The server didn't answer at the URL.                                                                                       | Check that the server is running and the URL is right. `rotta identify` says where the URL comes from.                             |
+| `forbidden`           | The server refused the signed-in user (HTTP 403): the Access policy doesn't allow that email.                              | `rotta login <server>` as another user, or ask the server's owner to allow you.                                                    |
+| `server_error`        | The server answered with another HTTP or JSON-RPC error. The message has its response.                                     | Depends on the response.                                                                                                           |
+| `no_project`          | The call names no project and the session's directory has none.                                                            | Pass `project`, or set one for the directory: `rotta config set project <name> --path <dir>` or `git config rotta.project <name>`. |
+| `unknown_project`     | The server has no project by that name. The result lists the projects it has.                                              | Use an existing project, or have the agent call `create_project` if you want a new one.                                            |
+| `validation`          | An argument isn't valid, such as a `project` that can't be a project name.                                                 | Correct the argument.                                                                                                              |
+
+Problems that keep the relay from starting show up in the agent instead:
+
+- **Claude Code:** `/mcp` shows the plugin's `rotta` server as failed, with
+  "Connection closed", when setup hasn't run or the Node or CLI it recorded is
+  gone. The reason is in Claude Code's MCP log for the server
+  (`mcp-logs-plugin-rotta-rotta`). Run `rotta setup`, then run `/mcp` to
+  reconnect or restart Claude Code.
+- **pi:** the extension adds no server and warns at the start of the session,
+  naming `rotta setup`, when it can't find the Node and CLI setup recorded.
+  Run `rotta setup`, then `/reload`.
+- **Codex:** `codex mcp list` shows the `rotta` server's command. If it names
+  a Node or CLI that's gone, run `rotta setup`, then start a new thread.
+
+## Update
+
+To update the CLI, install the new version and run setup again, so the
+agents run the new one:
+
+```sh
+npm install -g rotta@latest
+rotta setup
+```
+
+`rotta setup` on its own also updates the integrations: the Claude Code and
+Codex plugins and the pi extension. Start new sessions afterwards.
+
+To take rotta out of an agent, run `rotta setup --remove <harness>`.
 
 ## Commands
 
-| Procedure | Claude Code              | pi                       | Codex                    |
+| Procedure | Claude Code              | Codex                    | pi                       |
 | --------- | ------------------------ | ------------------------ | ------------------------ |
-| Plan      | `/rotta:plan`            | `/rotta-plan`            | `$rotta:plan`            |
-| Execute   | `/rotta:execute <id>...` | `/rotta-execute <id>...` | `$rotta:execute <id>...` |
-| Triage    | `/rotta:triage`          | `/rotta-triage`          | `$rotta:triage`          |
+| Plan      | `/rotta:plan`            | `$rotta:plan`            | `/rotta-plan`            |
+| Execute   | `/rotta:execute <id>...` | `$rotta:execute <id>...` | `/rotta-execute <id>...` |
+| Triage    | `/rotta:triage`          | `$rotta:triage`          | `/rotta-triage`          |
 
 - **Plan:** works out a plan with you and files it once you agree on its
   goals.
@@ -139,122 +351,99 @@ If something isn't working:
   review.
 - **Triage:** walks through open, blocked, stale, and inbox items with you.
 
-Each command loads its procedure from the server's `prime` tool, so procedures
-update automatically when you update the server. The commands are also skills,
+Each command loads its procedure from the server's `prime` tool, so
+procedures update when you update the server. The commands are also skills,
 so plain phrases like "let's plan this" or "triage the backlog" trigger the
 same procedure.
 
-The server also exposes `planning`, `execute` (taking comma-separated `ids`),
+The server also exposes `planning`, `execute` (taking comma-separated `ids`)
 and `triage` as MCP prompts for clients that invoke prompts directly.
-
-## Choose a project
-
-Each session connects to one project, resolved when the session starts in this
-order:
-
-1. `ROTTA_PROJECT` in the environment.
-2. The repo's `rotta.project` git config.
-3. The repository name from `origin` (last path segment without `.git`, so both
-   `git@github.com:acme/web.git` and `https://github.com/acme/web` give `web`).
-
-Start a new session after changing the project. A session with no project (for
-example, outside a git repo with no `ROTTA_PROJECT`) gets the tools in Claude
-Code and Codex, with each project call refused until one names a project, and
-no rotta integration in pi.
-
-**Common setups:**
-
-- **Share one project across multiple repos** (or rename a repo's project to
-  avoid colliding with another `web` repo):
-
-  ```sh
-  git -C ~/src/web config rotta.project acme
-  git -C ~/src/api config rotta.project acme
-  ```
-
-  Git config lives in `.git/config`, so worktrees of a clone share it while a
-  separate clone needs its own.
-- **Override for one session:** `ROTTA_PROJECT=acme claude`
-- **Outside a git repo:** set `ROTTA_PROJECT = "acme"` under `[env]` in the
-  directory's `mise.toml`.
-- **Codex note:** Codex strips your shell environment before running
-  `http_headers_helper`, so `ROTTA_PROJECT` doesn't reach it. Use
-  `git config rotta.project <name>` instead (outside a git repo, run `git init`
-  first).
-
-**Naming rules:** Project names are `/`-separated segments of ASCII letters,
-digits, `.`, `_`, and `-` (such as `web` or `acme/web`). A segment cannot be
-empty or consist only of `.`, `..`, `_`, or `-`. Names match case-insensitively
-while preserving original casing. Connecting, reading and writing never
-create a project: a call naming a project the server lacks is refused with
-the projects it has. An agent creates one with `create_project` when you ask.
-Invalid names are refused.
 
 ## Who made each change
 
 Every write records who made it in up to five fields (`created_by`,
 `updated_by`, `claimed_by`):
 
-- **user:** verified Access email (lowercased).
-- **host:** `ROTTA_HOST`, or the machine hostname up to its first dot
-  (`studio.local` → `studio`).
-- **agent:** MCP `clientInfo.name` without version (`codex-mcp-client` is
-  normalized to `codex`).
-- **model:** model running the agent.
+- **user:** the email Access verified, lowercased.
+- **host:** `ROTTA_HOST`, or the machine's hostname up to its first dot
+  (`studio.local` gives `studio`).
+- **agent:** the agent's MCP client name without its version
+  (`codex-mcp-client` is recorded as `codex`).
+- **model:** the model running the agent.
 - **session:** the agent's session ID.
 
-| Integration | host                      | model                         | session                  |
+| Agent       | host                      | model                         | session                  |
 | ----------- | ------------------------- | ----------------------------- | ------------------------ |
 | Claude Code | `ROTTA_HOST`, or hostname | (not exposed)                 | Claude Code's session ID |
+| Codex       | hostname                  | sent with each tool call      | sent with each tool call |
 | pi          | `ROTTA_HOST`, or hostname | current model (`provider/id`) | pi's session ID          |
-| Codex       | hostname                  | sent per tool call            | sent per tool call       |
 
-Claude Code's plugin can't see the active model and reads its session ID on
-connect (after `/clear`, writes keep the previous session ID until reconnect).
-pi reconnects when you switch models.
+Claude Code gives the relay its session ID when it starts the relay, and no
+model. The pi extension passes pi's session and model to the relay, and
+registers it again when you switch models.
 
-## Other MCP clients
+## Other agents
 
-Any client speaking MCP over Streamable HTTP can connect to
-`https://rotta.example.com/mcp` (exact path `/mcp`):
+For an agent rotta has no integration for, the `generic` setup prints an MCP
+server entry to add to the agent's configuration, and installs the
+`rotta-plan`, `rotta-execute` and `rotta-triage` skills into the directory
+the agent loads skills from:
+
+```sh
+rotta setup generic --skills-dir ~/.my-agent/skills
+```
+
+The entry is the `generic` harness's `steps.register.entry` in the report: a
+stdio server named `rotta` whose command is the recorded Node, with the
+arguments `<cli> mcp --harness generic`, and `XDG_CONFIG_HOME` in its
+environment when that's set. The agent has to start it in the session's
+directory, since that's where the relay finds the project. Replace `generic`
+with the agent's name to give it hooks of its own under
+`harness.<name>.hooks`.
+
+`rotta setup --remove generic --skills-dir <dir>` removes the skills. Remove
+the server entry yourself.
+
+### Without the relay
+
+A client that can't start a stdio server can speak MCP over Streamable HTTP
+to `https://rotta.example.com/mcp` (exact path `/mcp`) directly. It then
+sends what the relay would:
 
 - **Headers:**
-  - `X-Rotta-Project: <name>` on every request (follows the
-    [naming rules](#choose-a-project); missing, or naming a project the
-    server lacks, gets the tools with each project call refused and the
-    reason; invalid returns HTTP 400).
+  - `X-Rotta-Project: <name>`, the session's project, following the
+    [naming rules](#choose-a-project). Without it, or naming a project the
+    server lacks, the client still gets the tools, and each call that needs a
+    project is refused with the reason. An invalid name gets HTTP 400.
   - Optional: `X-Rotta-Hooks: {"after_task": "...", "after_run": "..."}`,
-    the session's review hooks as ASCII JSON, rendered into the
-    `implementing` and `executing` procedures.
+    the session's hooks as JSON with non-ASCII characters escaped as
+    `\uXXXX`.
   - `Content-Type: application/json` and
     `Accept: application/json, text/event-stream` (Access requires
     `text/event-stream` for Streamable HTTP).
   - Optional: `X-Rotta-Host`, `X-Rotta-Session`, `X-Rotta-Model`.
-- **Auth:** Unauthenticated requests return HTTP 401 with a `WWW-Authenticate`
-  header pointing at Access OAuth metadata. Clients register via dynamic client
-  registration and complete PKCE browser sign-in via a `localhost` or loopback
-  redirect.
-
-### Protocol details
+- **Auth:** an unauthenticated request gets HTTP 401 with a
+  `WWW-Authenticate` header pointing at Access's OAuth metadata. Clients
+  register through dynamic client registration and complete a PKCE browser
+  sign-in with a `localhost` or loopback redirect.
 
 The server supports two MCP revisions:
 
 - **`2025-11-25` (stateful sessions):** `initialize` negotiates down to
-  `2025-11-25` for unknown versions. Sessions are pinned to their initial
-  `X-Rotta-Project` (switching projects returns 404).
+  `2025-11-25` for unknown versions. A session is pinned to its first
+  `X-Rotta-Project`; switching projects returns 404.
 - **`2026-07-28` (stateless):** requests carry `MCP-Protocol-Version`,
   `Mcp-Method`, `Mcp-Name` (for named calls), and `_meta` (`clientInfo`,
   `clientCapabilities`, protocol version). Header mismatches return JSON-RPC
-  `-32020`.
+  `-32020`. The relay uses this revision.
 
 Requests outside a session without `MCP-Protocol-Version` get HTTP 400;
-unsupported protocol versions return JSON-RPC `-32022` listing supported ones.
+unsupported protocol versions return JSON-RPC `-32022` listing the supported
+ones.
 
-`initialize` and `server/discover` return server instructions ending with the
-active project (marked `(unknown)` when the server has no such project).
-Every tool but `prime`, `projects` and `create_project` also takes an
-optional `project` argument; a call whose argument names a different project
-from `X-Rotta-Project` is refused. Tool outputs return
-both `structuredContent` and JSON text (`prime` returns text only); refusals
-return `isError: true` with a JSON object containing `code`, `message`, and
-structured details.
+`initialize` and `server/discover` return the server's instructions, ending
+with the active project (marked `(unknown)` when the server has no such
+project). A call whose `project` argument names a different project from
+`X-Rotta-Project` is refused. Tool outputs return both `structuredContent`
+and JSON text (`prime` returns text only). Refusals return `isError: true`
+with a JSON object holding `code`, `message`, and structured details.

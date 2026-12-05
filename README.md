@@ -213,82 +213,31 @@ Create a local-only rotta deployment repo following step 1 of https://github.com
 ```
 
 The dashboard runs at `http://127.0.0.1:8787/` and MCP at
-`http://127.0.0.1:8787/mcp` with no sign-in. Use that URL as `ROTTA_MCP_URL`
-below.
+`http://127.0.0.1:8787/mcp` with no sign-in. Connect your agents below with
+`rotta setup --url http://127.0.0.1:8787`.
 
 </details>
 
 ### 2. Connect your agents
 
-For **Claude Code** and **pi**, add your server's `/mcp` URL to your shell
-profile and open a new shell (Codex reads its URL from `config.toml` instead):
+Install the `rotta` CLI and run setup once on each machine, with your
+server's hostname:
 
 ```sh
-export ROTTA_MCP_URL=https://rotta.example.com/mcp
+npm install -g rotta
+rotta setup --url https://rotta.example.com
 ```
 
-Install the integration for your agent:
+Setup saves the server's URL, signs you in through Cloudflare Access in your
+browser with an email your Access policy allows, and connects each of Claude
+Code, Codex and pi it finds on your `PATH`. Then every session, in any
+directory, reaches your server.
 
-<details>
-<summary><strong>Claude Code</strong></summary>
-
-```sh
-claude plugin marketplace add michaeldwan/rotta
-claude plugin install rotta@rotta
-```
-
-Start Claude Code, run `/mcp`, choose `rotta`, and sign in.
-
-</details>
-
-<details>
-<summary><strong>pi</strong></summary>
-
-```sh
-pi install npm:@michaeldwan/pi-rotta
-```
-
-Start pi in a repo, run `/mcp`, choose `rotta`, and sign in.
-
-</details>
-
-<details>
-<summary><strong>Codex</strong></summary>
-
-```sh
-codex plugin marketplace add michaeldwan/rotta
-codex plugin add rotta@rotta
-```
-
-Codex doesn't read `ROTTA_MCP_URL`. Add the server to `~/.codex/config.toml`
-with your hostname:
-
-```toml
-[mcp_servers.rotta]
-url = "https://rotta.example.com/mcp"
-http_headers_helper = '"${CODEX_HOME:-$HOME/.codex}"/plugins/cache/rotta/rotta/*/scripts/project-header'
-```
-
-Then sign in:
-
-```sh
-codex mcp login rotta
-```
-
-With a custom `CODEX_HOME`, see
-[Connect agents](docs/connect-agents.md#codex) for the one change the snippet
-needs.
-
-</details>
-
-Each agent signs in once in your browser using an email your Access policy
-allows.
-
-Start your agent in a repo and run `/rotta:plan` (`/rotta-plan` in pi,
-`$rotta:plan` in Codex). Each repo gets its own project named after its
-`origin` unless you pick another name. See
-[Connect agents](docs/connect-agents.md) for project selection, checking the
-connection, and updates.
+Start your agent in a repo and run `/rotta:plan` (`$rotta:plan` in Codex,
+`/rotta-plan` in pi). A repo's project is named after its `origin` unless you
+pick another name, and the agent creates the project with `create_project`
+when you ask it to. See [Connect agents](docs/connect-agents.md) for choosing
+projects, the config file, hooks, checking the connection, and updates.
 
 ## Docs
 

@@ -163,7 +163,7 @@ depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts reset"
 
 [tasks.dogfood]
-description = "Install the rotta integrations for Claude Code, pi and Codex when available on PATH, from the main checkout"
+description = "Connect this machine's Claude Code, Codex and pi to rotta with `rotta setup`, installing the integrations from this main checkout instead of the published ones. Uses the server URL already in the rotta config file; pass --url <url> after -- to set it. Other arguments after -- go to rotta setup too, such as harness names."
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -172,5 +172,5 @@ if [ "$branch" != "main" ]; then
   echo "mise run dogfood: refusing on branch '$branch' — the integrations load this checkout in place, so every session would run this branch's harness code. Switch to the main checkout to install." >&2
   exit 1
 fi
-./scripts/install-harnesses
+exec bin/rotta-dev setup --from "$PWD" "$@"
 """

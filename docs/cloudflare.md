@@ -276,7 +276,8 @@ Expected responses:
   itself, meaning Access isn't in front of it.
 
 Then open `https://rotta.example.com/` in a browser and sign in. The project
-list starts empty until an agent writes to a project. Check two status routes:
+list starts empty until an agent creates a project with `create_project`.
+Check two status routes:
 
 - `/_/me`: returns your verified identity (`{"user":"alice@example.com"}`).
 - `/_/health`: returns `{"ok":true,"version":"..."}` matching the
@@ -284,15 +285,16 @@ list starts empty until an agent writes to a project. Check two status routes:
 
 ## Connect your agents
 
-For Claude Code and pi, export your server's `/mcp` URL in your shell profile:
+On each machine, install the `rotta` CLI and run setup with your hostname:
 
 ```sh
-export ROTTA_MCP_URL=https://rotta.example.com/mcp
+npm install -g rotta
+rotta setup --url https://rotta.example.com
 ```
 
-Each agent signs in once through Access in your browser. See
-[Connect agents](connect-agents.md) for Claude Code, pi, and Codex setup and
-project selection.
+Setup signs you in through Access in your browser once, and connects Claude
+Code, Codex and pi. See [Connect agents](connect-agents.md) for choosing
+projects, hooks and the config file.
 
 ## Configure
 
@@ -335,8 +337,9 @@ Failed summaries log warnings in Worker logs and retry with backoff.
   `pi`).
 
 Review hooks (`after_task` and `after_run`) aren't a deployment setting. They
-depend on each machine's tools, so each agent's machine sets them and sends
-them with its requests.
+depend on each machine's tools, so each machine sets them in its rotta config
+file, and the relay sends them with each request. See
+[Hooks](connect-agents.md#hooks).
 
 Example:
 

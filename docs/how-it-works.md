@@ -258,8 +258,9 @@ You can customize execution, optionally per agent:
 - **`after_task`** and **`after_run`** prompts inject extra steps (such as a
   code review) after each task's checks pass or once over the whole branch at
   the end. Any findings get fixed and checks (plus goals, after `after_run`)
-  re-run. They're set on each agent's machine, which sends them with its
-  requests.
+  re-run. They're set in each machine's rotta config file, globally, per
+  agent or per directory, and sent with its requests; see
+  [Hooks](connect-agents.md#hooks).
 - **Model tiers** (`small`, `standard`, `large`) route mechanical, routine, and
   hard subagent tasks to different models. Unset tiers use the session's model.
   They're set in your deployment's [`config`](cloudflare.md#config).
@@ -324,12 +325,14 @@ comment on claimed work or file notes under it.
 
 ## Projects
 
-Each project is an isolated ledger. By default, every git repo gets a project
-named after its `origin` repository. An agent creates it with `create_project`
-when you ask; a call naming a project the server lacks is refused. Multiple repos
-(such as a web app and its API) can share one project by setting the same
-project name in each; see [Connect agents](connect-agents.md#choose-a-project).
-Project names can contain slashes, like `acme/web`.
+Each project is an isolated ledger. By default, a session in a git repo uses
+the project named after its `origin` repository. An agent creates it with
+`create_project` when you ask; a call naming a project the server lacks is
+refused. Multiple repos (such as a web app and its API) can share one project,
+and a directory with no repo can have one, by naming the project in your rotta
+config file or the repo's git config. An agent can also pass a project on any
+call. See [Connect agents](connect-agents.md#choose-a-project). Project names
+can contain slashes, like `acme/web`.
 
 Every write records who made it: signed-in user, machine, agent, model, and
 session (whichever are known; dashboard writes record you). On `T12`, you can

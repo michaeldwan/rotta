@@ -23,9 +23,9 @@ For Codex, setup:
 - registers the relay with `codex mcp add rotta -- <node> <cli> mcp --harness
   codex`, with the absolute Node and CLI paths it recorded, plus `--env
   XDG_CONFIG_HOME=<dir>` when that variable is set. This replaces any older
-  `[mcp_servers.rotta]` table, such as the URL entry `scripts/install-codex`
-  wrote. `codex mcp add` rewrites the `[mcp_servers]` tables and drops the
-  comments among them.
+  `[mcp_servers.rotta]` table, such as the URL entry with a headers helper
+  that earlier versions of rotta had you add. `codex mcp add` rewrites the
+  `[mcp_servers]` tables and drops the comments among them.
 - adds the `rotta` marketplace from GitHub (`michaeldwan/rotta`) and installs
   `rotta@rotta` from it. With `--from <checkout>`, it adds the checkout as a
   local marketplace instead.
