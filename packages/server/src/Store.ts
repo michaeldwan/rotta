@@ -13,12 +13,12 @@ export class StoreError extends Data.TaggedError("StoreError")<{
  * The store a host serves: one database per project, the directory of its
  * users, projects and aliases, and the install's config. The host provides it
  * (the Worker from a Durable Object per project and its Directory object).
- * The directory lists the projects. A project's first write registers it
- * there before its database is created (`layerProjectDatabase`). Requests
- * that name a project or list them first register any database the
- * directory lacks (`registerDatabases`). The Worker has none: its databases
- * come only from a first write or an import, which register the project
- * first, so its `registerDatabases` does nothing.
+ * The directory lists the projects. `createProject` registers a project
+ * there before creating its database. Requests that name a project or list
+ * them first register any database the directory lacks
+ * (`registerDatabases`). The Worker has none: its databases come only from
+ * `createProject` or an import, which register the project first, so its
+ * `registerDatabases` does nothing.
  */
 export class Store extends Context.Service<
   Store,
@@ -59,6 +59,19 @@ export class Store extends Context.Service<
     readonly withEmptyDatabase: <A, E>(
       effect: Effect.Effect<A, E, SqlClient | IdCounter>,
     ) => Effect.Effect<A, E>;
+    /**
+     * Starts a project the directory doesn't have: registers it, then creates
+     * its database, removing the registration again when the database can't
+     * be created. `created` is false when the directory already had it.
+     * Refuses a name that breaks the project name rule, and one taken by an
+     * alias or by a project in another case.
+     */
+    readonly createProject: (
+      name: string,
+    ) => Effect.Effect<
+      { readonly project: string; readonly created: boolean },
+      Directory.NameTakenError | Directory.InvalidNameError | StoreError
+    >;
     /**
      * The store's directory, as the server reads and writes it. Nothing read
      * through it is cached: another process may write the directory (a

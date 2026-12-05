@@ -8,17 +8,6 @@ import type { Store } from "./Store.ts";
 export const projectHeader = "x-rotta-project";
 
 /**
- * The project `name` names, through the store's directory: for a project's
- * name or one of its aliases, ignoring case, the project's own name as
- * registered; otherwise `name` as given, a project the directory doesn't have
- * yet, which its first write creates. The CLI resolves a project argument by
- * the same rule (`resolveProjectName` in its StoreDirectory). Read from the
- * directory on every call, so an alias another process adds is seen at once.
- */
-export const resolveProjectName = (store: Store["Service"], name: string) =>
-  Effect.map(store.directory.resolveProject(name), (project) => project ?? name);
-
-/**
  * Brings the store's directory into agreement with its project databases
  * (`store.projects`, through `Directory.registerDatabases`), as the host does
  * when it opens the store: a database that appeared since (another process
@@ -40,11 +29,13 @@ const directoryFailed = (error: { readonly message: string }) =>
 
 /**
  * The project an MCP request names in its `X-Rotta-Project` header, by its
- * own name (`resolveProjectName`: an alias, or a name in another case, names
- * its project), or `undefined` when it names none (no header, or an empty
- * one); a project need not exist yet. Registers the databases the directory
- * lacks first (`registerDatabases`). A name that isn't usable is answered
- * with a 400; a directory that can't be read, with a 500.
+ * own name, through the store's directory (a project's name or one of its
+ * aliases, ignoring case, read on every request so an alias another process
+ * adds is seen at once), or `undefined` when it names none (no header, or an
+ * empty one) or names a project the directory doesn't have. Registers the
+ * databases the directory lacks first (`registerDatabases`). A name that
+ * isn't usable is answered with a 400; a directory that can't be read, with a
+ * 500.
  */
 export const headerProject = (
   store: Store["Service"],
@@ -60,7 +51,7 @@ export const headerProject = (
       );
     }
     yield* registerDatabases(store).pipe(Effect.mapError(directoryFailed));
-    return yield* resolveProjectName(store, name).pipe(Effect.mapError(directoryFailed));
+    return yield* store.directory.resolveProject(name).pipe(Effect.mapError(directoryFailed));
   });
 
 /**
@@ -149,7 +140,7 @@ export const routeProject = (
         if (databases.includes(project)) return parsed;
         return yield* Effect.fail(
           errorResponse(404, {
-            error: `project ${project} has no database yet: its first write over MCP creates it`,
+            error: `project ${project} has no database yet`,
             code: "not_found",
             detail: { project },
           }),

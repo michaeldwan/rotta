@@ -253,15 +253,16 @@ stays open and moves to **reviewable**.
 
 #### Hooks and model tiers
 
-You can customize execution in your deployment's
-[`config`](cloudflare.md#config), optionally per agent:
+You can customize execution, optionally per agent:
 
 - **`after_task`** and **`after_run`** prompts inject extra steps (such as a
   code review) after each task's checks pass or once over the whole branch at
   the end. Any findings get fixed and checks (plus goals, after `after_run`)
-  re-run.
+  re-run. They're set on each agent's machine, which sends them with its
+  requests.
 - **Model tiers** (`small`, `standard`, `large`) route mechanical, routine, and
   hard subagent tasks to different models. Unset tiers use the session's model.
+  They're set in your deployment's [`config`](cloudflare.md#config).
 
 ### Review
 
@@ -324,7 +325,8 @@ comment on claimed work or file notes under it.
 ## Projects
 
 Each project is an isolated ledger. By default, every git repo gets a project
-named after its `origin` repository, created on the first write. Multiple repos
+named after its `origin` repository. An agent creates it with `create_project`
+when you ask; a call naming a project the server lacks is refused. Multiple repos
 (such as a web app and its API) can share one project by setting the same
 project name in each; see [Connect agents](connect-agents.md#choose-a-project).
 Project names can contain slashes, like `acme/web`.

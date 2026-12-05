@@ -92,7 +92,7 @@ Start each agent from the repo whose project it should see. Use the full `https:
 - **pi.** `pi install npm:@michaeldwan/pi-rotta`. Start pi with `ROTTA_MCP_URL` set. In the interactive `/mcp` menu, choose `rotta` and sign in. A project `.pi/mcp.json` entry named `rotta` takes precedence over the extension. Check for one if pi connects to the wrong server.
 - **Codex.** `codex plugin marketplace add michaeldwan/rotta`, then `codex plugin add rotta@rotta`. Add the `[mcp_servers.rotta]` entry from the guide to the user's Codex `config.toml`, with the URL and the plugin-cache `http_headers_helper`. Codex runs the helper without `CODEX_HOME`, so with a custom `CODEX_HOME` write that directory's absolute path into the helper, double-quoted, with the `*` outside the quotes. Use `codex mcp login rotta` for OAuth. The project header comes from the session repo's `git config rotta.project <project>` or its `origin` repo name. Codex reads the URL from its config and ignores `ROTTA_MCP_URL` and `ROTTA_PROJECT`.
 
-Use `prime` to confirm the client resolved the expected project. Connecting and reading leave the project list alone. A project's first write creates it.
+Use `prime` to confirm the client resolved the expected project. Connecting, reading and writing leave the project list alone: a call naming a project the server lacks is refused, and only `create_project` creates one.
 
 ## Move a project in
 

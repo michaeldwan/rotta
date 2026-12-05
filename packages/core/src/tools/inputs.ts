@@ -540,6 +540,36 @@ export const ApplyShell = Schema.Struct({
   token: RenewToken,
 });
 
+/**
+ * The project a call works in, which every tool but `prime`, `projects` and
+ * `create_project` takes. The host reads it: a relay sends it to the server as
+ * the request's project, and the server refuses one that names a different
+ * project from the request's.
+ */
+export const ProjectArgument = Schema.String.annotate({
+  description:
+    "The project to work in, by name or alias. Omit it for the session's project; pass it when the session has none or another project is meant.",
+});
+
+/** A tool's published input: `input`'s fields, then an optional `project`. */
+export const withProject = <F extends Schema.Struct.Fields>(input: Schema.Struct<F>) =>
+  Schema.Struct({ ...input.fields, project: Schema.optionalKey(ProjectArgument) });
+
+/**
+ * `projects` takes nothing: an object with no keys. (An empty Struct would
+ * admit any value but null.)
+ */
+export const ProjectsInput = Schema.Record(Schema.String, Schema.Never);
+export type ProjectsInput = typeof ProjectsInput.Type;
+
+export const CreateProjectInput = Schema.Struct({
+  project: Schema.String.annotate({
+    description:
+      "The new project's name: one or more `/`-separated segments of letters, digits, `.`, `_` and `-`.",
+  }),
+});
+export type CreateProjectInput = typeof CreateProjectInput.Type;
+
 /** The procedure topics `prime` serves, in the order a refusal lists them. */
 export const primeTopics = [
   "planning",

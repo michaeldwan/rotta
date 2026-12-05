@@ -2,8 +2,8 @@
 // the `prime` tool and the procedure prompts return. The text is the Mustache
 // source in the repo's `prime/` directory, which a host loads and provides as
 // `PrimeText` (the Worker bundles them).
-import { agentOfClient, Inputs, type ConfigFile, type Hooks, type Models } from "@rotta/core";
-import { Context, Result } from "effect";
+import { agentOfClient, Hooks, Inputs, type ConfigFile, type Models } from "@rotta/core";
+import { Context, Result, Schema } from "effect";
 import Mustache from "mustache";
 
 /** The topics the `prime` tool and the prompts serve, in the order errors name them. */
@@ -61,35 +61,59 @@ const fill = (text: PrimeText["Service"], template: string, view: object): strin
   writer.render(template, view, partials(text), renderOptions);
 
 /**
- * The instructions a project's MCP server carries: the header, then a context
- * block naming the project the request's `X-Rotta-Project` header chose, and
- * marking it new while it has no database. They don't name the caller, since
- * one server answers every client of the project.
+ * The instructions an MCP server carries: the header, then a context block
+ * naming the project the request's `X-Rotta-Project` header chose, marked
+ * `(unknown)` when the server has no such project. They don't name the caller, since one
+ * server answers every client of the project.
  */
 export const renderInstructions = (
   text: PrimeText["Service"],
-  context: { readonly project: string; readonly isNew: boolean },
+  context: { readonly project: string; readonly unknown?: boolean },
 ): string =>
   `${fill(text, file(text, "header.md"), {})}\n## Current context\n\n` +
-  `  project: ${context.project}${context.isNew ? " (new)" : ""}\n`;
+  `  project: ${context.project}${context.unknown === true ? " (unknown)" : ""}\n`;
 
 /**
- * What the server says to a session that names no project, as its
- * instructions and as every `prime` result: how to choose one.
+ * The instructions for a session that names no project: the header, then a
+ * context block that says how to choose one.
  */
 export const renderNoProject = (text: PrimeText["Service"]): string =>
+  `${fill(text, file(text, "header.md"), {})}\n## Current context\n\n` +
   fill(text, file(text, "partials/no-project.md"), {});
 
+/** The request header a relay sends the hooks it resolved for the session in. */
+export const hooksHeader = "x-rotta-hooks";
+
+const decodeHooks = Schema.decodeUnknownResult(Schema.fromJsonString(Hooks));
+
 /**
- * Renders a topic for a harness with the models and hooks the config resolves
- * for it: the base `<topic>.md`, the harness's fragment when one exists, and
- * the footer saying how to call an operation.
+ * The hooks an `X-Rotta-Hooks` header carries: a JSON object with
+ * `after_task` and `after_run` strings, each optional, and other keys
+ * ignored. No header, or a blank one, is no hooks. A header value is ASCII,
+ * so a sender escapes other characters (`\u2014`), as JSON allows.
+ */
+export const parseHooks = (header: string | undefined): Result.Result<Hooks, PrimeError> => {
+  if (header === undefined || header.trim() === "") return Result.succeed({});
+  const decoded = decodeHooks(header);
+  return Result.isSuccess(decoded)
+    ? Result.succeed(decoded.success)
+    : Result.fail({
+        field: "X-Rotta-Hooks",
+        message: `must be a JSON object of after_task and after_run strings: ${decoded.failure.message}`,
+      });
+};
+
+/**
+ * Renders a topic for a harness with the models the config resolves for it
+ * and the hooks the session resolved: the base `<topic>.md`, the harness's
+ * fragment when one exists, and the footer saying how to call an operation.
  */
 export const renderTopic = (
   text: PrimeText["Service"],
   topic: string,
   harness: Harness | undefined,
   config: ConfigFile,
+  hooks: Hooks = {},
 ): Result.Result<string, PrimeError> => {
   if (!isTopic(topic)) {
     return Result.fail({
@@ -103,8 +127,8 @@ export const renderTopic = (
   } else if (topic === "implementing" || topic === "executing") {
     const refused = validateConfig(config);
     if (refused !== undefined) return Result.fail(refused);
-    const resolved = resolveConfig(config, harness);
-    view = topic === "implementing" ? implementingView(resolved.hooks) : executingView(resolved);
+    const { models } = resolveConfig(config, harness);
+    view = topic === "implementing" ? implementingView(hooks) : executingView({ models, hooks });
   }
   const fragment = harness === undefined ? undefined : text[`${topic}.${harness}.md`];
   const body = fill(text, file(text, `${topic}.md`) + (fragment ?? ""), view);
@@ -157,13 +181,10 @@ const executingView = (resolved: { readonly models: Models; readonly hooks: Hook
   };
 };
 
-/** The config's models and hooks with the harness's overrides applied. */
+/** The config's models with the harness's overrides applied. */
 export const resolveConfig = (config: ConfigFile, harness: Harness | undefined) => {
   const override = harness === undefined ? undefined : config.harness?.[harness];
-  return {
-    models: { ...config.models, ...override?.models },
-    hooks: { ...config.hooks, ...override?.hooks },
-  };
+  return { models: { ...config.models, ...override?.models } };
 };
 
 // Refuses a config the execution topics can't render: an override for a

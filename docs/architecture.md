@@ -74,7 +74,7 @@ Worker fetch                packages/worker/src/index.ts
       ▼
 route()                     packages/worker/src/routing.ts
       ├── /_/me, /_/export, /_/import        answered by the Worker
-      ├── /, /_/…, /mcp naming no project ──► Directory object
+      ├── /, /_/…, /mcp naming no known project ──► Directory object
       └── /mcp naming a project, /<project>/… ──► Project object "<project>"
                                                   │
                                                   ▼
@@ -98,9 +98,10 @@ client sent. For a project, it resolves the name the client used -- the
 project's own name, an alias, or either in another case -- to the project's
 own name through the `Directory` object, then calls
 `Project.getByName(name)`. Durable Object names are exact strings, so this
-resolution is what makes `Acme/Web` and `acme/web` reach the same object. A
-name the directory doesn't know is a new project, and its MCP request goes to
-an object of that name anyway; nothing is created until the first write.
+resolution is what makes `Acme/Web` and `acme/web` reach the same object. An
+MCP request naming a project the directory doesn't know goes to the
+`Directory` object, whose server refuses each call with `unknown_project`;
+only `create_project` creates a project.
 
 **The two Durable Objects.** Both run the same app, `layerApp` from
 `packages/server/src/router.ts`, built once per object by `appHandler` in
@@ -112,7 +113,7 @@ gives the app a project's database, and reaches the directory:
   `directory`. Its store has no project of its own. It serves the dashboard
   shell at `/`, the assets under `/_/assets/`, the project list at
   `/_/projects`, `/_/version` and `/_/status`, MCP for a request naming no
-  project, and the redirect or 404 for a dashboard path that isn't a
+  project or one the directory doesn't have, and the redirect or 404 for a dashboard path that isn't a
   project's own name. It also answers RPC calls from the Worker and from each
   `Project` object: `resolveProject`, `listProjects`, `registerProject`,
   `unregisterProject` and `registerUser`.
@@ -129,8 +130,10 @@ then routes:
 - `/mcp` goes to the MCP server for the project in `X-Rotta-Project`
   (`headerProject` in `packages/server/src/project.ts`). Each project's
   server is built on first use and kept in an `RcMap` until it's been idle
-  for five minutes. A request with no project header gets the prime-only
-  server. A header that isn't a usable project name gets a 400.
+  for five minutes. A request with no project header, or naming a project
+  the directory doesn't have, gets the server whose operation tools refuse
+  the call (`layerUnservedServer`). A header that isn't a usable project name
+  gets a 400.
 - `/_/version` and `/_/status` report the version. `/_/status` lists a
   host's periodic backups through the `Backups` service, which the Worker
   doesn't provide, so on Cloudflare it lists none.
@@ -309,15 +312,24 @@ in the same file maps each name to its Effect program.
 `packages/server/src/tools.ts` turns those into an Effect `Toolkit` and
 handlers. A read runs through `ProjectDatabase.read`, and a write through
 `ProjectDatabase.write` (`packages/server/src/ProjectDatabase.ts`). `ready`
-counts as a read even though it renews claims, so it never creates a project.
+counts as a read even though it renews claims.
 
-Creating a project works like this. While a project has no database, a read
-runs on the object's storage migrated inside a transaction that's then rolled
-back, so it leaves nothing behind. A write is tried that way first, so a
-refused write creates nothing. If it succeeds there, the project is
-registered in the directory, the object's storage is migrated for real, and
-the write runs again. Its result carries `created_project`, and the server's
-instructions stop marking the project `(new)`.
+**Choosing a project.** The request's `X-Rotta-Project` header picks the
+project a call runs in. Every tool but `prime`, `projects` and
+`create_project` also takes an optional `project` argument, which a local
+relay sends as the header; the server refuses a call whose argument names a
+different project from the header (an alias of the same project is fine).
+`projects` lists the directory's projects. `create_project` is the only way a
+project starts: it registers the project in the directory and creates its
+database (`Store.createProject`; on the Worker, `Project.create` in the
+project's own object). A write never creates a project.
+
+A project registered without a database (one whose creation failed after
+registering, say) reads as empty: a read runs on the object's storage
+migrated inside a transaction that's then rolled back, so it leaves nothing
+behind. A write is tried that way first, so a refused write creates nothing;
+if it succeeds there, the object's storage is migrated for real and the write
+runs again.
 
 `registerToolkit` in `packages/server/src/mcp.ts` publishes the tools. It
 stands in for Effect's `McpServer.registerToolkit` to control exactly what the
@@ -340,14 +352,17 @@ model reads:
 (`protocols` in `mcp.ts`). The newer one is stateless and discovers the
 server with `server/discover`; the older one opens a session with
 `initialize`. The server doesn't let a client end a session. Instructions are
-rendered fresh on each `initialize` and `server/discover` by a middleware in
-`layerMcp`, so a project that gets its first write stops reading as new
-without rebuilding the server.
+rendered on each `initialize` and `server/discover` by a middleware in
+`layerMcp`, from the request, so one server can describe the project each
+request names.
 
-**The prime-only server.** An MCP request naming no project gets
-`layerNoProjectServer`: one tool, `prime`, which returns the same text as its
-instructions -- `prime/partials/no-project.md`, which says how to pick a
-project.
+**The server for no project.** An MCP request naming no project, or a project
+the directory doesn't have, gets `layerUnservedServer`. It lists every tool,
+so a client sees the same tools whatever it names. `prime`, `projects` and
+`create_project` work there; every other tool is refused with `no_project`
+or with `unknown_project` and the projects there are. Its instructions are
+the header with `prime/partials/no-project.md` as the context, or the
+header naming the missing project `(unknown)`.
 
 **Prompts.** Each project's server also registers three MCP prompts --
 `planning`, `triage`, and `execute` with an `ids` argument -- each returning
@@ -374,11 +389,14 @@ templates:
 `renderTopic` in `packages/server/src/prime.ts` picks the harness from the
 client's `clientInfo` (`claude-code`, `codex` or `pi`, anything else renders
 the neutral text) and the deployment's config from `Store.config`. The
-config, `models`, `hooks` and per-harness overrides, comes from the
+config, `models` and per-harness overrides of them, comes from the
 deployment's `config` option and reaches the Worker as the `ROTTA_CONFIG`
-text binding. It fills the model tiers and the `after_task` and `after_run`
-prompts into `executing` and `implementing`, and the planning topic names the
-harness's question tool. Rendering doesn't HTML-escape.
+text binding; it fills the model tiers into `executing`. The `after_task` and
+`after_run` hooks are the session's, not the server's: a relay resolves them
+from the user's local config and sends them as JSON in the `X-Rotta-Hooks`
+request header (`parseHooks`), and they fill `implementing` and `executing`.
+The planning topic names the harness's question tool. Rendering doesn't
+HTML-escape.
 
 The Worker can't read files, so `packages/worker/scripts/primeModule.ts`
 writes every `.md` under `prime/` into `packages/worker/src/prime.generated.ts`

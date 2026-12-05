@@ -1,14 +1,20 @@
-// Prime rendered from the install's config: the models and hooks a topic
-// fills in, the harness fragments, and the config the execution topics refuse.
+// Prime rendered from the install's config and the session's hooks: the
+// models and hooks a topic fills in, the harness fragments, and the config
+// and hooks the execution topics refuse.
 import { assert, describe, it } from "@effect/vitest";
-import type { ConfigFile } from "@rotta/core";
+import type { ConfigFile, Hooks } from "@rotta/core";
 import { Result } from "effect";
 import Mustache from "mustache";
-import { harnessFor, renderTopic, topics, type Harness } from "../src/index.ts";
+import { harnessFor, parseHooks, renderTopic, topics, type Harness } from "../src/index.ts";
 import { everyHarness, primeText } from "./primeText.ts";
 
-const render = (topic: string, harness: Harness | undefined, config: ConfigFile = {}): string => {
-  const rendered = renderTopic(primeText, topic, harness, config);
+const render = (
+  topic: string,
+  harness: Harness | undefined,
+  config: ConfigFile = {},
+  hooks: Hooks = {},
+): string => {
+  const rendered = renderTopic(primeText, topic, harness, config, hooks);
   if (Result.isFailure(rendered)) {
     throw new Error(`${topic} refused: ${JSON.stringify(rendered.failure)}`);
   }
@@ -24,6 +30,7 @@ describe("topic rendering", () => {
     {
       name: "unset",
       config: {},
+      hooks: {},
       implementing: { afterTask: "" },
       executing: {
         anyModel: false,
@@ -38,10 +45,10 @@ describe("topic rendering", () => {
       name: "configured",
       config: {
         models: { small: "small-model", standard: "standard-model", large: "large-model" },
-        hooks: {
-          after_task: "review task & fix <findings>",
-          after_run: "review run & fix <findings>",
-        },
+      },
+      hooks: {
+        after_task: "review task & fix <findings>",
+        after_run: "review run & fix <findings>",
       },
       implementing: {
         afterTask:
@@ -59,6 +66,7 @@ describe("topic rendering", () => {
   ] satisfies Array<{
     name: string;
     config: ConfigFile;
+    hooks: Hooks;
     implementing: object;
     executing: object;
   }>;
@@ -100,7 +108,7 @@ describe("topic rendering", () => {
             Mustache.render(base + fragment, view, partials, {
               escape: (value: unknown) => String(value),
             }) + primeText["partials/footer.md"]!;
-          const actual = render(topic, harness, fixture.config);
+          const actual = render(topic, harness, fixture.config, fixture.hooks);
           assert.strictEqual(actual, expected, name);
           assert.notInclude(actual, "{{", name);
         }
@@ -178,54 +186,44 @@ describe("the executing topic", () => {
 });
 
 describe("the after_task and after_run hooks", () => {
-  it("render the harness's prompts over the global ones", () => {
-    const config: ConfigFile = {
-      hooks: { after_task: "run the global task review", after_run: "run the global run review" },
-      harness: {
-        pi: { hooks: { after_task: "run the pi task review", after_run: "run the pi run review" } },
-      },
-    };
-    const implementing = render("implementing", "pi", config);
-    assert.include(
-      implementing,
-      "<after_task_prompt>\n     run the pi task review\n     </after_task_prompt>",
-    );
-    assert.notInclude(implementing, "run the global task review");
-
-    const executing = render("executing", "pi", config);
-    assert.include(executing, "### after_run");
-    assert.include(executing, "<after_run_prompt>\nrun the pi run review\n</after_run_prompt>");
-    assert.notInclude(executing, "run the global run review");
+  it("render the session's prompts for every harness", () => {
+    const hooks: Hooks = { after_task: "run the task review", after_run: "run the run review" };
+    for (const harness of everyHarness) {
+      const implementing = render("implementing", harness, {}, hooks);
+      assert.include(
+        implementing,
+        "<after_task_prompt>\n     run the task review\n     </after_task_prompt>",
+        harness,
+      );
+      const executing = render("executing", harness, {}, hooks);
+      assert.include(executing, "### after_run", harness);
+      assert.include(
+        executing,
+        "<after_run_prompt>\nrun the run review\n</after_run_prompt>",
+        harness,
+      );
+    }
   });
 
-  it("render nothing when unset or emptied by the harness, keeping the checks and goal verification", () => {
-    const config: ConfigFile = {
-      hooks: { after_task: "run the global task review", after_run: "run the global run review" },
-      harness: { pi: { hooks: { after_task: "", after_run: "" } } },
-    };
-    for (const [harness, from] of [
-      ["pi", config],
-      ["claude-code", {}],
-    ] as const) {
-      const implementing = render("implementing", harness, from);
-      assert.notInclude(implementing, "run the global task review", harness);
-      assert.notInclude(implementing, "after_task", harness);
+  it("render nothing when unset or empty, keeping the checks and goal verification", () => {
+    for (const hooks of [{}, { after_task: "", after_run: "" }] satisfies Array<Hooks>) {
+      const implementing = render("implementing", "pi", {}, hooks);
+      assert.notInclude(implementing, "after_task");
 
-      const executing = render("executing", harness, from);
-      assert.include(executing, "### Checks", harness);
-      assert.include(executing, "### Goal verification", harness);
-      assert.notInclude(executing, "run the global run review", harness);
-      assert.notInclude(executing, "after_run", harness);
-      assert.notInclude(executing, "after_task", harness);
+      const executing = render("executing", "pi", {}, hooks);
+      assert.include(executing, "### Checks");
+      assert.include(executing, "### Goal verification");
+      assert.notInclude(executing, "after_run");
+      assert.notInclude(executing, "after_task");
     }
   });
 
   it("render a prompt verbatim: multi-line, unescaped, indented in implementing", () => {
     const prompt =
       'Run `/code-review deep`.\n\nAddress "every" finding & <all>:\n  - blocking first';
-    const config: ConfigFile = { hooks: { after_task: prompt, after_run: prompt } };
+    const hooks: Hooks = { after_task: prompt, after_run: prompt };
 
-    const implementing = render("implementing", "pi", config);
+    const implementing = render("implementing", "pi", {}, hooks);
     assert.include(
       implementing,
       "     <after_task_prompt>\n" +
@@ -236,9 +234,37 @@ describe("the after_task and after_run hooks", () => {
         "     </after_task_prompt>\n",
     );
 
-    const executing = render("executing", "pi", config);
+    const executing = render("executing", "pi", {}, hooks);
     assert.include(executing, `\n<after_run_prompt>\n${prompt}\n</after_run_prompt>\n`);
     assert.strictEqual(count(executing, "<after_run_prompt>"), 1);
+  });
+});
+
+describe("parseHooks", () => {
+  it("reads no header, or a blank one, as no hooks", () => {
+    for (const header of [undefined, "", "  "]) {
+      assert.deepStrictEqual(parseHooks(header), Result.succeed({}));
+    }
+  });
+
+  it("reads a JSON object's after_task and after_run, unescaping, and ignores other keys", () => {
+    assert.deepStrictEqual(
+      parseHooks(
+        JSON.stringify({ after_task: "review\nthen fix", after_run: "", other: 1 }).replace(
+          "then",
+          "\\u2014 then",
+        ),
+      ),
+      Result.succeed({ after_task: "review\n\u2014 then fix", after_run: "" }),
+    );
+  });
+
+  it("refuses a header that isn't a JSON object of strings", () => {
+    for (const header of ["not json", "[]", '{"after_task": 1}', '"text"']) {
+      const parsed = parseHooks(header);
+      assert.isTrue(Result.isFailure(parsed), header);
+      if (Result.isFailure(parsed)) assert.strictEqual(parsed.failure.field, "X-Rotta-Hooks");
+    }
   });
 });
 

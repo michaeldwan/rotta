@@ -32,8 +32,8 @@ Keep exact technical terms, limits, and exceptions. Cut repeated reasons and dis
 
 ## Project
 
-Calls use Current context. Tools take no project argument. A new project starts empty.
-Its first write returns `created_project`.
+Calls use Current context. Pass `project` if it has none or you mean another; `projects`
+lists them. `create_project` starts one if the human asks.
 
 ## Procedures
 

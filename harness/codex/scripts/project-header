@@ -9,7 +9,7 @@
 #   runs the helper with a minimal environment, without ROTTA_PROJECT, and its
 #   headers take precedence over the server's `env_http_headers` and
 #   `http_headers`, so git config is the override. With no project header the
-#   server offers only `prime`, which says how to opt in.
+#   server refuses each project call and says how to name one.
 # - X-Rotta-Host: the hostname up to its first dot, since the domain can
 #   change with the network.
 set -euo pipefail

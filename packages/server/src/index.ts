@@ -13,12 +13,16 @@ export {
   protocols,
   registerToolkit,
   InternalRefusal,
+  NoProjectRefusal,
   TextResult,
   ToolRefusal,
+  UnknownProjectRefusal,
 } from "./mcp.ts";
 export {
   harnessFor,
   harnesses,
+  hooksHeader,
+  parseHooks,
   PrimeText,
   renderInstructions,
   renderNoProject,
@@ -32,9 +36,8 @@ export { layerProjectDatabase, ProjectDatabase } from "./ProjectDatabase.ts";
 export { layerApp, type AppOptions } from "./router.ts";
 export { makeStoreDirectory, Store, StoreError, type StoreDirectory } from "./Store.ts";
 export {
-  layerNoProjectServer,
   layerProjectServer,
   layerRegistrations,
-  PrimeToolkit,
+  layerUnservedServer,
   RottaToolkit,
 } from "./tools.ts";

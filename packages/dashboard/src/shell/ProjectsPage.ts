@@ -296,7 +296,7 @@ export const ProjectsPageNoDeps = Html.component({
               projects.length === 0
                 ? h.p
                     .class("empty")
-                    .children(h.b("No projects yet"), "An agent’s first write creates a project.")
+                    .children(h.b("No projects yet"), "Ask an agent to create a project.")
                 : matches.length === 0
                   ? h.p
                       .class("empty")
@@ -328,7 +328,7 @@ export const ProjectsPageNoDeps = Html.component({
                         ? "All project backups current"
                         : `${plural(staleBackups, "stale project backup", "stale project backups")}`
                       : "",
-                    "An agent’s first write creates a project.",
+                    "Ask an agent to create a project.",
                   ]
                     .filter((part) => part !== "")
                     .join(" · "),

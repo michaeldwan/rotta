@@ -158,8 +158,9 @@ order:
    `git@github.com:acme/web.git` and `https://github.com/acme/web` give `web`).
 
 Start a new session after changing the project. A session with no project (for
-example, outside a git repo with no `ROTTA_PROJECT`) gets only the `prime` tool
-in Claude Code and Codex, and no rotta integration in pi.
+example, outside a git repo with no `ROTTA_PROJECT`) gets the tools in Claude
+Code and Codex, with each project call refused until one names a project, and
+no rotta integration in pi.
 
 **Common setups:**
 
@@ -184,9 +185,10 @@ in Claude Code and Codex, and no rotta integration in pi.
 **Naming rules:** Project names are `/`-separated segments of ASCII letters,
 digits, `.`, `_`, and `-` (such as `web` or `acme/web`). A segment cannot be
 empty or consist only of `.`, `..`, `_`, or `-`. Names match case-insensitively
-while preserving original casing. Connecting and reading never create a
-project; the first write does, so watch for typos. Invalid names are treated
-as no project.
+while preserving original casing. Connecting, reading and writing never
+create a project: a call naming a project the server lacks is refused with
+the projects it has. An agent creates one with `create_project` when you ask.
+Invalid names are refused.
 
 ## Who made each change
 
@@ -218,8 +220,12 @@ Any client speaking MCP over Streamable HTTP can connect to
 
 - **Headers:**
   - `X-Rotta-Project: <name>` on every request (follows the
-    [naming rules](#choose-a-project); missing gives prime-only, invalid
-    returns HTTP 400).
+    [naming rules](#choose-a-project); missing, or naming a project the
+    server lacks, gets the tools with each project call refused and the
+    reason; invalid returns HTTP 400).
+  - Optional: `X-Rotta-Hooks: {"after_task": "...", "after_run": "..."}`,
+    the session's review hooks as ASCII JSON, rendered into the
+    `implementing` and `executing` procedures.
   - `Content-Type: application/json` and
     `Accept: application/json, text/event-stream` (Access requires
     `text/event-stream` for Streamable HTTP).
@@ -245,7 +251,10 @@ Requests outside a session without `MCP-Protocol-Version` get HTTP 400;
 unsupported protocol versions return JSON-RPC `-32022` listing supported ones.
 
 `initialize` and `server/discover` return server instructions ending with the
-active project (marked `(new)` until its first write). Tool outputs return
+active project (marked `(unknown)` when the server has no such project).
+Every tool but `prime`, `projects` and `create_project` also takes an
+optional `project` argument; a call whose argument names a different project
+from `X-Rotta-Project` is refused. Tool outputs return
 both `structuredContent` and JSON text (`prime` returns text only); refusals
 return `isError: true` with a JSON object containing `code`, `message`, and
 structured details.

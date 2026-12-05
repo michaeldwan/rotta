@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
-import { tool, toolResult } from "./helpers.ts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createProject, tool, toolResult } from "./helpers.ts";
 
 const user = "summaries-reader@example.com";
 const project = "mcp-summaries";
@@ -22,6 +22,8 @@ interface ShowResult {
 
 const call = <T>(name: string, args: unknown) =>
   tool(user, project, name, args).then(toolResult<T>);
+
+beforeAll(() => createProject(user, project));
 /**
  * A plan with a body, which queues it for a summary. The Worker's tests bind
  * the AI stub, which answers no title with "[fail]" in it, so the pass the
