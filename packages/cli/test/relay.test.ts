@@ -414,6 +414,65 @@ describe("rotta mcp", () => {
     await client.close();
   });
 
+  it("tracks the tool and prompt lists apart, and counts an error answer as reaching a server", async () => {
+    const s = await scratchHome();
+    let up = false;
+    let unknownTool = false;
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!up) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      const port = new URL(String(input)).port;
+      const body = JSON.parse(String(init?.body)) as { id: number; method: string };
+      if (body.method === "tools/call" && unknownTool) {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          error: { code: -32602, message: "Unknown tool" },
+        });
+      }
+      const result =
+        body.method === "tools/list"
+          ? { tools: [{ name: `tool_${port}`, inputSchema: { type: "object" } }] }
+          : body.method === "prompts/list"
+            ? { prompts: [{ name: `prompt_${port}` }] }
+            : { content: [{ type: "text", text: "{}" }] };
+      return Response.json({ jsonrpc: "2.0", id: body.id, result });
+    }) as typeof fetch;
+    const env = { ...s.env, ROTTA_PROJECT: "acme", ROTTA_MCP_URL: "http://127.0.0.1:1001/mcp" };
+    const { client, call } = await connect({ cwd: await s.directory("work"), env, fetchFn });
+    let notified = 0;
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => void (notified += 1));
+    // Tools listed while the server is down; prompts once it's back.
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    up = true;
+    await client.listPrompts();
+    // The client checks this result against the bundled schema and may reject it; the relay
+    // has it list the tools again either way.
+    await call("list").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(notified, 1);
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["tool_1001"]);
+    // Another server that refuses the old tool still shows where calls go.
+    env.ROTTA_MCP_URL = "http://127.0.0.1:1002/mcp";
+    unknownTool = true;
+    await call("tool_1001").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(notified, 2);
+    await client.close();
+  });
+
+  it("lists the bundled tools when the server doesn't answer in time", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    const { client } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: (() => new Promise<Response>(() => {})) as typeof fetch,
+      discoverTimeoutMs: 50,
+      listTimeoutMs: 50,
+    });
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+  });
+
   it("starts with the bundled tools when the server's instructions aren't an object or are slow", async () => {
     const s = await scratchHome();
     await s.writeConfig({ url });

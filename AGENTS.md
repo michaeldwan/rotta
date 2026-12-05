@@ -188,6 +188,7 @@ node="$(mise which node)"
 S="$(mktemp -d)"
 export HOME="$S" XDG_CONFIG_HOME="$S/.config" XDG_DATA_HOME="$S/.local/share" XDG_CACHE_HOME="$S/.cache"
 export CLAUDE_CONFIG_DIR="$S/.claude" CODEX_HOME="$S/.codex" PI_CODING_AGENT_DIR="$S/.pi/agent"
+unset ROTTA_MCP_URL ROTTA_PROJECT
 mkdir -p "$CODEX_HOME"
 "$node" "$checkout/packages/cli/src/main.ts" setup --url http://127.0.0.1:8787 --from "$checkout"
 ```

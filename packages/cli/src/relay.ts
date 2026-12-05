@@ -84,7 +84,27 @@ interface Refused {
 
 type Forwarded =
   | { readonly ok: true; readonly result: Record<string, unknown> }
-  | { readonly ok: false; readonly refused: Refused };
+  | {
+      readonly ok: false;
+      readonly refused: Refused;
+      /** The server answered, with a JSON-RPC error. */
+      readonly answered?: boolean;
+    };
+
+/** `work`'s outcome, or `late` once `ms` pass, whichever comes first. Work still running carries on. */
+const within = async <A>(work: Promise<A>, ms: number, late: () => A): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<A>((done) => {
+        timer = setTimeout(() => done(late()), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const retry = "then retry; the session doesn't need restarting.";
 
@@ -218,25 +238,32 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
 
   let server: Server | undefined;
 
-  // Where the client's tool and prompt lists came from: a server's URL, or
-  // `bundled` for the definitions built into the CLI. A client checks results
-  // against the output schemas it listed, so when calls reach a server the
-  // lists didn't come from, it's told to list again.
-  let listedFrom: string | undefined;
-  // Set while the client holds the bundled lists: asks the server again.
+  // Where the client's tool and prompt lists each came from: a server's
+  // URL, or `bundled` for the definitions built into the CLI. A client checks
+  // results against the output schemas it listed, so when a request reaches
+  // a server a list didn't come from, the client is told to list it again.
+  const listedFrom: { tools?: string | undefined; prompts?: string | undefined } = {};
+  // Set while the client holds a bundled list: asks the server again.
   let probe: ReturnType<typeof setInterval> | undefined;
-  /** A request reached the server at `url`: if the client's lists came from elsewhere, have it list again. */
+  /** A request reached the server at `url`: have the client list again what came from elsewhere. */
   const reached = (url: string | undefined) => {
-    if (url === undefined || listedFrom === undefined || listedFrom === url) return;
-    clearInterval(probe);
-    probe = undefined;
-    listedFrom = undefined;
-    void server?.sendToolListChanged().catch(() => {});
-    void server?.sendPromptListChanged().catch(() => {});
+    if (url === undefined) return;
+    if (listedFrom.tools !== undefined && listedFrom.tools !== url) {
+      listedFrom.tools = undefined;
+      void server?.sendToolListChanged().catch(() => {});
+    }
+    if (listedFrom.prompts !== undefined && listedFrom.prompts !== url) {
+      listedFrom.prompts = undefined;
+      void server?.sendPromptListChanged().catch(() => {});
+    }
+    if (listedFrom.tools !== "bundled" && listedFrom.prompts !== "bundled") {
+      clearInterval(probe);
+      probe = undefined;
+    }
   };
-  /** The client was given the lists from `from`; for the bundled ones, ask the server again until it answers. */
-  const listed = (from: string) => {
-    listedFrom = from;
+  /** The client was given a list from `from`; for a bundled one, ask the server again until it answers. */
+  const listed = (kind: "tools" | "prompts", from: string) => {
+    listedFrom[kind] = from;
     if (from !== "bundled" || probe !== undefined) return;
     probe = setInterval(() => {
       const identity = resolve();
@@ -250,12 +277,38 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
         },
       )
         .then((answer) => {
-          if (answer.ok) reached(identity.url.value);
+          if (answer.ok || answer.answered === true) reached(identity.url.value);
         })
         .catch(() => {});
     }, options.probeMs ?? 30_000);
     // The probe doesn't keep the relay running once the harness is done with it.
     probe.unref?.();
+  };
+
+  /**
+   * The server's list of `kind` within `listTimeoutMs`, counting a sign-in
+   * renewal, or the bundled one: a harness waits only so long for a list.
+   */
+  const list = async (
+    kind: "tools" | "prompts",
+    params: Record<string, unknown>,
+    fallback: () => unknown,
+  ): Promise<Record<string, unknown>> => {
+    const identity = resolve();
+    const answer = await within(
+      forward(identity, `${kind}/list`, params, {
+        project: identity.project.value,
+        timeoutMs: listTimeoutMs,
+      }).catch((): Forwarded => ({ ok: false, refused: { code: "server_error", message: "" } })),
+      listTimeoutMs,
+      (): Forwarded => ({ ok: false, refused: { code: "server_unreachable", message: "" } }),
+    );
+    if (answer.ok && Array.isArray(answer.result[kind]) && identity.url.value !== undefined) {
+      listed(kind, identity.url.value);
+      return answer.result;
+    }
+    listed(kind, "bundled");
+    return { [kind]: fallback() };
   };
 
   /**
@@ -335,7 +388,11 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       }
       return outcome.kind === "result"
         ? { ok: true, result: outcome.result }
-        : { ok: false, refused: describeFailure(outcome, url) };
+        : {
+            ok: false,
+            refused: describeFailure(outcome, url),
+            answered: outcome.kind === "rpc-error",
+          };
     }
   };
 
@@ -358,8 +415,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   // the server's instructions after `discoverTimeoutMs`. A renewal still in
   // flight carries on and saves its token.
   const discoverTimeoutMs = options.discoverTimeoutMs ?? 2 * listTimeoutMs;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const discovered: Forwarded = await Promise.race([
+  const discovered: Forwarded = await within(
     forward(
       started,
       "server/discover",
@@ -375,21 +431,15 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
         message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
       },
     })),
-    new Promise<Forwarded>((done) => {
-      timer = setTimeout(
-        () =>
-          done({
-            ok: false,
-            refused: {
-              code: "server_unreachable",
-              message: `the rotta server didn't send its instructions within ${discoverTimeoutMs / 1000} seconds`,
-            },
-          }),
-        discoverTimeoutMs,
-      );
+    discoverTimeoutMs,
+    (): Forwarded => ({
+      ok: false,
+      refused: {
+        code: "server_unreachable",
+        message: `the rotta server didn't send its instructions within ${discoverTimeoutMs / 1000} seconds`,
+      },
     }),
-  ]);
-  clearTimeout(timer);
+  );
   server = new Server(
     { name: "rotta", version },
     {
@@ -403,33 +453,15 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     probe = undefined;
   };
 
-  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
-    const identity = resolve();
-    const answer = await forward(identity, "tools/list", paramsOf(request.params), {
-      project: identity.project.value,
-      timeoutMs: listTimeoutMs,
-    });
-    if (answer.ok && Array.isArray(answer.result["tools"])) {
-      listed(identity.url.value!);
-      return answer.result as never;
-    }
-    listed("bundled");
-    return { tools: bundled() as never };
-  });
+  server.setRequestHandler(
+    ListToolsRequestSchema,
+    async (request) => (await list("tools", paramsOf(request.params), bundled)) as never,
+  );
 
-  server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
-    const identity = resolve();
-    const answer = await forward(identity, "prompts/list", paramsOf(request.params), {
-      project: identity.project.value,
-      timeoutMs: listTimeoutMs,
-    });
-    if (answer.ok && Array.isArray(answer.result["prompts"])) {
-      listed(identity.url.value!);
-      return answer.result as never;
-    }
-    listed("bundled");
-    return { prompts: promptList as never };
-  });
+  server.setRequestHandler(
+    ListPromptsRequestSchema,
+    async (request) => (await list("prompts", paramsOf(request.params), () => promptList)) as never,
+  );
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const identity = resolve();
@@ -447,8 +479,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       project,
       meta: metaOf(request.params),
     });
+    // An answer, even an error such as an unknown tool, shows which server the calls reach.
+    if (forwarded.ok || forwarded.answered === true) reached(identity.url.value);
     if (!forwarded.ok) return toolError(forwarded.refused);
-    reached(identity.url.value);
     return withDirectoryFix(forwarded.result as CallToolResult, identity);
   });
 
@@ -458,10 +491,8 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       project: identity.project.value,
       meta: metaOf(request.params),
     });
-    if (forwarded.ok) {
-      reached(identity.url.value);
-      return forwarded.result as never;
-    }
+    if (forwarded.ok || forwarded.answered === true) reached(identity.url.value);
+    if (forwarded.ok) return forwarded.result as never;
     const { message, fix } = forwarded.refused;
     throw new McpError(ErrorCode.InternalError, fix ? `${message}. Fix: ${fix}` : message);
   });

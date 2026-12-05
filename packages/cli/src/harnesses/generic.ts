@@ -89,18 +89,30 @@ export const generic: HarnessAdapter = {
     }
     const dir = resolve(context.skillsDir);
     const removed: Array<string> = [];
+    const kept: Array<string> = [];
     for (const skill of skillsFrom(context)) {
       const skillDir = join(dir, skill.name);
       const file = join(skillDir, "SKILL.md");
       if (!existsSync(file)) continue;
+      // Only a file setup would write: one edited, or another skill by the same name, stays.
+      if (readOrUndefined(file) !== skill.content) {
+        kept.push(skill.name);
+        continue;
+      }
       rmSync(file);
       // The directory goes too when the skill was all it held.
       if (readdirSync(skillDir).length === 0) rmdirSync(skillDir);
       removed.push(skill.name);
     }
+    const parts = [
+      removed.length > 0 ? `removed ${removed.join(", ")} from ${dir}` : undefined,
+      kept.length > 0
+        ? `left ${kept.join(", ")} in ${dir}, which differ from this version's (edited, or another skill): remove them yourself if they're rotta's`
+        : undefined,
+    ].filter((part) => part !== undefined);
     return {
       status: "manual",
-      detail: `${removed.length > 0 ? `removed ${removed.join(", ")} from ${dir}` : `no rotta skills in ${dir}`}; ${registration}`,
+      detail: `${parts.length > 0 ? parts.join("; ") : `no rotta skills in ${dir}`}; ${registration}`,
     };
   },
 };
