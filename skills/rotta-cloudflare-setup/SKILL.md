@@ -1,6 +1,6 @@
 ---
 name: rotta-cloudflare-setup
-description: Set up or redeploy a rotta server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, creating the deployment repo from the @michaeldwan/rotta-worker package, configuring Access and Managed OAuth, updating to a new release, or connecting agents.
+description: Set up or redeploy a rotta server from a separate deployment repo on Cloudflare Workers with Cloudflare Access. Use for choosing the hostname, creating the deployment repo from the @michaeldwan/rotta-worker package, configuring Access and Managed OAuth, updating to a new release, or connecting agents with rotta setup.
 ---
 
 # Deploy rotta on Cloudflare
@@ -25,7 +25,7 @@ Ignore `node_modules/`, `.cloudflare/`, `.wrangler/`, `.env*` and `.dev.vars*` i
 
 ## Protect the hostname before deploying
 
-Use the deployment's pinned CLI. Discover commands with `pnpm exec cf cli search 'create Access application'` and similar generic searches. Use the matching command's `--help` and `pnpm exec cf schema <command>` for its flags and API path. Use `--dry-run` where supported to review the request before asking for approval. See [Cloudflare's cf agent guide](https://developers.cloudflare.com/cf/agents/).
+Use the deployment's pinned CLI. Discover commands with `pnpm exec cf cli search 'create Access application'` and similar generic searches. Use the matching command's `--help` and `pnpm exec cf schema <command>` for its flags and API path. Use `--dry-run` where supported to review the request before asking for approval. See [Cloudflare's cf agent guide](https://developers.cloudflare.com/cf/agents/) and [cf CLI quirks](#cf-cli-quirks) below.
 
 Have the human sign in if needed with `pnpm exec cf auth login`. Pin `CLOUDFLARE_ACCOUNT_ID` to the agreed account and clear any zone override for the account-scoped Access commands. Verify the selected account before writes. Zero Trust and R2 must be enabled in that account. Get approval before enabling either service or enrolling in billing. [Zero Trust setup](https://developers.cloudflare.com/cloudflare-one/setup/) · [R2 setup](https://developers.cloudflare.com/r2/get-started/#before-you-begin)
 
@@ -82,17 +82,11 @@ curl -sS -D - -o /dev/null -H 'Accept: application/json, text/event-stream' "$or
 
 The browser request returns a 302 to Access login. The root JSON request and the MCP request return 401 with a `WWW-Authenticate` header pointing to OAuth resource metadata. Keep `text/event-stream` in the MCP request's `Accept` header so Access handles it as Streamable HTTP. The transfer CLI uses the root challenge and agents use the MCP challenge. Check the advertised metadata URLs and review the hostname and policy again in Access. A 401 alone can come from the Worker. If a check fails, resolve it before connecting clients.
 
-Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to check that the reported version is the `@michaeldwan/rotta-worker` version in `package.json`. Use a project read over MCP to check the client. When an MCP write is in scope, use an approved scratch project and check that the dashboard shows the write without a reload.
+Have an allowed user sign in to the dashboard at `$origin/`. Open `$origin/_/me` to check the recorded identity and `$origin/_/health` to check that the reported version is the `@michaeldwan/rotta-worker` version in `package.json`. The project list starts empty: projects are created only with `create_project`.
 
-## Connect agents
+If you check the signed-in routes from a terminal with `cloudflared` instead, never print an access token. Run `cloudflared access login --quiet "$origin"`: it signs in through the browser and stores the token, and without `--quiet` it prints the token. Then `cloudflared access curl "$origin/_/me"` and `cloudflared access curl "$origin/_/health"` send the stored token in a request header, so add no curl flag that prints request headers, such as `-v` or `--trace`. Never run `cloudflared access token`, which prints the token, and never put a token in a command's output, a file in the repo, or the conversation.
 
-Start each agent from the repo whose project it should see. Use the full `https://<hostname>/mcp` URL. Follow [Connect agents](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md) for the install and sign-in commands and for choosing a project. Get approval before changing an agent's existing rotta setup.
-
-- **Claude Code.** `claude plugin marketplace add michaeldwan/rotta`, then `claude plugin install rotta@rotta`. Start Claude Code with `ROTTA_MCP_URL` set. In `/mcp`, select the plugin's rotta server and authenticate in the browser.
-- **pi.** `pi install npm:@michaeldwan/pi-rotta`. Start pi with `ROTTA_MCP_URL` set. In the interactive `/mcp` menu, choose `rotta` and sign in. A project `.pi/mcp.json` entry named `rotta` takes precedence over the extension. Check for one if pi connects to the wrong server.
-- **Codex.** `codex plugin marketplace add michaeldwan/rotta`, then `codex plugin add rotta@rotta`. Add the `[mcp_servers.rotta]` entry from the guide to the user's Codex `config.toml`, with the URL and the plugin-cache `http_headers_helper`. Codex runs the helper without `CODEX_HOME`, so with a custom `CODEX_HOME` write that directory's absolute path into the helper, double-quoted, with the `*` outside the quotes. Use `codex mcp login rotta` for OAuth. The project header comes from the session repo's `git config rotta.project <project>` or its `origin` repo name. Codex reads the URL from its config and ignores `ROTTA_MCP_URL` and `ROTTA_PROJECT`.
-
-Use `prime` to confirm the client resolved the expected project. Connecting, reading and writing leave the project list alone: a call naming a project the server lacks is refused, and only `create_project` creates one.
+Then [connect agents](#connect-agents) and end with the [check from a fresh session](#check-from-a-fresh-session-in-another-repo).
 
 ## Move a project in
 
@@ -106,4 +100,31 @@ Database upgrades go forward. An older build refuses a project or directory afte
 
 ## Clean up a throwaway deployment
 
-For a throwaway deployment, record the resource names and IDs as you create them. With approval, delete the Worker before lifting Access protection, then delete its dedicated Access application and policy and any storage created for that deployment, including the R2 bucket. In non-interactive sessions, `cf` delete commands can silently cancel without `--force`. Use it only for a specifically approved deletion and read the account inventory back to confirm the resources are gone.
+For a throwaway deployment, record the resource names and IDs as you create them. With approval, delete the Worker before lifting Access protection, then delete its dedicated Access application and policy and any storage created for that deployment, including the R2 bucket. Pass `--force` only for a specifically approved deletion (see below), and read the account inventory back to confirm the resources are gone. On each machine that connected to it, `rotta logout https://<hostname>` forgets the sign-in. Where it was the machine's only rotta server, `rotta setup --remove` takes rotta out of the agents, and `rotta config unset url` removes the URL.
+
+## cf CLI quirks
+
+- `cf deploy` and `cf dev` always need `--mode`: `deploy` for production, `dev` or `dev-ai` for a local run.
+- Access commands are account-scoped. Pin `CLOUDFLARE_ACCOUNT_ID` to the agreed account and clear any zone override before running them.
+- `cf zero-trust access applications create` takes the application as a JSON `--body`.
+- Find commands with `cf cli search`, and read a command's flags and API path with its `--help` and `cf schema <command>`.
+- In a non-interactive session, `cf` delete commands can cancel silently without `--force`. Check the inventory after a delete rather than trusting its exit.
+
+## Connect agents
+
+Agents connect through the `rotta` CLI, installed once per machine. Follow [Connect agents](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md) for details.
+
+1. **Check what's there.** Setup changes the human's agent configuration, so get approval before running it on a machine that already has a rotta setup. Look first: if `rotta` is installed, run `rotta identify` in the human's home directory and note the `url` and `config.file` it reports. Without `--url`, setup keeps the URL already configured.
+2. **Install the CLI** after approval: `npm install -g rotta`. It needs Node 24.
+3. **Run setup** after approval: `rotta setup --url https://<hostname>`. It saves the URL in `~/.config/rotta/config.json`, opens the browser for the human to sign in through Access, records the Node and CLI paths, and installs the integration for each of Claude Code, Codex and pi on `PATH`. Read the JSON report: `ok` must be true, `sign_in.status` `new` or `signed_in`, and each found agent's steps `changed` or `unchanged`. A `failed` step's `detail` says what went wrong.
+4. **Choose projects.** By default a repo's project is its `origin` repository name. Set another with `rotta config set project <name> --path <dir>` for a directory tree, or `git config rotta.project <name>` in a repo. A project the server doesn't have is refused until an agent calls `create_project`, so create projects only when the human names them.
+
+## Check from a fresh session in another repo
+
+End every setup, redeploy or connection change with a check in each agent the human uses, Claude Code, Codex and pi, from a repo other than the deployment repo, such as one the human works in. Use a new session in each, started after setup, so it loads the new integration: restart Claude Code, start a new Codex thread, or start a new pi session.
+
+1. In a terminal in that repo, run `rotta identify`. Check that `url` is `https://<hostname>/mcp` and that `project.value` is the project the human expects. A `missing` value comes with its `fix`.
+2. In each agent's session there, ask it to call the rotta `prime` tool with `{"topic":"reference"}`. It should return rotta's reference for types, goals and claims. This shows the server is reachable and the sign-in works.
+3. Ask it to call `list`. On an existing project it returns that project's open things. On a fresh deployment it's refused with `unknown_project` and the server's existing projects; create the project with `create_project` only if the human approves the name, then `list` again.
+
+Each refused call's result has a `code` and a `fix`, such as `not_signed_in` with `rotta login <origin>`. The [error table](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md#when-a-call-fails) lists them all. After a fix, retry in the same session; it doesn't need restarting. If an agent has no rotta tools at all, run `rotta setup` again and read its report: Claude Code shows the plugin's `rotta` server as failed in `/mcp`, pi warns at the start of the session, and `codex mcp list` shows the registered command.

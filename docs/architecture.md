@@ -16,7 +16,7 @@ in the catalog in `pnpm-workspace.yaml`.
 
 - **Overview:** [Packages](#packages) · [A request, start to finish](#a-request-start-to-finish)
 - **Core & storage:** [Storage](#storage) · [Derived state: the frontier](#derived-state-the-frontier) · [Writes](#writes) · [Migrations](#migrations)
-- **Surfaces:** [The MCP server](#the-mcp-server) · [Prime](#prime) · [The dashboard](#the-dashboard) · [Push and pull](#push-and-pull)
+- **Surfaces:** [The MCP server](#the-mcp-server) · [Prime](#prime) · [The dashboard](#the-dashboard) · [Push and pull](#push-and-pull) · [Identity, config and stored sign-in](#identity-config-and-stored-sign-in) · [The relay and setup](#the-relay-and-setup)
 - **Operations:** [Summaries](#summaries) · [Backups and restore](#backups-and-restore) · [Deploying and running locally](#deploying-and-running-locally) · [Packaging and releases](#packaging-and-releases)
 
 ## Packages
@@ -27,9 +27,9 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
 | `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
+| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta setup`, which connects a machine's agents; `rotta mcp`, the relay they run; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: MCP config, the headers each sends, and the plan, execute and triage entry points              |
+| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: how each agent starts the relay, and the plan, execute and triage entry points                 |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
 | `tests/workerd`                                      |                             | The core's schema, directory and snapshots on Durable Object SQLite                                                |
 | `examples/cloudflare`                                |                             | The reference deployment repo, depending on the worker package at the current release                              |
@@ -290,9 +290,10 @@ places:
   `codex-mcp-client` recorded as `codex` (`agentOfClient` in
   `packages/core/src/Actor.ts`). Dashboard writes record agent `web`.
 - **host, session, model** -- the `X-Rotta-Host`, `X-Rotta-Session` and
-  `X-Rotta-Model` headers the harness sends. Codex can't send per-session
-  headers, so without them the session and model come from the
-  `x-codex-turn-metadata` `_meta` on each tool call.
+  `X-Rotta-Model` headers the relay sends. Codex gives the relay no session
+  or model, so without those headers they come from the
+  `x-codex-turn-metadata` `_meta` on each tool call, which the relay
+  forwards.
 
 `actorOf` in `packages/server/src/mcp.ts` puts the MCP parts together on every
 request, since a 2026-07-28 request has no `initialize` to remember them from.
@@ -618,6 +619,47 @@ on every refresh, and several relays can find a token expired at once, so
 a refresh holds a lock directory, `credentials.json.lock`, and reads the
 file again after taking it. `rotta logout` removes the entry.
 
+## The relay and setup
+
+`rotta mcp` (`packages/cli/src/relay.ts`) is the MCP server every agent
+integration runs: a stdio server the agent starts in the session's
+directory. For each request it calls `identify` again, so a config, sign-in
+or git change applies to the next call. It sends each `tools/call` and
+`prompts/get` to the server as one stateless `2026-07-28` request
+(`upstream.ts`), with `X-Rotta-Project` set from the call's `project`
+argument or else the directory's project, the host, session and model
+headers, the resolved hooks as `X-Rotta-Hooks`, and the stored sign-in as a
+bearer token, refreshed once when the server refuses it. `initialize` answers
+with the server's instructions and a context block naming the session's
+project and server, or what's missing and how to fix it. `tools/list` and
+`prompts/list` are the server's, or, when it can't be reached, the
+definitions built into the CLI (`listTools` and `promptList` from
+`@rotta/server`), so a session never loses its tools. Each failure the relay
+meets comes back as the call's result, with a `code` and a `fix`.
+
+`rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
+records the absolute Node and CLI paths in the config file's `relay` (and as
+`node=` and `cli=` lines in the `relay` file beside it, for a launcher with
+no Node to read JSON), and runs one adapter per harness. An adapter
+(`packages/cli/src/harnesses/adapter.ts`, listed in `harnesses/index.ts`)
+detects its harness, registers `<node> <cli> mcp --harness <name>` with it,
+installs its skills or commands, and can remove both. `--from <checkout>`
+installs from a checkout's `harness/` instead of the published integrations.
+
+- **Claude Code** (`harnesses/claude-code.ts`): the plugin's `.mcp.json` runs
+  `harness/claude-code/scripts/relay`, which reads the `relay` file and execs
+  the recorded Node and CLI. Setup installs the plugin from the `rotta`
+  marketplace.
+- **Codex** (`harnesses/codex.ts`): a plugin's `.mcp.json` can't name a file
+  in the plugin, so setup registers the relay with `codex mcp add`, and the
+  plugin carries only the skills. `harness/codex/README.md` records what
+  Codex gives a stdio server.
+- **pi** (`harnesses/pi.ts`): the extension (`harness/pi/index.ts`) registers
+  the relay with pi's session and model in its environment, again on each
+  model change.
+- **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
+  agent and installs the skills into `--skills-dir`.
+
 ## Deploying and running locally
 
 A deployment is a small repo outside this one that depends on
@@ -656,8 +698,8 @@ Three packages publish to npm at one shared `YYYY.M.N` version:
 
 `@rotta/core`, `@rotta/server`, and `@rotta/dashboard` stay private. The Claude
 Code and Codex plugins install directly from GitHub via
-`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`, with
-Codex's `config.toml` invoking `scripts/project-header` from its plugin cache.
+`.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
+`rotta setup` installs them, and pi's extension from npm.
 
 `scripts/pack.ts` (`mise run pack`) resolves `catalog:`/`workspace:` versions
 and rejects tarballs leaking workspace, catalog, link, file, or `pkg.pr.new`

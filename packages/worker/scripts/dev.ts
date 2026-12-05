@@ -457,7 +457,11 @@ const resetCommand = async () => {
 const banner = (base: string) => {
   say(`Worker on ${base} (cf dev), state in ${state}`);
   say(`dashboard: ${base}/rotta/   MCP: ${base}/mcp`);
-  say(`Claude Code: ROTTA_MCP_URL=${base}/mcp claude --plugin-dir harness/claude-code`);
+  // Connecting an agent changes its harness's config, so the hint keeps the
+  // human's own integrations out of it: a scratch home, or a URL for one session.
+  say(
+    `agents: run \`rotta setup --url ${base} --from <checkout>\` in a scratch home (CONTRIBUTING.md, "Try a change with an agent"), or ROTTA_MCP_URL=${base}/mcp claude (or pi) for one session of your installed integration`,
+  );
 };
 
 /** Starts the Worker on `port` and readies its data. */

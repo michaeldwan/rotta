@@ -53,10 +53,10 @@ project's backlog is the `rotta` project on the hosted server. Read task specs
 with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
-The CLI is `rotta push` and `rotta pull`, run from a checkout with
-`bin/rotta-dev`, and published as `rotta` for
-`npx rotta`. They copy a whole project between a Worker and a local store
-directory of SQLite files. One project is one database in `projects/`; backups
+The CLI, run from a checkout with `bin/rotta-dev` and published as `rotta`,
+connects agents (`setup`, `mcp`, `identify`, `config`, `login`) and moves
+projects with `rotta push` and `rotta pull`. Those two copy a whole project
+between a Worker and a local store directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
 paths. `directory.db` holds the store's users, projects and aliases; its
 backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
@@ -69,10 +69,10 @@ existing database can migrate it or replace its derived views, so pass `--dir`
 only on a scratch or dev store.
 
 **No branch installs over the live integrations.** `mise run dogfood` refuses
-outside `main`. It updates the harness integrations for agents on PATH, naming
-and skipping absent agents without changing their integration files, and
-`scripts/install-codex` alone rewrites `~/.codex/config.toml` unless
-`CODEX_HOME` names a scratch directory. Don't use either to test a branch. A
+outside `main`. It runs `rotta setup --from` the checkout, which rewrites the
+rotta integrations of Claude Code, Codex and pi on PATH and the relay paths
+in `~/.config/rotta`. Don't use it, or `rotta setup` outside a scratch home,
+to test a branch; "MCP and harnesses" below has the scratch-home setup. A
 bounded task can forbid these actions on `main` too -- follow its boundaries.
 
 **Deploy from the separate deployment repo.** Follow the
@@ -150,46 +150,59 @@ A push is refused when the branch has migrations the copy lacks.
 
 ## MCP and harnesses
 
-The repo carries no MCP config. The Claude Code plugin and pi extension send
-the project as `X-Rotta-Project` to `ROTTA_MCP_URL`, which has no default: without it Claude Code reports the
-server's missing variable, pi registers nothing, and `scripts/install-codex`
-refuses. The project is `ROTTA_PROJECT`, else the repo's `rotta.project` git
-config, else the `origin` repository name (`docs/connect-agents.md`, "Choose a
-project"). This repo sets neither, so its project is its repository name,
-`rotta`.
-No header gets every tool, with each project call refused until one names a
-project; a pi session without a project registers no rotta integration. If tools are missing, check
-project selection and server availability -- don't fall back to CLI agent
-commands. The CLI has none.
+The repo carries no MCP config. Every harness reaches rotta through the CLI's
+relay, `rotta mcp`, which `rotta setup` registers with it
+(`docs/connect-agents.md`). The relay resolves, for each call, the server URL
+(`ROTTA_MCP_URL`, else a `paths` rule, else `url` in
+`$XDG_CONFIG_HOME/rotta/config.json`) and the project (the call's `project`
+argument, else `ROTTA_PROJECT`, else a `paths` rule, else the repo's
+`rotta.project` git config, else the `origin` repository name). This repo
+sets no project, so its project is its repository name, `rotta`. A session
+with no project still has every tool, and each project call is refused with
+the fix. When a call fails, read its `code` and `fix` -- don't fall back to
+CLI agent commands. The CLI has none.
 
-Claude Code tools are `mcp__plugin_rotta_rotta__*`; pi tools are
+Claude Code tools are `mcp__plugin_rotta_rotta__*`; pi and Codex tools are
 `mcp__rotta__*`. `/rotta:plan`, `/rotta:execute` and `/rotta:triage` in
-Claude Code, and `/rotta-plan`, `/rotta-execute` and `/rotta-triage` in pi,
-load procedures through MCP `prime`. The server also exposes `planning`,
-`execute` and `triage` MCP prompts. `.claude/settings.json` denies Bash calls
-to a `rotta` command on PATH; don't reach around that restriction.
+Claude Code, `/rotta-plan`, `/rotta-execute` and `/rotta-triage` in pi, and
+`$rotta:plan`, `$rotta:execute` and `$rotta:triage` in Codex load procedures
+through MCP `prime`. The server also exposes `planning`, `execute` and
+`triage` MCP prompts.
 
-A test session must explicitly use a dev MCP URL, such as `worker-dev`'s. From
-this worktree:
+`.claude/settings.json` denies Claude Code's Bash calls to a `rotta` command
+on PATH (`Bash(rotta)` and `Bash(rotta *)`); don't reach around that
+restriction. It also blocks `rotta identify`, which the server's instructions
+suggest when a session has no project. In this repo, pass `project` instead.
+
+**Test a branch only in a scratch home.** A session started normally uses the
+human's installed integrations, which reach the hosted server. To test a
+branch's relay or integrations against `worker-dev`, point `HOME`, all three
+XDG variables and each harness's config directory into a scratch directory,
+then run setup from this worktree with `--from` it. `bin/rotta-dev` runs
+`mise which node`, which fails once `HOME` is the scratch home (mise's trust
+records stay in the real home), so resolve Node first and run the CLI's
+source directly:
 
 ```sh
-ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
-  claude --plugin-dir harness/claude-code
-ROTTA_PROJECT=rotta ROTTA_MCP_URL=http://127.0.0.1:8787/mcp \
-  pi -e ./harness/pi
-codex -c 'mcp_servers.rotta.url="http://127.0.0.1:8787/mcp"'
+checkout="$PWD"
+node="$(mise which node)"
+S="$(mktemp -d)"
+export HOME="$S" XDG_CONFIG_HOME="$S/.config" XDG_DATA_HOME="$S/.local/share" XDG_CACHE_HOME="$S/.cache"
+export CLAUDE_CONFIG_DIR="$S/.claude" CODEX_HOME="$S/.codex" PI_CODING_AGENT_DIR="$S/.pi/agent"
+mkdir -p "$CODEX_HOME"
+"$node" "$checkout/packages/cli/src/main.ts" setup --url http://127.0.0.1:8787 --from "$checkout"
 ```
 
-Without the URL override, Claude Code and pi use the `ROTTA_MCP_URL` in your
-environment, which is the hosted server's. Codex reads neither variable when
-it runs: without `-c` it uses the URL `scripts/install-codex` wrote, also the
-hosted server's, whatever the shell exports, and it finds the project from
-git. Limit shell tools when testing agents.
-Check for extra MCP configurations pointing at the hosted server. `--strict-mcp-config`
-isn't a substitute -- it also drops Claude Code's plugin server. The worktree
-pi extension claims registration before an installed copy; only one registers.
-For delegated pi tests, verify that each worker loads the rotta extension and
-uses the dev MCP URL.
+Start `claude -p`, `codex exec ... </dev/null` or `pi -p` from that shell.
+Each harness needs a model sign-in in the scratch home, through an API key in
+the environment or a copied auth file. Before relying on a session, check
+that it reaches the dev server: `"$node" "$checkout/packages/cli/src/main.ts"
+identify` in its directory, `codex mcp list`, and the Worker's log. Limit
+shell tools when testing agents. Check for project-level MCP configurations,
+such as a `.mcp.json` or `.pi/mcp.json`, naming a `rotta` server on the
+hosted server. `--strict-mcp-config` isn't a substitute -- it also drops
+Claude Code's plugin server. For delegated pi tests, verify that each worker
+loads the rotta extension from the scratch home and reaches the dev server.
 
 ## Project structure
 
@@ -208,9 +221,11 @@ uses the dev MCP URL.
   host, harness and hooks from the environment, git, the process table and
   the config file (`src/config.ts`), which `rotta config set` and `unset`
   edit. `rotta login` and `logout` keep sign-ins in `credentials.json`
-  beside it (`src/credentials.ts`). Tests of these run in a scratch home
-  (`test/home.ts`). It publishes
-  as `rotta`: its build (`tsdown.config.ts`) bundles core and
+  beside it (`src/credentials.ts`). `rotta mcp` (`src/relay.ts`) is the
+  stdio relay every harness runs, and `rotta setup` (`src/setup.ts`)
+  connects a machine's harnesses through one adapter each in
+  `src/harnesses/`. Tests of these run in a scratch home (`test/home.ts`).
+  It publishes as `rotta`: its build (`tsdown.config.ts`) bundles core and
   server into a JS `rotta` bin that prints the package's version.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of
@@ -223,10 +238,11 @@ uses the dev MCP URL.
   session-start hooks. Users install Claude Code's and Codex's from the GitHub
   repo, whose root `.claude-plugin/marketplace.json` and
   `.agents/plugins/marketplace.json` make it a marketplace for each, and pi's
-  from npm as `@michaeldwan/pi-rotta` (`harness/pi`). Codex's `config.toml` entry runs
-  `scripts/project-header` from Codex's plugin cache, not from a checkout.
-  `scripts/install-codex` writes that entry and installs the plugin from a
-  checkout, for dogfooding. `docs/connect-agents.md` has the user commands.
+  from npm as `@michaeldwan/pi-rotta` (`harness/pi`). `rotta setup` installs
+  all three. Claude Code's plugin starts the relay through
+  `scripts/relay`; pi's extension registers it; Codex's plugin carries only
+  skills, and setup registers the relay with `codex mcp add`.
+  `docs/connect-agents.md` has the user commands.
 - `tests/mcp/` -- black-box HTTP/MCP suite against one Worker build in the
   Cloudflare test server, with fresh local storage per file.
 - `packages/worker/` (`@michaeldwan/rotta-worker`) -- the Cloudflare host. It
