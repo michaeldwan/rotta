@@ -153,7 +153,7 @@ const stale = (lock: string): boolean => {
  * The lock is a directory, made atomically by `mkdir`, holding its owner's
  * pid. One whose owner has exited, or older than `lockStaleMs`, is taken over
  * by renaming it aside, which only one process can do; the loser of that
- * rename tries again. When `run` ends, the lock is removed only if it still
+ * rename tries again, and a live lock renamed by mistake is put back. When `run` ends, the lock is removed only if it still
  * holds this process's pid, so a holder that was suspended past `lockStaleMs`
  * doesn't remove the lock of whoever took over.
  */
@@ -177,9 +177,19 @@ export const withCredentialsLock = async <A>(
       const aside = `${lock}.stale.${process.pid}.${randomBytes(4).toString("hex")}`;
       try {
         renameSync(lock, aside);
-        rmSync(aside, { recursive: true, force: true });
       } catch {
         // Another process took it over first.
+        continue;
+      }
+      // Between the check and the rename, another process may have taken
+      // over the stale lock and made a live one: put that back.
+      if (stale(aside)) rmSync(aside, { recursive: true, force: true });
+      else {
+        try {
+          renameSync(aside, lock);
+        } catch {
+          rmSync(aside, { recursive: true, force: true });
+        }
       }
       continue;
     }
