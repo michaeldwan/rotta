@@ -2,7 +2,8 @@
 // one module exporting a `HarnessAdapter` (adapter.ts).
 import type { HarnessAdapter } from "./adapter.ts";
 import { claudeCode } from "./claude-code.ts";
+import { codexAdapter } from "./codex.ts";
 import { generic } from "./generic.ts";
 import { pi } from "./pi.ts";
 
-export const adapters: ReadonlyArray<HarnessAdapter> = [claudeCode, pi, generic];
+export const adapters: ReadonlyArray<HarnessAdapter> = [claudeCode, codexAdapter, pi, generic];

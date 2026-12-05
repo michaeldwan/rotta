@@ -19,6 +19,9 @@ import type { RelayPaths } from "../config.ts";
  * - `checkout`: a rotta checkout's `harness/` directory, as `mise run
  *   dogfood` does, or to try a branch's integrations in a scratch home.
  */
+/** The GitHub repository whose root marketplace files publish the Claude Code and Codex plugins. */
+export const publishedRepository = "michaeldwan/rotta";
+
 export type IntegrationSource =
   | { readonly kind: "published" }
   | {
