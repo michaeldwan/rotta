@@ -169,10 +169,11 @@ Claude Code, `/rotta-plan`, `/rotta-execute` and `/rotta-triage` in pi, and
 through MCP `prime`. The server also exposes `planning`, `execute` and
 `triage` MCP prompts.
 
-`.claude/settings.json` denies Claude Code's Bash calls to a `rotta` command
-on PATH (`Bash(rotta)` and `Bash(rotta *)`); don't reach around that
-restriction. It also blocks `rotta identify`, which the server's instructions
-suggest when a session has no project. In this repo, pass `project` instead.
+An agent may run `rotta identify` to see the server and project a directory
+resolves, as the server's instructions suggest when a session has no project.
+`rotta setup`, `rotta login`, `rotta logout` and `rotta config` change the
+human's machine-wide configuration: run them only in a scratch home unless
+the human asks.
 
 **Test a branch only in a scratch home.** A session started normally uses the
 human's installed integrations, which reach the hosted server. To test a
