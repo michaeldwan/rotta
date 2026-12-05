@@ -230,7 +230,11 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       const { missing, fix } = identity.url;
       return {
         ok: false,
-        refused: { code: "no_server_url", message: missing, fix: `${fix}, ${retry}` },
+        refused: {
+          code: identity.config.error === undefined ? "no_server_url" : "invalid_config",
+          message: missing,
+          fix: `${fix}, ${retry}`,
+        },
       };
     }
     const harness = "reason" in identity.harness ? undefined : identity.harness;
@@ -299,12 +303,19 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   };
 
   const started = resolve();
-  const discovered = await forward(
+  // Whatever goes wrong, the relay starts and each call reports its own cause.
+  const discovered: Forwarded = await forward(
     started,
     "server/discover",
     {},
     { project: started.project.value, timeoutMs: listTimeoutMs },
-  );
+  ).catch((error): Forwarded => ({
+    ok: false,
+    refused: {
+      code: "server_unreachable",
+      message: `the rotta server couldn't be asked for its instructions: ${(error as Error).message}`,
+    },
+  }));
   server = new Server(
     { name: "rotta", version },
     {

@@ -399,6 +399,23 @@ describe("rotta mcp", () => {
     assert.strictEqual((await call("prime")).body["project"], "acme");
   });
 
+  it("refuses calls naming the config file's error when the file is invalid", async () => {
+    const s = await scratchHome();
+    await s.writeConfig("{ not json");
+    const { call, instructions } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: standIn().fetchFn,
+    });
+    assert.include(instructions, s.configFile);
+    const refused = await call("list");
+    assert.isTrue(refused.isError);
+    assert.strictEqual(refused.body["code"], "invalid_config");
+    assert.include(refused.body["message"], s.configFile);
+    assert.include(refused.body["message"], "isn't JSON");
+    assert.include(refused.body["fix"], "correct");
+  });
+
   it("records pi's session and model from the variables its extension sets", async () => {
     const s = await scratchHome();
     await s.writeConfig({ url });

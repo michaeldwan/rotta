@@ -20,8 +20,9 @@
 // by whole path segments; where several apply, the longest wins, for each key
 // on its own. `rotta config set` and `rotta config unset` edit the file,
 // keeping keys they don't know.
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
 
 /** The hooks the server's procedures name, each a prompt for the agent. */
@@ -103,9 +104,6 @@ export const readConfig = (file: string): ReadConfig => {
   if (shapeError) return { config: {}, exists: true, error: shapeError };
   return { config: parsed as Config, exists: true };
 };
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const hooksError = (value: unknown, at: string): string | undefined => {
   if (value === undefined) return undefined;
@@ -415,10 +413,15 @@ export const editConfig = (
 
 /** Replaces the config file whole, by a rename, so a reader never sees half of it. */
 const writeConfigFile = (file: string, config: Json): void => {
-  mkdirSync(dirname(file), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify(config, null, 2)}\n`);
-  renameSync(partial, file);
+  try {
+    writeFileSync(partial, `${JSON.stringify(config, null, 2)}\n`);
+    renameSync(partial, file);
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
 };
 
 /**

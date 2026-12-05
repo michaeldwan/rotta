@@ -23,6 +23,37 @@ const scratch = scratchHome;
 const run = (cwd: string, env: Record<string, string>): Identity =>
   identify({ cwd, env, processes: () => undefined });
 
+describe("an invalid config file", () => {
+  it("leaves the url and project missing, naming the file and why, rather than using other sources", async () => {
+    const s = await scratch();
+    // A paths rule that routes the tree to acme/web, in a file that is invalid as a whole.
+    await s.writeConfig({
+      url: "https://file.example/mcp",
+      paths: { "~/src/acme": { project: "acme/web", url: 5 } },
+    });
+    const repo = await s.repository("src/acme/site", {
+      origin: "git@github.com:me/other.git",
+    });
+    const identity = run(repo, s.env);
+    assert.isUndefined(identity.url.value);
+    assert.isUndefined(identity.project.value);
+    for (const found of [identity.url, identity.project]) {
+      assert.include(found.value === undefined ? found.missing : "", s.configFile);
+      assert.include(found.value === undefined ? found.missing : "", "isn't a string");
+      assert.include(found.value === undefined ? found.fix : "", "correct");
+    }
+    assert.isFalse(identity.ready);
+    // The environment's overrides still apply.
+    const env = run(repo, {
+      ...s.env,
+      ROTTA_MCP_URL: "https://env.example/mcp",
+      ROTTA_PROJECT: "p",
+    });
+    assert.strictEqual(env.url.value, "https://env.example/mcp");
+    assert.strictEqual(env.project.value, "p");
+  });
+});
+
 describe("the url", () => {
   it("comes from ROTTA_MCP_URL before the config file", async () => {
     const s = await scratch();

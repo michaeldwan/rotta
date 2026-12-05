@@ -24,7 +24,9 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -68,9 +70,6 @@ export const originOf = (url: string): string => new URL(url).origin;
 /** The fix for a server with no usable sign-in. */
 export const loginFix = (url: string): string => `run \`rotta login ${originOf(url)}\``;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** The file's sign-ins, none when it's missing, and why it's unusable when it is. */
 const read = (file: string): { readonly content: CredentialsFile; readonly error?: string } => {
   let text: string;
@@ -95,10 +94,15 @@ const read = (file: string): { readonly content: CredentialsFile; readonly error
 const write = (file: string, content: CredentialsFile): void => {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const partial = `${file}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
-  // `mode` applies only to a file writeFileSync creates; a leftover keeps its own.
-  chmodSync(partial, 0o600);
-  renameSync(partial, file);
+  try {
+    writeFileSync(partial, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
+    // `mode` applies only to a file writeFileSync creates; a leftover keeps its own.
+    chmodSync(partial, 0o600);
+    renameSync(partial, file);
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
 };
 
 /** How long a lock may be held before another process takes it over. */
@@ -147,7 +151,11 @@ const stale = (lock: string): boolean => {
 /**
  * Runs `run` holding `credentials.json.lock`, waiting up to `waitMs` for it.
  * The lock is a directory, made atomically by `mkdir`, holding its owner's
- * pid. One whose owner has exited, or older than `lockStaleMs`, is taken over.
+ * pid. One whose owner has exited, or older than `lockStaleMs`, is taken over
+ * by renaming it aside, which only one process can do; the loser of that
+ * rename tries again. When `run` ends, the lock is removed only if it still
+ * holds this process's pid, so a holder that was suspended past `lockStaleMs`
+ * doesn't remove the lock of whoever took over.
  */
 export const withCredentialsLock = async <A>(
   file: string,
@@ -166,7 +174,13 @@ export const withCredentialsLock = async <A>(
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     if (stale(lock)) {
-      rmSync(lock, { recursive: true, force: true });
+      const aside = `${lock}.stale.${process.pid}.${randomBytes(4).toString("hex")}`;
+      try {
+        renameSync(lock, aside);
+        rmSync(aside, { recursive: true, force: true });
+      } catch {
+        // Another process took it over first.
+      }
       continue;
     }
     if (Date.now() > deadline) throw new Error(`${lock} is held by another process`);
@@ -175,7 +189,7 @@ export const withCredentialsLock = async <A>(
   try {
     return await run();
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    if (lockOwner(lock) === process.pid) rmSync(lock, { recursive: true, force: true });
   }
 };
 
@@ -268,6 +282,8 @@ export type Authorization =
       /** The `authorization` header's value. */
       readonly header: string;
       readonly token: string;
+      /** Set when the token was renewed but couldn't be saved. */
+      readonly warning?: string;
     }
   | { readonly kind: "signed-out"; readonly reason: string; readonly fix: string }
   | { readonly kind: "unavailable"; readonly reason: string };
@@ -279,6 +295,8 @@ export interface AuthorizeOptions {
   /** An access token the server refused: refresh rather than use it again. */
   readonly stale?: string | undefined;
   readonly now?: (() => number) | undefined;
+  /** How long to wait for the lock. Default: 30 seconds. */
+  readonly lockWaitMs?: number | undefined;
 }
 
 /** How long before its expiry a token is refreshed, so it doesn't lapse in flight. */
@@ -335,37 +353,57 @@ export const authorize = async (
   };
   const first = unusable(read(file));
   if ("kind" in first) return first;
-  return withCredentialsLock(file, async () => {
-    // Another relay may have refreshed it while this one waited for the lock.
-    const entry = unusable(read(file));
-    if ("kind" in entry) return entry;
-    let tokens: OAuthTokens;
-    try {
-      const fetchFn = options.fetchFn ?? fetch;
-      tokens = await refreshAuthorization(entry.issuer, {
-        metadata: entry.metadata,
-        clientInformation: { client_id: entry.client_id },
-        refreshToken: entry.refresh_token!,
-        // The audience string as advertised, not re-serialized.
-        resource: entry.resource,
-        fetchFn: (input, init) =>
-          fetchFn(input, { ...init, signal: AbortSignal.timeout(refreshTimeoutMs) }),
-      });
-    } catch (error) {
-      const message = (error as Error).message || (error as Error).name;
-      return grantRefused(error)
-        ? {
-            kind: "signed-out",
-            reason: `the sign-in to ${origin} has expired and the server refused to renew it: ${message}`,
-            fix,
-          }
-        : {
-            kind: "unavailable",
-            reason: `the sign-in to ${origin} needs renewing, and renewing it failed: ${message}`,
+  try {
+    return await withCredentialsLock(
+      file,
+      async () => {
+        // Another relay may have refreshed it while this one waited for the lock.
+        const entry = unusable(read(file));
+        if ("kind" in entry) return entry;
+        let tokens: OAuthTokens;
+        try {
+          const fetchFn = options.fetchFn ?? fetch;
+          tokens = await refreshAuthorization(entry.issuer, {
+            metadata: entry.metadata,
+            clientInformation: { client_id: entry.client_id },
+            refreshToken: entry.refresh_token!,
+            // The audience string as advertised, not re-serialized.
+            resource: entry.resource,
+            fetchFn: (input, init) =>
+              fetchFn(input, { ...init, signal: AbortSignal.timeout(refreshTimeoutMs) }),
+          });
+        } catch (error) {
+          const message = (error as Error).message || (error as Error).name;
+          return grantRefused(error)
+            ? {
+                kind: "signed-out",
+                reason: `the sign-in to ${origin} has expired and the server refused to renew it: ${message}`,
+                fix,
+              }
+            : {
+                kind: "unavailable",
+                reason: `the sign-in to ${origin} needs renewing, and renewing it failed: ${message}`,
+              };
+        }
+        const refreshed = stored(entry, tokens, entry.refresh_token, now());
+        try {
+          write(file, { servers: { ...read(file).content.servers, [origin]: refreshed } });
+        } catch (error) {
+          // The new token is good for this request even though it couldn't be kept.
+          return {
+            ...bearer(refreshed),
+            warning: `the renewed sign-in to ${origin} couldn't be saved to ${file}: ${(error as Error).message}`,
           };
-    }
-    const refreshed = stored(entry, tokens, entry.refresh_token, now());
-    write(file, { servers: { ...read(file).content.servers, [origin]: refreshed } });
-    return bearer(refreshed);
-  });
+        }
+        return bearer(refreshed);
+      },
+      options.lockWaitMs,
+    );
+  } catch (error) {
+    // The lock couldn't be taken in time, or its directory couldn't be made.
+    return {
+      kind: "unavailable",
+      reason: `the sign-in to ${origin} needs renewing, and the lock ${file}.lock couldn't be taken: ${(error as Error).message}`,
+    };
+  }
 };

@@ -160,7 +160,8 @@ argument, else `ROTTA_PROJECT`, else a `paths` rule, else the repo's
 sets no project, so its project is its repository name, `rotta`. A session
 with no project still has every tool, and each project call is refused with
 the fix. When a call fails, read its `code` and `fix` -- don't fall back to
-CLI agent commands. The CLI has none.
+CLI agent commands. The CLI has no commands that read or write rotta things;
+agents use the MCP tools for those.
 
 Claude Code tools are `mcp__plugin_rotta_rotta__*`; pi and Codex tools are
 `mcp__rotta__*`. `/rotta:plan`, `/rotta:execute` and `/rotta:triage` in

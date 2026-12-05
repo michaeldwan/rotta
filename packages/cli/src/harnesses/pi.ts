@@ -5,8 +5,9 @@
 // is installing that extension as a pi package: from npm, or with `--from`,
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the
 // extension is removed, so a session loads only the one asked for.
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { real } from "../config.ts";
 import {
   type AdapterContext,
   type CommandResult,
@@ -46,14 +47,6 @@ export const parsePiList = (output: string): ReadonlyArray<PiPackage> => {
     else if (indent <= 2) packages.push({ source: line.trim() });
   }
   return packages;
-};
-
-const real = (path: string): string => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 };
 
 /** The `name` in the package.json at `dir`, or undefined. */

@@ -42,7 +42,8 @@ export class ProjectDatabase extends Context.Service<
  * The project's database, open for the layer's life from when it's opened:
  * now, when the project has one, so a database that won't open fails the
  * server's build; otherwise by the first call that finds one (another process
- * may have created it) or by the first write. A database that fails to open
+ * may have created it) or by a write to a project registered without a database (only
+ * `create_project` and imports create projects). A database that fails to open
  * after the build is a defect of the call that opened it.
  */
 export const layerProjectDatabase = (project: string) =>

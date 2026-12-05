@@ -276,6 +276,31 @@ describe("authorize", () => {
     assert.strictEqual(storedSignIn(url, s.env)?.refresh_token, "r0");
   });
 
+  it("is unavailable, not thrown, when the lock stays held past the wait", async () => {
+    const s = await scratchHome();
+    const stand = await authorizationServer();
+    await writeCredentials(s, { [server]: stand.signIn(Date.now() - hour) });
+    const lock = `${s.credentialsFile}.lock`;
+    await mkdir(lock);
+    await writeFile(join(lock, "pid"), `${process.pid}\n`);
+    const result = await authorize(url, { env: s.env, lockWaitMs: 100 });
+    assert.strictEqual(result.kind, "unavailable");
+    assert.include(result.kind === "unavailable" ? result.reason : "", lock);
+    assert.deepStrictEqual(stand.refreshes, []);
+  });
+
+  it("returns the renewed token when it can't be saved", async () => {
+    const s = await scratchHome();
+    const stand = await authorizationServer();
+    await writeCredentials(s, { [server]: stand.signIn(Date.now() - hour) });
+    // A directory where the temporary file goes makes the write fail.
+    await mkdir(`${s.credentialsFile}.${process.pid}.tmp`);
+    const result = await authorize(url, { env: s.env });
+    assert.strictEqual(result.kind, "bearer");
+    assert.strictEqual(result.kind === "bearer" ? result.token : "", "a1");
+    assert.include(result.kind === "bearer" ? (result.warning ?? "") : "", "couldn't be saved");
+  });
+
   it("refreshes once when several relays find the token expired together", async () => {
     const s = await scratchHome();
     const stand = await authorizationServer({ delayMs: 300 });
@@ -305,6 +330,16 @@ describe("authorize", () => {
 });
 
 describe("the credentials lock", () => {
+  it("isn't removed by a holder whose lock another process has taken over", async () => {
+    const s = await scratchHome();
+    const lock = `${s.credentialsFile}.lock`;
+    await withCredentialsLock(s.credentialsFile, async () => {
+      // Another process took the lock over meanwhile.
+      await writeFile(join(lock, "pid"), `${process.pid + 1}\n`);
+    });
+    assert.isTrue((await stat(lock)).isDirectory());
+  });
+
   it("waits for a live holder, and takes over a lock whose holder has exited", async () => {
     const s = await scratchHome();
     const lock = `${s.credentialsFile}.lock`;

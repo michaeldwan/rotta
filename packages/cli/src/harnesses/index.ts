@@ -1,5 +1,7 @@
 // The harnesses `rotta setup` knows, in the order it sets them up. Each is
-// one module exporting a `HarnessAdapter` (adapter.ts).
+// one module exporting a `HarnessAdapter` (adapter.ts). A new harness also needs an
+// entry in identify.ts's `harnesses` table, for its session and model variables
+// and process detection.
 import type { HarnessAdapter } from "./adapter.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codexAdapter } from "./codex.ts";
