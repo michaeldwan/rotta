@@ -1,0 +1,404 @@
+// The relay (`rotta mcp`), in-process over an in-memory MCP transport, against
+// a stand-in rotta server behind Cloudflare Access and its authorization
+// server, given to the relay as its `fetch`. Every case runs in a scratch
+// home (home.ts), so the config file and sign-ins it reads and writes are its
+// own. tests/mcp/relay.test.ts runs it as a process against a real server.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { listTools, promptList, RottaToolkit } from "@rotta/server";
+import { assert, describe, it } from "vitest";
+import { saveSignIn, storedSignIn } from "../src/credentials.ts";
+import { makeRelay, type RelayOptions } from "../src/relay.ts";
+import { scratchHome, type ScratchHome } from "./home.ts";
+
+const server = "https://rotta.test";
+const url = `${server}/mcp`;
+const issuer = "https://auth.test";
+
+interface Seen {
+  readonly method: string;
+  readonly headers: Headers;
+  readonly params: Record<string, unknown>;
+}
+
+/**
+ * A rotta server at https://rotta.test behind Access: a request without one
+ * of `tokens` is redirected to the Access login page. It answers
+ * `server/discover` with instructions for the project its header names,
+ * lists one tool and one prompt, and answers a tool call with its project,
+ * name and arguments, or with `refusal` when given. Its authorization server
+ * trades refresh token `r0` for access token `fresh`, which it then accepts
+ * when `acceptRefreshed`.
+ */
+const standIn = (
+  options: {
+    readonly tokens?: ReadonlyArray<string>;
+    readonly down?: boolean;
+    readonly acceptRefreshed?: boolean;
+    readonly refusal?: Record<string, unknown>;
+  } = {},
+) => {
+  const seen: Array<Seen> = [];
+  const refreshes: Array<string> = [];
+  const tokens = new Set(options.tokens ?? ["good"]);
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (options.down) {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+    }
+    const target = new URL(input instanceof Request ? input.url : input);
+    if (target.origin === issuer) {
+      const form = new URLSearchParams(String(init?.body));
+      refreshes.push(form.get("refresh_token") ?? "");
+      if (form.get("refresh_token") !== "r0") {
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+      if (options.acceptRefreshed !== false) tokens.add("fresh");
+      return Response.json({
+        access_token: "fresh",
+        token_type: "Bearer",
+        expires_in: 300,
+        refresh_token: "r1",
+      });
+    }
+    const headers = new Headers(init?.headers);
+    const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
+    if (bearer === undefined || !tokens.has(bearer)) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" },
+      });
+    }
+    const body = JSON.parse(String(init?.body)) as {
+      id: number;
+      method: string;
+      params: Record<string, unknown>;
+    };
+    seen.push({ method: body.method, headers, params: body.params });
+    const project = headers.get("x-rotta-project");
+    const result = (): Record<string, unknown> => {
+      switch (body.method) {
+        case "server/discover":
+          return {
+            instructions: `From the server.\n\n## Current context\n\n  project: ${project ?? "none"}${project === "missing" ? " (unknown)" : ""}\n`,
+          };
+        case "tools/list":
+          return { tools: [{ name: "from_server", inputSchema: { type: "object" } }] };
+        case "prompts/list":
+          return { prompts: [{ name: "from_server" }] };
+        case "prompts/get":
+          return { messages: [{ role: "user", content: { type: "text", text: project ?? "" } }] };
+        default: {
+          const { name, arguments: args } = body.params as { name: string; arguments: unknown };
+          return options.refusal
+            ? { isError: true, content: [{ type: "text", text: JSON.stringify(options.refusal) }] }
+            : {
+                content: [
+                  { type: "text", text: JSON.stringify({ project, name, arguments: args }) },
+                ],
+                structuredContent: { project, name, arguments: args },
+              };
+        }
+      }
+    };
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: result() });
+  }) as typeof fetch;
+  return { fetchFn, seen, refreshes };
+};
+
+/** Stores a sign-in for the stand-in with `access` expiring in `expiresIn` seconds. */
+const signIn = (s: ScratchHome, access: string, expiresIn = 300) =>
+  saveSignIn(
+    url,
+    {
+      tokens: {
+        access_token: access,
+        token_type: "Bearer",
+        expires_in: expiresIn,
+        refresh_token: "r0",
+      },
+      clientId: "rotta-cli",
+      issuer,
+      metadata: {
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        response_types_supported: ["code"],
+      },
+      resource: `${server}/`,
+    },
+    s.env,
+  );
+
+/** A relay for `dir` connected to an MCP client named `claude-code`. */
+const connect = async (options: RelayOptions) => {
+  const relay = await makeRelay({ harness: "claude-code", ...options });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await relay.connect(serverSide);
+  const client = new Client({ name: "claude-code", version: "test" });
+  await client.connect(clientSide);
+  const call = async (
+    name: string,
+    args: Record<string, unknown> = {},
+    meta?: Record<string, unknown>,
+  ) => {
+    const result = (await client.callTool({
+      name,
+      arguments: args,
+      ...(meta ? { _meta: meta } : {}),
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    return {
+      isError: result.isError === true,
+      body: JSON.parse(result.content[0]!.text) as Record<string, string>,
+    };
+  };
+  return { client, call, instructions: client.getInstructions() ?? "" };
+};
+
+const toolNames = (tools: ReadonlyArray<object>) =>
+  tools.map((tool) => (tool as { name: unknown }).name);
+const bundledNames = toolNames(listTools(RottaToolkit));
+
+describe("rotta mcp", () => {
+  it("forwards a call in the session's project with the harness's client, session, host and hooks", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({
+      url,
+      hooks: { after_run: "Run the review — then stop" },
+      harness: { "claude-code": { hooks: { after_task: "Check\nit" } } },
+    });
+    await signIn(s, "good");
+    const fake = standIn();
+    const dir = await s.directory("work");
+    const { call, client, instructions } = await connect({
+      cwd: dir,
+      env: {
+        ...s.env,
+        ROTTA_PROJECT: "acme",
+        ROTTA_HOST: "box",
+        CLAUDE_CODE_SESSION_ID: "session-1",
+      },
+      fetchFn: fake.fetchFn,
+    });
+    assert.include(instructions, "From the server.");
+    assert.include(instructions, "  project: acme (from ROTTA_PROJECT)");
+    assert.include(instructions, `  server: ${url}`);
+    assert.notInclude(instructions, "project: acme\n");
+
+    const turn = { "x-codex-turn-metadata": { session_id: "t", model: "m" } };
+    const result = await call("list", { fields: ["id"] }, turn);
+    assert.deepStrictEqual(result, {
+      isError: false,
+      body: { project: "acme", name: "list", arguments: { fields: ["id"] } } as never,
+    });
+    const request = fake.seen.find((seen) => seen.method === "tools/call")!;
+    const header = (name: string) => request.headers.get(name);
+    assert.strictEqual(header("authorization"), "Bearer good");
+    assert.strictEqual(header("mcp-protocol-version"), "2026-07-28");
+    assert.strictEqual(header("mcp-method"), "tools/call");
+    assert.strictEqual(header("mcp-name"), "list");
+    assert.strictEqual(header("x-rotta-host"), "box");
+    assert.strictEqual(header("x-rotta-session"), "session-1");
+    const hooks = header("x-rotta-hooks")!;
+    assert.match(hooks, /^[\x20-\x7e]+$/);
+    assert.deepStrictEqual(JSON.parse(hooks), {
+      after_task: "Check\nit",
+      after_run: "Run the review — then stop",
+    });
+    const meta = request.params["_meta"] as Record<string, unknown>;
+    assert.deepStrictEqual(meta["io.modelcontextprotocol/clientInfo"], {
+      name: "claude-code",
+      version: "test",
+    });
+    assert.strictEqual(meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
+    assert.deepStrictEqual(meta["x-codex-turn-metadata"], turn["x-codex-turn-metadata"]);
+
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), ["from_server"]);
+    assert.deepStrictEqual(toolNames((await client.listPrompts()).prompts), ["from_server"]);
+    const prompt = await client.getPrompt({ name: "from_server" });
+    assert.deepStrictEqual(prompt.messages[0]!.content, { type: "text", text: "acme" });
+  });
+
+  it("sends a call's `project` as its project, and refuses one that can't be a name", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const fake = standIn();
+    const { call } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: fake.fetchFn,
+    });
+    const other = await call("list", { project: "other" });
+    assert.strictEqual(other.body["project"], "other");
+    assert.deepStrictEqual(other.body["arguments"], { project: "other" } as never);
+    const calls = () => fake.seen.filter((seen) => seen.method === "tools/call").length;
+    const before = calls();
+    const invalid = await call("list", { project: "../x" });
+    assert.isTrue(invalid.isError);
+    assert.strictEqual(invalid.body["code"], "validation");
+    assert.strictEqual(invalid.body["path"], "project");
+    assert.strictEqual(calls(), before);
+  });
+
+  it("without a project, sends none and adds the directory's fix to the server's refusal", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const fake = standIn({
+      refusal: { code: "no_project", message: "This session names no project." },
+    });
+    const dir = await s.directory("plain");
+    const { call, instructions } = await connect({ cwd: dir, env: s.env, fetchFn: fake.fetchFn });
+    assert.include(instructions, "From the server.");
+    assert.include(instructions, "  project: none. no project:");
+    assert.include(instructions, `rotta config set project <name> --path ${dir}`);
+    const refused = await call("ready");
+    assert.isTrue(refused.isError);
+    assert.strictEqual(refused.body["code"], "no_project");
+    assert.include(refused.body["message"], "This session names no project.");
+    assert.include(refused.body["message"], `rotta config set project <name> --path ${dir}`);
+    assert.isNull(fake.seen.at(-1)!.headers.get("x-rotta-project"));
+  });
+
+  it("marks a session project the server doesn't have", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const { instructions } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "missing" },
+      fetchFn: standIn().fetchFn,
+    });
+    assert.include(
+      instructions,
+      "  project: missing (from ROTTA_PROJECT), which the server doesn't have",
+    );
+    assert.include(instructions, "create_project");
+  });
+
+  it("lists the bundled tools and prompts, and says how to fix each call, when signed out", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    const fake = standIn();
+    const { call, client, instructions } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: fake.fetchFn,
+    });
+    assert.include(instructions, "  project: acme (from ROTTA_PROJECT)");
+    assert.include(instructions, `rotta login ${server}`);
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    assert.deepStrictEqual(toolNames((await client.listPrompts()).prompts), toolNames(promptList));
+    const refused = await call("list");
+    assert.strictEqual(refused.body["code"], "not_signed_in");
+    assert.include(refused.body["fix"], `rotta login ${server}`);
+    assert.lengthOf(fake.seen, 0);
+    // A sign-in made while the session runs applies to its next call.
+    await signIn(s, "good");
+    // `prime`, which has no output schema for the client to hold the stand-in's answer to.
+    assert.strictEqual((await call("prime")).body["project"], "acme");
+    const failed = await client.getPrompt({ name: "triage" }).catch((error: Error) => error);
+    assert.notInstanceOf(failed, Error);
+  });
+
+  it("refreshes a token Access refuses, once, and stores the rotated sign-in", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "revoked");
+    const fake = standIn({ tokens: [] });
+    const { call } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: fake.fetchFn,
+    });
+    // initialize's discovery refreshed it already.
+    assert.deepStrictEqual(fake.refreshes, ["r0"]);
+    assert.isFalse((await call("list")).isError);
+    assert.strictEqual(fake.seen.at(-1)!.headers.get("authorization"), "Bearer fresh");
+    const stored = storedSignIn(url, s.env)!;
+    assert.strictEqual(stored.access_token, "fresh");
+    assert.strictEqual(stored.refresh_token, "r1");
+  });
+
+  it("names rotta login when Access refuses the refreshed token too", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "revoked");
+    const fake = standIn({ tokens: [], acceptRefreshed: false });
+    const { call, client } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: fake.fetchFn,
+    });
+    const refused = await call("list");
+    assert.strictEqual(refused.body["code"], "not_signed_in");
+    assert.include(refused.body["message"], `the sign-in to ${server}`);
+    assert.include(refused.body["fix"], `rotta login ${server}`);
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    const failed = await client.getPrompt({ name: "triage" }).catch((error: Error) => error);
+    assert.instanceOf(failed, Error);
+    assert.include((failed as Error).message, `rotta login ${server}`);
+  });
+
+  it("lists the bundled tools, and says the server is unreachable, when it is", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const { call, client, instructions } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: standIn({ down: true }).fetchFn,
+    });
+    assert.include(instructions, "couldn't be asked for its instructions");
+    assert.include(instructions, "ECONNREFUSED");
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    const refused = await call("list");
+    assert.strictEqual(refused.body["code"], "server_unreachable");
+    assert.include(refused.body["message"], "ECONNREFUSED");
+    assert.include(refused.body["fix"], "rotta identify");
+  });
+
+  it("says how to set a server URL, and takes one set while the session runs", async () => {
+    const s = await scratchHome();
+    await signIn(s, "good");
+    const fake = standIn();
+    const { call, client, instructions } = await connect({
+      cwd: await s.directory("work"),
+      env: { ...s.env, ROTTA_PROJECT: "acme" },
+      fetchFn: fake.fetchFn,
+    });
+    assert.include(instructions, "  server: none. no server URL");
+    assert.include(instructions, "rotta config set url");
+    assert.deepStrictEqual(toolNames((await client.listTools()).tools), bundledNames);
+    const refused = await call("list");
+    assert.strictEqual(refused.body["code"], "no_server_url");
+    assert.include(refused.body["fix"], "rotta config set url");
+    await s.writeConfig({ url });
+    assert.strictEqual((await call("prime")).body["project"], "acme");
+  });
+
+  it("records pi's session and model from the variables its extension sets", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({ url });
+    await signIn(s, "good");
+    const fake = standIn();
+    const { call } = await connect({
+      harness: "pi",
+      cwd: await s.directory("work"),
+      env: {
+        ...s.env,
+        ROTTA_PROJECT: "acme",
+        PI_SESSION_ID: "pi-session",
+        PI_PROVIDER: "anthropic",
+        PI_MODEL: "claude-x",
+        // Inherited from an outer Claude Code: --harness pi wins.
+        CLAUDE_CODE_SESSION_ID: "outer",
+      },
+      fetchFn: fake.fetchFn,
+    });
+    await call("list");
+    const request = fake.seen.at(-1)!;
+    assert.strictEqual(request.headers.get("x-rotta-session"), "pi-session");
+    assert.strictEqual(request.headers.get("x-rotta-model"), "anthropic/claude-x");
+  });
+});

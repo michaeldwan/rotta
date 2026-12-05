@@ -2,7 +2,8 @@
 // The `rotta` CLI: copies whole projects between local SQLite files and a
 // rotta Worker with push and pull; says which server, project and hooks a
 // directory uses with identify, and edits the config file that decides them
-// with config; and signs in to a server for the relay with login and logout.
+// with config; signs in to a server for the relay with login and logout; and
+// runs the relay a harness starts in each session with mcp.
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
@@ -10,6 +11,7 @@ import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import { type ConfigKey, editConfig, hookNames } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
+import { runRelay } from "./relay.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
@@ -366,6 +368,23 @@ const logoutCommand = Command.make("logout", { url: urlArgument }, ({ url: given
   ),
 );
 
+const mcpCommand = Command.make(
+  "mcp",
+  {
+    harness: Flag.String("harness").pipe(
+      Flag.withDescription(
+        "The harness that starts the relay, such as claude-code, codex or pi, instead of detecting it. Its session and model come from that harness's variables.",
+      ),
+      Flag.optional,
+    ),
+  },
+  ({ harness }) => Effect.promise(() => runRelay({ harness: Option.getOrUndefined(harness) })),
+).pipe(
+  Command.withDescription(
+    "Run the rotta MCP server over stdio, for a harness to start in each session's directory. It relays every request to the server `rotta identify` resolves there: the server's instructions, tools and prompts, and each call in the project its `project` argument names, else the directory's. It signs requests in with `rotta login`'s stored sign-in, refreshing it as needed, and sends the session, model and hooks resolved for the harness. The server, project and hooks are resolved again for every call, so a change takes effect without restarting the session. When the server can't be reached, it lists the tools built into the CLI. Each problem (no URL, not signed in, server unreachable, no or unknown project) comes back as the call's result, saying how to fix it.",
+  ),
+);
+
 const rotta = Command.make("rotta").pipe(
   Command.withSubcommands([
     pushCommand,
@@ -374,6 +393,7 @@ const rotta = Command.make("rotta").pipe(
     configCommand,
     loginCommand,
     logoutCommand,
+    mcpCommand,
   ]),
 );
 
