@@ -10,7 +10,13 @@ import { assert, describe, it } from "vitest";
 import { storedSignIn } from "../src/credentials.ts";
 import type { AdapterContext, HarnessAdapter, StepResult } from "../src/harnesses/adapter.ts";
 import { generic } from "../src/harnesses/generic.ts";
-import { runningPaths, runSetup, SetupError, type SetupOptions } from "../src/setup.ts";
+import {
+  lastingPaths,
+  runningPaths,
+  runSetup,
+  SetupError,
+  type SetupOptions,
+} from "../src/setup.ts";
 import type { SignedIn } from "../src/signIn.ts";
 import { readSkills } from "../src/skills.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
@@ -269,10 +275,62 @@ describe("rotta setup", () => {
     await mkdir(join(dir, "bin"));
     await symlink(script, join(dir, "bin", "rotta"));
     const paths = runningPaths(join(dir, "bin", "rotta"));
-    assert.deepStrictEqual(paths, { node: process.execPath, cli: script });
+    assert.strictEqual(paths.cli, script);
+    assert.strictEqual(realpathSync(paths.node), realpathSync(process.execPath));
     const s = await scratchHome();
     const report = await setup(s, { url: "http://127.0.0.1:8787/mcp", adapters: [], paths });
     assert.include(report.relay?.warning ?? "", "npm install -g rotta");
+  });
+});
+
+describe("lastingPaths", () => {
+  /** A file at `path`, with its directory. */
+  const touch = async (path: string) => {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "");
+  };
+
+  it("goes through mise's shortest version link, for Node and a CLI installed under it", async () => {
+    const dir = realpathSync(await tempDir("rotta-mise-"));
+    const installed = join(dir, "installs", "node", "24.23.0");
+    await touch(join(installed, "bin", "node"));
+    await touch(join(installed, "lib", "node_modules", "rotta", "main.js"));
+    await symlink("./24.23.0", join(dir, "installs", "node", "24.23"));
+    await symlink("./24.23.0", join(dir, "installs", "node", "24"));
+    await touch(join(dir, "installs", "node", "24.2.0", "bin", "node"));
+    const link = join(dir, "installs", "node", "24");
+    assert.deepStrictEqual(
+      lastingPaths({
+        node: join(installed, "bin", "node"),
+        cli: join(installed, "lib", "node_modules", "rotta", "main.js"),
+      }),
+      {
+        node: join(link, "bin", "node"),
+        cli: join(link, "lib", "node_modules", "rotta", "main.js"),
+      },
+    );
+  });
+
+  it("goes through Homebrew's opt link, and leaves a CLI elsewhere as it is", async () => {
+    const dir = realpathSync(await tempDir("rotta-brew-"));
+    const installed = join(dir, "Cellar", "node", "24.1.0");
+    await touch(join(installed, "bin", "node"));
+    await mkdir(join(dir, "opt"));
+    await symlink("../Cellar/node/24.1.0", join(dir, "opt", "node"));
+    const cli = join(dir, "elsewhere", "main.js");
+    await touch(cli);
+    assert.deepStrictEqual(lastingPaths({ node: join(installed, "bin", "node"), cli }), {
+      node: join(dir, "opt", "node", "bin", "node"),
+      cli,
+    });
+  });
+
+  it("keeps the paths when there's no link to the version", async () => {
+    const dir = realpathSync(await tempDir("rotta-plain-"));
+    const node = join(dir, "node", "24.23.0", "bin", "node");
+    await touch(node);
+    const paths = { node, cli: join(dir, "main.js") };
+    assert.deepStrictEqual(lastingPaths(paths), paths);
   });
 });
 
@@ -351,7 +409,10 @@ describe("rotta setup, as a process", () => {
     );
     assert.strictEqual(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout);
-    assert.deepStrictEqual(report.relay, { node: process.execPath, cli: main, changed: true });
+    assert.deepStrictEqual(report.relay, {
+      ...lastingPaths({ node: process.execPath, cli: main }),
+      changed: true,
+    });
     assert.strictEqual(report.harnesses[0].name, "generic");
     assert.strictEqual(report.harnesses[0].steps.skills.status, "changed");
     assert.deepStrictEqual(
