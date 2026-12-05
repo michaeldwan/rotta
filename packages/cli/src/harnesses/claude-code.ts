@@ -13,13 +13,12 @@ import {
   type HarnessAdapter,
   type IntegrationSource,
   type StepResult,
+  publishedRepository,
 } from "./adapter.ts";
 
 const name = "claude-code";
 const marketplace = "rotta";
 const plugin = "rotta@rotta";
-/** The GitHub repository whose root `.claude-plugin/marketplace.json` publishes the plugin. */
-export const publishedRepository = "michaeldwan/rotta";
 
 /** A marketplace as `claude plugin marketplace list --json` lists it. */
 interface Marketplace {
