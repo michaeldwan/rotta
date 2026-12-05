@@ -46,8 +46,8 @@ describe("the global keys", () => {
       keyAction("graph", none, null),
       ShellAction.RequestedOpenGraph({ id: null }),
     );
-    assert.strictEqual(viewOfKey("view-1"), "needs-you");
-    assert.isUndefined(viewOfKey("view-7"));
+    assert.strictEqual(viewOfKey("view-1"), "activity");
+    assert.isUndefined(viewOfKey("view-6"));
   });
 });
 
@@ -57,7 +57,7 @@ describe("help", () => {
     const move = groups.find(({ group }) => group === "Move");
     assert.deepStrictEqual(
       move?.rows.map((row) => row.label),
-      ["1–6", "P", "⌘K or /"],
+      ["1–5", "P", "⌘K or /"],
     );
     assert.deepStrictEqual(
       groups.find(({ group }) => group === "Anywhere")?.rows.map((row) => row.label),

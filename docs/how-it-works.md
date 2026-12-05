@@ -337,16 +337,18 @@ approved each goal.
 ## The dashboard
 
 The dashboard lives at your server's root URL and updates live as agents work.
+The home page surfaces live claims across every project first, then orders
+projects by live and recent activity, tucking quiet projects below.
 
-Six views sit in the sidebar:
+Five views sit in the sidebar:
 
+- **Activity:** the default view — what agents hold right now and what changed
+  last, with **Claimed** and **Feed** filters at the top.
 - **Needs you:** plans waiting on you to review and close, goals waiting for
   approval, and plans with no goals yet.
-- **Claimed:** what agents hold right now and when each lease expires.
+- **Plans:** every open plan as a tree, ordered by live subtree activity.
 - **Ready:** what can start now, with the command to hand it to an agent.
-- **Plans:** every open plan as a tree.
 - **Inbox:** notes with no parent.
-- **Recent:** whatever changed last.
 
 Opening a plan, task, or note shows its goals and history, any work under it in
 execution order, its links, body, and comments. Press `G` for the dependency

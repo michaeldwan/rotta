@@ -122,7 +122,13 @@ export const storedTables = (project: string) =>
 interface ListedProject {
   project: string;
   aliases: string[];
-  counts?: { needs_you: number; claimed: number; ready: number; inbox: number };
+  counts?: {
+    needs_you: number;
+    reviewable: number;
+    claimed: number;
+    ready: number;
+    inbox: number;
+  };
   updated_at?: string;
 }
 

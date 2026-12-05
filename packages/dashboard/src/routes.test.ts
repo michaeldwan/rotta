@@ -11,7 +11,7 @@ describe("routes", () => {
     assert.deepStrictEqual(place("/things"), {
       _tag: "Project",
       project: "things",
-      view: "needs-you",
+      view: "activity",
       thing: undefined,
       thingId: undefined,
     });
@@ -25,7 +25,7 @@ describe("routes", () => {
     assert.deepStrictEqual(place("/things/-/1299"), {
       _tag: "Project",
       project: "things",
-      view: "needs-you",
+      view: "activity",
       thing: "1299",
       thingId: 1299,
     });
@@ -56,10 +56,11 @@ describe("routes", () => {
 
   it("leaves the default view out of a link, and reads an unknown view as the default", () => {
     assert.strictEqual(projectHref("things"), "/things");
-    assert.strictEqual(projectHref("things", "needs-you", 5), "/things/-/5");
+    assert.strictEqual(projectHref("things", "activity", 5), "/things/-/5");
+    assert.strictEqual(projectHref("things", "needs-you", 5), "/things/-/5?view=needs-you");
     assert.strictEqual(projectHref("things", "inbox"), "/things?view=inbox");
     const unknown = place("/things?view=nonsense");
-    assert.strictEqual(unknown._tag === "Project" && unknown.view, "needs-you");
+    assert.strictEqual(unknown._tag === "Project" && unknown.view, "activity");
     assert.strictEqual(projectsHref(), "/");
   });
 

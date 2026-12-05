@@ -3,7 +3,7 @@ import type { View } from "@effect/ui";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Menu } from "@effect/ui-kit";
 import { Html, HtmlCommand } from "@effect/ui/html";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Chevron, LineIcon, StatusGlyph, icons } from "#components/Glyph";
 import {
@@ -13,15 +13,20 @@ import {
   RelativeTime,
   StateBadge,
   StateLabel,
+  ThingId,
 } from "#components/Thing";
 import { actorLongName, actorName, actorTitle } from "#domain/Actor";
 import type { Thing } from "#domain/Api";
 import type { Comment, Goal } from "@rotta/core/dashboard/schema";
 import { heldFor, timeAgo } from "#domain/Time";
 import {
+  goalsText,
   indexThings,
+  insideCounts,
   isClosed,
+  isProgressWork,
   progressOf,
+  progressText,
   reasonsOf,
   reasonText,
   stateLabel,
@@ -48,6 +53,7 @@ import { ThingList } from "#queries/ThingList";
 import { Overlay, Shell, ShellAction, type ShellValue } from "#shell/Shell";
 import { keySubscription } from "#shell/keys";
 import { projectHref } from "../routes.ts";
+import { planRoots, subtreeActivity } from "../list/views.ts";
 import { actionBarFor, barTone, confirmText, reviewText, type ActionBar } from "./actionBar.ts";
 import { PageKeys } from "./keys.ts";
 import { MarkdownText } from "./markdown.ts";
@@ -1243,29 +1249,172 @@ const Comments = (
 // The pane
 // ---------------------------------------------------------------------------
 
+/** Segmented progress strip for a plan card in the Project Pulse pane. */
+const PlanStrip = <M>(h: Html.H<M>, index: ThingIndex, plan: ListThing) => {
+  const work = index.descendants(plan.id).filter(isProgressWork);
+  if (work.length === 0) return null;
+  const maxSegments = 24;
+  if (work.length > maxSegments) {
+    const progress = progressOf(index, plan.id);
+    return h.div
+      .class("pstrip-bar")
+      .attr("aria-hidden", "true")
+      .children(h.i.style({ width: `${Math.round((progress.done / progress.total) * 100)}%` }));
+  }
+  const cls = (thing: ListThing) => {
+    const state = thingState(thing);
+    switch (state) {
+      case "done":
+        return "d";
+      case "claimed":
+        return "cl";
+      case "ready":
+        return "rd";
+      case "reviewable":
+        return "rv";
+      default:
+        return "";
+    }
+  };
+  return h.div
+    .class("pstrip")
+    .attr("aria-hidden", "true")
+    .children(work.map((item) => h.i.key(String(item.id)).class(cls(item))));
+};
+
+/** Overview of active root plans shown in the right pane when no thing is selected. */
+const ProjectPulse = <M>(h: Html.H<M>, project: string, index: ThingIndex, shell: ShellValue) => {
+  const roots = planRoots(index, "active");
+  if (roots.length === 0) return null;
+  const shown = roots.slice(0, 8);
+  return h.div.class("pulse-pane").children(
+    h.header
+      .class("pulse-hd")
+      .children(
+        h.h2(`Active plans in ${project}`),
+        h.span(
+          roots.length > shown.length
+            ? `Showing ${shown.length} of ${roots.length} open plans`
+            : `${roots.length} open ${roots.length === 1 ? "plan" : "plans"}`,
+        ),
+      ),
+    h.div.class("pulse-grid").children(
+      shown.map((plan) => {
+        const sub = subtreeActivity(index, plan.id);
+        const counts = insideCounts(index, plan.id);
+        const state = thingState(plan);
+        const progress = progressOf(index, plan.id);
+        const done = progressText(progress);
+        const goals = goalsText(plan);
+        const pill = sub.hasLiveClaim
+          ? { cls: "agent", text: `${sub.liveClaims.length} claimed` }
+          : state === "reviewable"
+            ? { cls: "you", text: "Needs review" }
+            : state === "ready"
+              ? { cls: "ready", text: "Ready" }
+              : counts.reviewable > 0
+                ? { cls: "you", text: `${counts.reviewable} to review` }
+                : counts.ready > 0
+                  ? { cls: "ready", text: `${counts.ready} ready` }
+                  : null;
+        const actors = [
+          ...new Set(
+            sub.liveClaims
+              .map((item) => actorName(item.claim?.claimed_by))
+              .filter((name) => name !== ""),
+          ),
+        ];
+        return h.a
+          .key(String(plan.id))
+          .class("plancard", sub.hasLiveClaim && "is-live")
+          .attr("href", projectHref(project, shell.view, plan.id))
+          .children(
+            h.div
+              .class("plancard-top")
+              .children(
+                h.span.class("plancard-title").children(ThingId(h, plan.id), " ", plan.title),
+                pill !== null && h.span.class("ppill", pill.cls).children(pill.text),
+              ),
+            PlanStrip(h, index, plan),
+            h.div
+              .class("plancard-sub")
+              .children(
+                done !== "" && h.span(done),
+                goals !== "" && h.span(goals),
+                counts.ready > 0 &&
+                  !sub.hasLiveClaim &&
+                  pill?.cls !== "ready" &&
+                  h.span.class("lbl", "ready").children(`${counts.ready} ready`),
+                sub.lastActivityAt !== "" &&
+                  h.span(`active ${timeAgo(sub.lastActivityAt, shell.now)}`),
+              ),
+            sub.liveClaims.length > 0 &&
+              h.div.class("plancard-live").children(
+                h.span.class("pdot", "agent", "pulse").attr("aria-hidden", "true"),
+                h.span.class("plancard-live-t").children(
+                  sub.liveClaims.length === 1
+                    ? `T${sub.liveClaims[0]!.id} ${sub.liveClaims[0]!.title}`
+                    : `${sub.liveClaims
+                        .slice(0, 2)
+                        .map((item) => `T${item.id}`)
+                        .join(
+                          " & ",
+                        )}${sub.liveClaims.length > 2 ? ` +${sub.liveClaims.length - 2}` : ""} in progress`,
+                ),
+                actors.length > 0 && h.span.class("plancard-live-a").children(actors.join(", ")),
+              ),
+          );
+      }),
+    ),
+    h.p
+      .class("pulse-foot")
+      .children(
+        "Pick any item from the list, or press ",
+        h.kbd("⌘K"),
+        " to jump to any thing by title or id.",
+      ),
+  );
+};
+
 export const ThingPageNoDeps = Html.component({
   name: "ThingPage",
   props: ThingPageProps,
   model: Schema.Null,
   message: Schema.Never,
+  reads: { shell: Shell },
+  queries: {
+    things: {
+      query: ThingList,
+      args: ({ props }) => (props.thingId === null ? { project: props.project } : undefined),
+      restore: false,
+    },
+  },
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) =>
-    h.main
+  view: (h) => {
+    const things = Option.map(AsyncResult.value(h.queries.things), ({ things }) =>
+      indexThings(things),
+    );
+    const pulse =
+      h.props.thingId === null && things._tag === "Some"
+        ? ProjectPulse(h, h.props.project, things.value, h.reads.shell)
+        : null;
+    return h.main
       .class("doc")
       .attr("tabindex", "-1")
       .children(
         h.props.thingId === null
-          ? h.div
-              .class("none")
-              .children(
-                h.b("Pick something from the list"),
-                h.br,
-                "or press ",
-                h.kbd("⌘K"),
-                " to jump to any thing by title or id.",
-              )
+          ? (pulse ??
+              h.div
+                .class("none")
+                .children(
+                  h.b("Pick something from the list"),
+                  h.br,
+                  "or press ",
+                  h.kbd("⌘K"),
+                  " to jump to any thing by title or id.",
+                ))
           : ThingArticle(h, {
               key: String(h.props.thingId),
               props: {
@@ -1274,7 +1423,8 @@ export const ThingPageNoDeps = Html.component({
                 overlay: h.props.overlay,
               },
             }),
-      ),
+      );
+  },
 });
 
 export const ThingPage = ThingPageNoDeps.pipe(

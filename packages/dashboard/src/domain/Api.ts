@@ -4,6 +4,7 @@ import { Schema } from "effect";
 // them (packages/server/src/dashboard.ts), and the dashboard decodes with
 // the same Schemas.
 export {
+  ActiveClaim,
   Actor,
   BackupStatus,
   ApiError as ApiErrorBody,
@@ -15,6 +16,7 @@ export {
   ListThing,
   Meta,
   ProjectCounts,
+  ProjectFocus,
   ProjectsResponse,
   ReleaseResponse,
   SearchResponse,

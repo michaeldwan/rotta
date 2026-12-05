@@ -17,6 +17,7 @@ import {
 import { heldFor, relativeTime } from "#domain/Time";
 import type { ViewName } from "#domain/View";
 import { projectHref } from "../routes.ts";
+import { activityTime, subtreeActivity } from "./views.ts";
 
 // The list's rows, as view functions `ListPane` calls through `h.lazy`, so a
 // row is built again only when one of its arguments changes. Every argument
@@ -83,7 +84,8 @@ const Meta = <M>(h: Html.H<M>, index: ThingIndex, thing: ListThing, look: RowLoo
   const note = thing.type === "note";
   const reasons = state === "blocked" ? reasonsOf(thing, index) : [];
   const goals = goalsText(thing);
-  const stale = !isClosed(thing) && untouched(thing, now);
+  const lastAt = activityTime(thing);
+  const stale = !isClosed(thing) && untouched({ updated_at: lastAt }, now);
   return h.span.class("m").children(
     ThingId(h, thing.id),
     look.type && !note && h.span.children(thing.type),
@@ -104,18 +106,20 @@ const Meta = <M>(h: Html.H<M>, index: ThingIndex, thing: ListThing, look: RowLoo
         ),
     goals !== "" && h.span.children(goals),
     ...ProgressFigure(h, index, thing),
-    stale
-      ? h.span
-          .class("old")
-          .attr("title", thing.updated_at)
-          .children(`untouched since ${relativeTime(thing.updated_at, now)}`)
-      : RelativeTime(h, thing.updated_at, now),
+    thing.claim === undefined &&
+      (stale
+        ? h.span
+            .class("old")
+            .attr("title", lastAt)
+            .children(`untouched since ${relativeTime(lastAt, now)}`)
+        : RelativeTime(h, lastAt, now)),
   );
 };
 
 /**
  * One row of a grouped view or the Plans tree: glyph (or checkbox), title,
- * the parent where the view shows it, the meta line and the inside cue.
+ * the parent where the view shows it, the meta line, the inside cue, and
+ * (for a collapsed plan with live claims underneath) a 1-line active preview.
  */
 export const ThingRow = <M>(
   h: Html.H<M>,
@@ -134,6 +138,11 @@ export const ThingRow = <M>(
   const parentId = thing.parent_ids?.[0];
   const parent = look.parent && parentId !== undefined ? index.byId.get(parentId) : undefined;
   const cue = InsideCue(h, index, thing);
+  const collapsedLive =
+    tree !== undefined && !tree.expanded && tree.openChildren > 0
+      ? subtreeActivity(index, thing.id).liveClaims.filter((child) => child.id !== thing.id)
+      : [];
+  const leadClaim = collapsedLive[0];
   return h.div
     .key(String(thing.id))
     .ref(RowRef.at(thing.id))
@@ -179,52 +188,84 @@ export const ThingRow = <M>(
                 h.span.class("ctx").children(`in T${parent.id} ${parent.title}`),
               Meta(h, index, thing, look, now),
               cue.length > 0 && h.span.class("m").children(...cue),
+              leadClaim !== undefined &&
+                h.span
+                  .class("live-sub")
+                  .children(
+                    h.span.class("pdot", "agent").attr("aria-hidden", "true"),
+                    h.span
+                      .class("live-sub-t")
+                      .children(
+                        `T${leadClaim.id} ${leadClaim.title}`,
+                        collapsedLive.length > 1 ? ` +${collapsedLive.length - 1} more` : "",
+                      ),
+                    leadClaim.claim !== undefined &&
+                      h.span.class("live-sub-m").children(heldFor(leadClaim.claim.claimed_at, now)),
+                  ),
             ),
         ),
     );
 };
 
-/** What Recent says happened to a thing: closed, canceled, claimed or changed. */
+/** Whether a live claim is at least as recent as the thing's latest edit. */
+const isClaimLatest = (thing: ListThing): boolean =>
+  thing.claim !== undefined && thing.claim.claimed_at >= thing.updated_at;
+
+/** What Recent / Activity says happened to a thing, matching the latest actor and time shown. */
 export const recentVerb = (thing: ListThing): string =>
   thing.status === "done"
     ? "closed"
     : thing.status === "canceled"
       ? "canceled"
-      : thing.claim !== undefined
+      : isClaimLatest(thing)
         ? "claimed"
-        : "changed";
+        : thing.frontier === "reviewable"
+          ? "needs review"
+          : thing.frontier === "ready"
+            ? "ready"
+            : "updated";
 
-/** One row of Recent: who changed it, what happened, its id and when, then its title. */
+/** One row of Recent / Activity feed: glyph, title, parent plan context, then actor, verb, id and time. */
 export const RecentRow = <M>(
   h: Html.H<M>,
   thing: ListThing,
+  index: ThingIndex,
   selected: boolean,
   now: number,
   project: string,
-) =>
-  h.div
+  view: ViewName = "recent",
+) => {
+  const parentId = thing.parent_ids?.[0];
+  const parent = parentId !== undefined ? index.byId.get(parentId) : undefined;
+  const claimLatest = isClaimLatest(thing);
+  const actor = claimLatest ? thing.claim!.claimed_by : thing.updated_by;
+  const at = claimLatest ? thing.claim!.claimed_at : thing.updated_at;
+  return h.div
     .key(String(thing.id))
     .ref(RowRef.at(thing.id))
     .class("r", isClosed(thing) && "dim", selected && "on")
     .children(
       h.a
         .class("rl")
-        .attr("href", projectHref(project, "recent", thing.id))
+        .attr("href", projectHref(project, view, thing.id))
         .attr("aria-current", selected ? "page" : undefined)
         .children(
           h.span.class("g").children(StatusGlyph(h, thingState(thing))),
           h.span
             .class("rb")
             .children(
-              h.span
-                .class("m", "lead")
-                .children(
-                  ActorName(h, thing.updated_by),
-                  h.span.children(recentVerb(thing)),
-                  ThingId(h, thing.id),
-                  RelativeTime(h, thing.updated_at, now),
-                ),
               h.span.class("t").children(thing.title),
+              parent !== undefined &&
+                h.span.class("ctx").children(`in T${parent.id} ${parent.title}`),
+              h.span
+                .class("m")
+                .children(
+                  ThingId(h, thing.id),
+                  ActorName(h, actor),
+                  h.span.children(recentVerb(thing)),
+                  RelativeTime(h, at, now),
+                ),
             ),
         ),
     );
+};

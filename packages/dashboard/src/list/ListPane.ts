@@ -2,7 +2,7 @@ import "./list.css";
 import { LineIcon } from "#components/Glyph";
 import { indexThings, type ThingIndex } from "#domain/Thing";
 import { relativeTime } from "#domain/Time";
-import { ViewName, viewInfo } from "#domain/View";
+import { isActivityView, ViewName, viewInfo } from "#domain/View";
 import {
   cancelMessage,
   doneToast,
@@ -29,10 +29,13 @@ import {
   expandable,
   inboxNotes,
   inboxSubtypes,
+  liveClaimed,
   nextAfter,
+  reviewablePlans,
   treeRows,
   viewCount,
   viewGroups,
+  type PlanSort,
   type TreeRow,
   type ViewFilter,
 } from "./views.ts";
@@ -66,6 +69,8 @@ export type ListPaneProps = typeof ListPaneProps.Type;
 export const ListPaneModel = Schema.Struct({
   /** The Inbox's subtype filter: a subtype, `untyped`, or `all`. */
   subtype: Schema.String,
+  /** Plans tree sort: `active` (subtree liveness) or `state`. */
+  planSort: Schema.Literals(["active", "state"]),
   /** The notes ticked for the Inbox's batch bar. */
   picked: Schema.Array(Schema.Number),
   /** The rows open in the Plans tree. */
@@ -86,6 +91,7 @@ export const ListPaneMessage = UiSchema.TaggedEnum({
   ToggledCaret: { id: Schema.Number },
   ClickedExpandAll: {},
   ClickedCollapseAll: {},
+  SelectedPlanSort: { sort: Schema.Literals(["active", "state"]) },
   ToggledPick: { id: Schema.Number, checked: Schema.Boolean },
   ClickedSubtype: { subtype: Schema.String },
   ClickedSelectAll: {},
@@ -109,6 +115,7 @@ export type ListPaneMessage = typeof ListPaneMessage.Type;
 
 /** What each view's rows show besides the common parts. */
 const looks: Readonly<Record<ViewName, RowLook>> = {
+  activity: { parent: true, type: true, pick: false },
   "needs-you": { parent: true, type: true, pick: false },
   claimed: { parent: true, type: true, pick: false },
   ready: { parent: true, type: true, pick: false },
@@ -125,6 +132,7 @@ const rowMessages: RowMessages<ListPaneMessage> = {
 
 const initial: ListPaneModel = {
   subtype: "all",
+  planSort: "active",
   picked: [],
   expanded: [],
   writing: [],
@@ -142,7 +150,7 @@ export const rowIds = (
   now: number,
 ): ReadonlyArray<number> =>
   view === "plans"
-    ? treeRows(index, new Set(model.expanded)).map((row) => row.thing.id)
+    ? treeRows(index, new Set(model.expanded), model.planSort).map((row) => row.thing.id)
     : viewGroups(view, index, now, filterOf(model)).flatMap((group) =>
         group.things.map((thing) => thing.id),
       );
@@ -248,7 +256,7 @@ const pressedKey = ($: Update, key: ListKeyId) => {
     case "expand":
     case "collapse": {
       if (view !== "plans" || thingId === null) return $.model;
-      const rows = treeRows(index, new Set($.model.expanded));
+      const rows = treeRows(index, new Set($.model.expanded), $.model.planSort);
       const at = rows.findIndex((row) => row.thing.id === thingId);
       const row = rows[at];
       if (row === undefined) return $.model;
@@ -377,6 +385,7 @@ export const ListPaneNoDeps = ListPaneDef.make({
       return index === undefined ? $.model : $.evolve({ expanded: [...expandable(index)] });
     },
     ClickedCollapseAll: ($) => $.evolve({ expanded: [] }),
+    SelectedPlanSort: ($, { sort }) => $.evolve({ planSort: sort }),
     ToggledPick: ($, { id, checked }) =>
       $.evolve({
         picked: (ids) =>
@@ -533,6 +542,35 @@ export const ListPaneNoDeps = ListPaneDef.make({
       ];
     };
 
+    const activitySlices = () => {
+      if (index === undefined) return null;
+      const claimedCount = liveClaimed(index).length;
+      const slice = (target: ViewName, label: string) =>
+        h.a
+          .key(target)
+          .class("chip", view === target && "on")
+          .attr("aria-current", view === target ? "page" : undefined)
+          .attr("href", projectHref(project, target, thingId ?? undefined))
+          .children(label);
+      return h.div
+        .key("activity-slices")
+        .class("chips")
+        .attr("role", "navigation")
+        .attr("aria-label", "Activity filter")
+        .children(
+          slice("activity", "All"),
+          slice("claimed", claimedCount > 0 ? `Claimed ${claimedCount}` : "Claimed"),
+          slice("recent", "Feed"),
+        );
+    };
+
+    const planSortButton = (sort: PlanSort, label: string) =>
+      h.button
+        .class("tlink", model.planSort === sort && "on")
+        .attr("aria-pressed", model.planSort === sort ? "true" : "false")
+        .on("click", ListPaneMessage.SelectedPlanSort({ sort }))
+        .children(label);
+
     const body = () => {
       if (index === undefined)
         return AsyncResult.isFailure(h.queries.things)
@@ -540,7 +578,7 @@ export const ListPaneNoDeps = ListPaneDef.make({
           : h.p.class("empty").children("Loading…");
 
       if (view === "plans") {
-        const rows = treeRows(index, new Set(model.expanded));
+        const rows = treeRows(index, new Set(model.expanded), model.planSort);
         if (rows.length === 0)
           return empty("No open plans", "Capture one with C, or ask an agent to plan.");
         const roots = rows.filter((entry) => entry.depth === 0).length;
@@ -551,6 +589,8 @@ export const ListPaneNoDeps = ListPaneDef.make({
             .children(
               h.b(`${roots} ${plural(roots, "root plan", "root plans")}`),
               h.i,
+              planSortButton("active", "Active"),
+              planSortButton("state", "State"),
               model.expanded.length > 0
                 ? h.button
                     .class("tlink")
@@ -578,20 +618,54 @@ export const ListPaneNoDeps = ListPaneDef.make({
         ];
       }
 
+      const reviewable = view === "activity" ? reviewablePlans(index) : [];
+      const lead =
+        reviewable.length > 0
+          ? [
+              h.a
+                .key("review-nudge")
+                .class("rnudge")
+                .attr(
+                  "href",
+                  reviewable.length === 1
+                    ? projectHref(project, "needs-you", reviewable[0]!.id)
+                    : projectHref(project, "needs-you"),
+                )
+                .children(
+                  h.span.class("pdot", "you").attr("aria-hidden", "true"),
+                  h.span.children(
+                    `${reviewable.length} ${plural(reviewable.length, "plan", "plans")} ready to review`,
+                  ),
+                  h.span.class("rgo").children("Open →"),
+                ),
+            ]
+          : [];
+
       const groups = viewGroups(view, index, now, filterOf(model));
-      const rows = groups.flatMap((group) => [
-        h.h2
-          .key(`g-${group.key}`)
-          .class("gh")
-          .children(h.b(group.label), view === "recent" ? null : ` ${group.things.length}`, h.i),
-        group.hint !== undefined &&
-          h.p.key(`hint-${group.key}`).class("ghint").children(group.hint),
-        ...group.things.map((thing) =>
-          view === "recent"
-            ? h.lazy(RecentRow<ListPaneMessage>, thing, thing.id === thingId, now, project)
-            : row(thing),
-        ),
-      ]);
+      const rows = groups.flatMap((group) => {
+        const useRecentRow = view === "recent" || (view === "activity" && group.key !== "running");
+        return [
+          h.h2
+            .key(`g-${group.key}`)
+            .class("gh")
+            .children(h.b(group.label), useRecentRow ? null : ` ${group.things.length}`, h.i),
+          group.hint !== undefined &&
+            h.p.key(`hint-${group.key}`).class("ghint").children(group.hint),
+          ...group.things.map((thing) =>
+            useRecentRow
+              ? h.lazy(
+                  RecentRow<ListPaneMessage>,
+                  thing,
+                  index,
+                  thing.id === thingId,
+                  now,
+                  project,
+                  view,
+                )
+              : row(thing),
+          ),
+        ];
+      });
 
       const inbox = inboxNotes(index);
       const tail =
@@ -613,9 +687,14 @@ export const ListPaneNoDeps = ListPaneDef.make({
             ]
           : [];
 
-      if (rows.length > 0) return [...rows, ...tail];
+      if (rows.length > 0) return [...lead, ...rows, ...tail];
       const emptyState = (() => {
         switch (view) {
+          case "activity":
+            return empty(
+              "No activity yet",
+              "Capture a note, task or plan with C, or ask an agent to start.",
+            );
           case "needs-you":
             return empty("Nothing needs you", "No plan is waiting for review, approval or goals.");
           case "claimed": {
@@ -640,7 +719,7 @@ export const ListPaneNoDeps = ListPaneDef.make({
             return empty("Nothing here");
         }
       })();
-      return [emptyState, ...tail];
+      return [...lead, emptyState, ...tail];
     };
 
     return h.section
@@ -652,6 +731,7 @@ export const ListPaneNoDeps = ListPaneDef.make({
           .children(
             h.h1(info.label, count === undefined ? null : h.span(String(count))),
             h.p(info.blurb),
+            isActivityView(view) && activitySlices(),
             view === "inbox" && inboxPart(),
           ),
         h.div.class("rows").children(body()),

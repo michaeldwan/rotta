@@ -90,14 +90,20 @@ it.layer(at_("/things"), { buildPerTest: true })("App as a Play", (it) => {
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, props);
       assert.strictEqual(play.root.head().title, "things");
+      yield* play.expect(inSidebar(HtmlLocator.role("link", { name: /^Activity$/ }))).toExist();
       yield* play
         .expect(inSidebar(HtmlLocator.role("link", { name: /^Needs you\s*1$/ })))
         .toExist();
       yield* play.expect(inSidebar(HtmlLocator.role("link", { name: /^Inbox\s*1$/ }))).toExist();
       yield* play
-        .expect(HtmlLocator.role("link", { name: /Ship the shell/ }))
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("region", { name: "work list" }),
+            HtmlLocator.role("link", { name: /Ship the shell/ }),
+          ),
+        )
         .toHaveAttribute("href", "/things/-/1");
-      yield* play.expect(Locator.text("Pick something from the list")).toExist();
+      yield* play.expect(Locator.text("Active plans in things")).toExist();
       // The sidebar's Search asks the shell, which opens the palette; Cmd-K closes it.
       yield* play.click(inSidebar(HtmlLocator.role("button", { name: /^Search or jump/ })));
       yield* play.expect(HtmlLocator.role("dialog", { name: "Search or jump" })).toExist();

@@ -372,6 +372,10 @@ export interface Progress {
   readonly openNotes: number;
 }
 
+/** Whether a descendant counts toward a plan's work progress (tasks and plans that aren't canceled). */
+export const isProgressWork = (thing: Pick<ListThing, "type" | "status">): boolean =>
+  thing.type !== "note" && thing.status !== "canceled";
+
 export const progressOf = (index: ThingIndex, id: number): Progress => {
   let done = 0;
   let total = 0;
@@ -379,7 +383,7 @@ export const progressOf = (index: ThingIndex, id: number): Progress => {
   for (const thing of index.descendants(id)) {
     if (thing.type === "note") {
       if (thing.status === "open") openNotes++;
-    } else if (thing.status !== "canceled") {
+    } else if (isProgressWork(thing)) {
       total++;
       if (thing.status === "done") done++;
     }
