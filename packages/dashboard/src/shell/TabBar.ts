@@ -7,9 +7,9 @@ import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { viewCount } from "../list/views.ts";
 import { projectHref } from "../routes.ts";
 import { devPill } from "./footer.ts";
+import { navItemState } from "./nav.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.ts";
 import { Shell, ShellAction } from "./Shell.ts";
 
@@ -74,20 +74,19 @@ export const TabBarNoDeps = Html.component({
         }),
         h.div.class("tscroll").children(
           views.map((name) => {
-            const count = Option.getOrUndefined(
-              Option.map(things, (index) => viewCount(name, index)),
+            const { active, count, badgeTone } = navItemState(
+              name,
+              view,
+              Option.getOrUndefined(things),
             );
             return h.a
               .key(name)
-              .class("nav", view === name && "on")
+              .class("nav", active && "on")
               .attr("href", projectHref(project, name, h.reads.shell.thingId ?? undefined))
-              .attr("aria-current", view === name ? "page" : undefined)
+              .attr("aria-current", active ? "page" : undefined)
               .children(
                 viewInfo[name].label,
-                count !== undefined &&
-                  h.span
-                    .class("n", name === "needs-you" && count > 0 && "hot")
-                    .children(String(count)),
+                count !== undefined && h.span.class("n", badgeTone).children(String(count)),
               );
           }),
           h.button.class("nav").on("click", TabBarMessage.ClickedGraph()).children("Graph"),

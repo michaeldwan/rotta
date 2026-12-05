@@ -3,6 +3,7 @@ import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
 import { Toaster, ToasterRelay, ToastProvider } from "@effect/ui-kit";
 import { Clock, Duration, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { defaultView } from "#domain/View";
 import { nextClaimExpiry } from "#domain/Thing";
 import { nextTheme, ThemeChoice, themeStorageKey } from "#domain/Theme";
 import { ListProjects } from "#queries/ListProjects";
@@ -102,6 +103,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedShellAction: { action: ShellAction },
   ChangedNarrow: { narrow: Schema.Boolean },
   TickedClock: { now: Schema.Number },
+  TickedProjects: {},
   ChangedVersion: { version: Schema.Number },
   SawClaims: { expiry: Schema.NullOr(Schema.Number) },
   ClaimExpired: { project: Schema.String },
@@ -130,6 +132,11 @@ export const ApplyTheme = Command.make(
       }
       return Component.noop;
     }),
+);
+
+/** Refetches the projects list while `/` stays open, so live claims and expiries stay current. */
+export const RefreshProjects = Command.make("RefreshProjects", {}, () =>
+  ListProjects.invalidate().pipe(Effect.as(Component.noop)),
 );
 
 /** Refetches a project's reads after its data changed: its list, any open thing, and the projects' counts. */
@@ -218,7 +225,7 @@ export const shellValueOf = (model: AppModel): ShellValue => {
   const place = placeOf(model.route);
   return {
     project: place._tag === "Project" ? place.project : null,
-    view: place._tag === "Project" ? place.view : "needs-you",
+    view: place._tag === "Project" ? place.view : defaultView,
     thingId: place._tag === "Project" ? (place.thingId ?? null) : null,
     overlay: model.overlay,
     narrow: model.narrow,
@@ -351,6 +358,10 @@ export const AppNoDeps = AppDef.make({
     RequestedShellAction: requestedShellAction,
     ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
     TickedClock: ($, { now }) => $.evolve({ now }),
+    TickedProjects: ($) =>
+      placeOf($.model.route)._tag === "Projects"
+        ? $.run(RefreshProjects.make().pipe(Command.asNoop))
+        : $.model,
     ChangedVersion: ($, { version }) => {
       const place = placeOf($.model.route);
       if (place._tag !== "Project") return $.model;
@@ -425,6 +436,11 @@ export const AppNoDeps = AppDef.make({
           Stream.map((now) => AppMessage.TickedClock({ now })),
         ),
       ),
+      place._tag === "Projects" &&
+        Subscription.make(
+          "ProjectsRefresh",
+          Stream.tick("30 seconds").pipe(Stream.as(AppMessage.TickedProjects())),
+        ),
       place._tag === "Project" &&
         model.claimExpiry !== null &&
         Subscription.make(

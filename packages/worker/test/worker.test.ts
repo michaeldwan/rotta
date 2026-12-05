@@ -78,7 +78,13 @@ describe("projects", () => {
     );
     await toolResult(await tool(alex, "counted", "create", { title: "an inbox note" }));
     const entry = (await listedWhole(alex)).find((project) => project.project === "counted");
-    expect(entry?.counts).toEqual({ needs_you: 1, claimed: 0, ready: 0, inbox: 1 });
+    expect(entry?.counts).toEqual({
+      needs_you: 1,
+      reviewable: 0,
+      claimed: 0,
+      ready: 0,
+      inbox: 1,
+    });
     expect(entry?.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
     const list = await request("GET", "/counted/-/api/things", alex);
     expect(list.status, await list.clone().text()).toBe(200);

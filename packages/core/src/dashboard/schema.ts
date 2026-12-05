@@ -351,23 +351,52 @@ export type ReleaseResponse = typeof ReleaseResponse.Type;
 /**
  * What needs attention in a project: the open plans that need a person
  * (`needs_you`: reviewable plans, and plans whose reasons include
- * goal_unapproved or no_goals), the open things a live claim holds
+ * goal_unapproved or no_goals), the subset of those that are finished and
+ * ready to review (`reviewable`), the open things a live claim holds
  * (`claimed`), the things whose frontier is ready that no live claim holds
  * (`ready`), and the open notes with no parent (`inbox`).
  */
 export const ProjectCounts = Schema.Struct({
   needs_you: Schema.Int,
+  reviewable: Schema.Int,
   claimed: Schema.Int,
   ready: Schema.Int,
   inbox: Schema.Int,
 });
 export type ProjectCounts = typeof ProjectCounts.Type;
 
-/** A project's counts and when a thing in it last changed, as one read finds them. */
+/** A live claim preview listed on the All projects home page. */
+export const ActiveClaim = Schema.Struct({
+  id: Schema.Int,
+  title: Schema.String,
+  parent_id: optional(Schema.Int),
+  parent_title: optional(Schema.String),
+  claimed_at: Timestamp,
+  claimed_by: optional(Actor),
+});
+export type ActiveClaim = typeof ActiveClaim.Type;
+
+/** The most active open root plan in a project, for the home page's 1-line focus preview. */
+export const ProjectFocus = Schema.Struct({
+  id: Schema.Int,
+  title: Schema.String,
+  frontier: Frontier,
+  /** Whether this plan's own subtree currently holds a live claim. */
+  live: Schema.Boolean,
+  done: Schema.Int,
+  total: Schema.Int,
+});
+export type ProjectFocus = typeof ProjectFocus.Type;
+
+/** A project's counts, last activity, live claims and focus plan, as one read finds them. */
 export const ProjectActivity = Schema.Struct({
   counts: ProjectCounts,
-  /** The newest `updated_at` of its live things; left out when it has none. */
+  /** The newest `updated_at` of its live things or `claimed_at` of its live claims; left out when empty. */
   updated_at: optional(Timestamp),
+  /** Up to 8 live claims, newest first; left out when none are held. */
+  active_claims: optional(Schema.Array(ActiveClaim)),
+  /** The most active open root plan; left out when the project has none. */
+  focus: optional(ProjectFocus),
 });
 export type ProjectActivity = typeof ProjectActivity.Type;
 
@@ -383,6 +412,8 @@ export const ProjectsResponse = Schema.Struct({
       aliases: Schema.Array(Schema.String),
       counts: optional(ProjectCounts),
       updated_at: optional(Timestamp),
+      active_claims: optional(Schema.Array(ActiveClaim)),
+      focus: optional(ProjectFocus),
     }),
   ),
 });
