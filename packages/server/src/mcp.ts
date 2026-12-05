@@ -22,7 +22,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import type { Identity } from "./Identity.ts";
-import { harnessFor, PrimeText, renderTopic } from "./prime.ts";
+import { harnessFor, hooksHeader, parseHooks, PrimeText, renderTopic } from "./prime.ts";
 import { Store } from "./Store.ts";
 
 /** A failure the host reports without detail: a defect, logged. */
@@ -32,12 +32,34 @@ export const InternalRefusal = Schema.Struct({
 });
 
 /**
+ * A call to a project the server doesn't have: the project it named, and the
+ * projects the server has.
+ */
+export const UnknownProjectRefusal = Schema.Struct({
+  code: Schema.Literal("unknown_project"),
+  message: Schema.String,
+  project: Schema.String,
+  existing: Schema.Array(Schema.String),
+});
+
+/** A call that names no project: the request has no `X-Rotta-Project`. */
+export const NoProjectRefusal = Schema.Struct({
+  code: Schema.Literal("no_project"),
+  message: Schema.String,
+});
+
+/**
  * How a tool fails, as the model reads it: one JSON object with `code`,
  * `message` and the fields that locate and explain it. An operation's refusal
  * (`Refusal`) carries the fields for its code; the host can also return
- * `internal`.
+ * `internal`, `unknown_project` and `no_project`.
  */
-export const ToolRefusal = Schema.Union([...Refusal.members, InternalRefusal]);
+export const ToolRefusal = Schema.Union([
+  ...Refusal.members,
+  InternalRefusal,
+  UnknownProjectRefusal,
+  NoProjectRefusal,
+]);
 export type ToolRefusal = typeof ToolRefusal.Type;
 
 /**
@@ -140,9 +162,14 @@ export const currentActor = (
 // ---------------------------------------------------------------------------
 // prime
 
+/** The topics that render hooks, which refuse an `X-Rotta-Hooks` they can't read. */
+const readsHooks = (topic: string) => topic === "implementing" || topic === "executing";
+
 /**
  * Renders a topic for the current client: its harness from `clientInfo`, its
- * models and hooks from the store's config.
+ * models from the store's config, and its hooks from the request's
+ * `X-Rotta-Hooks` header (`parseHooks`), which the relay resolved for the
+ * session.
  */
 export const renderTopicForClient = (
   text: PrimeText["Service"],
@@ -154,7 +181,23 @@ export const renderTopicForClient = (
     const config = yield* store.config.pipe(
       Effect.mapError((error): ToolRefusal => ({ code: "internal", message: error.message })),
     );
-    const rendered = renderTopic(text, topic, harnessFor(client?.name), config);
+    const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+    const hooks = parseHooks(
+      Option.isSome(request) ? request.value.headers[hooksHeader] : undefined,
+    );
+    if (Result.isFailure(hooks) && readsHooks(topic)) {
+      const { field, message } = hooks.failure;
+      return yield* Effect.fail<ToolRefusal>(
+        refusalOf(new ValidationError({ field, reason: message })),
+      );
+    }
+    const rendered = renderTopic(
+      text,
+      topic,
+      harnessFor(client?.name),
+      config,
+      Result.getOrElse(hooks, () => ({})),
+    );
     if (Result.isFailure(rendered)) {
       const { field, message } = rendered.failure;
       return yield* Effect.fail<ToolRefusal>(
@@ -456,22 +499,23 @@ const withInstructions = (
  * tools and prompts, which read the caller from `McpRequestContext` on each
  * request.
  *
- * `instructions` is called on each `initialize` and `server/discover`, so
- * they describe the project as it is when the client connects, not as it was
- * when the server was built. The effect MCP server reads its options once,
- * when it's built, so the middleware here puts the current instructions into
- * the result of each request that answers with them.
+ * `instructions` is called on each `initialize` and `server/discover`, with
+ * the request, so they describe the project the request names as it is when
+ * the client connects, not as it was when the server was built. The effect
+ * MCP server reads its options once, when it's built, so the middleware here
+ * puts the current instructions into the result of each request that answers
+ * with them.
  */
 export const layerMcp = <E, R>(options: {
   readonly version: string;
-  readonly instructions: () => string;
+  readonly instructions: (request: HttpServerRequest.HttpServerRequest | undefined) => string;
   readonly registrations: Layer.Layer<never, E, R>;
 }) =>
   Layer.mergeAll(
     McpServer.layerHttp({
       name: "rotta",
       version: options.version,
-      instructions: options.instructions(),
+      instructions: options.instructions(undefined),
       path: "/mcp",
       protocols,
     }),
@@ -481,7 +525,7 @@ export const layerMcp = <E, R>(options: {
         Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           if (!answersWithInstructions(request)) return httpEffect;
           return Effect.map(httpEffect, (response) =>
-            withInstructions(response, options.instructions()),
+            withInstructions(response, options.instructions(request)),
           );
         }),
       { global: true },

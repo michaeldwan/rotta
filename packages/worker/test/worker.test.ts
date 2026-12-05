@@ -12,6 +12,7 @@ import worker from "../src/worker.ts";
 import {
   accessContext,
   changesOf,
+  createProject,
   listed,
   listedWhole,
   onDirectory,
@@ -27,6 +28,17 @@ const alex = "alex@example.com";
 const robin = "robin@example.com";
 
 beforeAll(async () => {
+  for (const project of [
+    "things",
+    "counted",
+    "team/app",
+    "shared",
+    "mcp",
+    "closing",
+    "dashboard-routes",
+  ]) {
+    await createProject(alex, project);
+  }
   await toolResult(await tool(alex, "things", "create", { title: "first" }));
 });
 
@@ -53,23 +65,40 @@ describe("authentication", () => {
 });
 
 describe("projects", () => {
-  it("creates a project by its first write, which says so, and not by a read or a refused write", async () => {
+  it("refuses a project the directory lacks, and creates one only by create_project", async () => {
     const auth = alex;
-    expect(await toolResult(await tool(auth, "fresh", "list", {}))).toEqual({ items: [] });
-    const refused = await tool(auth, "fresh", "update", { id: 1, title: "nothing to update" });
-    expect(((await refused.json()) as { result: { isError: boolean } }).result.isError).toBe(true);
+    for (const [name, args] of [
+      ["list", {}],
+      ["create", { title: "in the fresh project" }],
+    ] as const) {
+      const response = await tool(auth, "fresh", name, args);
+      const { result } = (await response.json()) as {
+        result: { isError: boolean; content: Array<{ text: string }> };
+      };
+      expect(result.isError, name).toBe(true);
+      expect(JSON.parse(result.content[0]!.text), name).toMatchObject({
+        code: "unknown_project",
+        project: "fresh",
+        existing: expect.arrayContaining(["things"]),
+      });
+    }
     expect((await listed(alex)).map((entry) => entry.project)).not.toContain("fresh");
     expect(await storedTables("fresh")).toEqual([]);
     expect((await request("GET", "/fresh/", alex)).status).toBe(404);
 
-    const created = await toolResult<{ id: number; created_project?: string }>(
-      await tool(auth, "fresh", "create", { title: "in the fresh project" }),
-    );
-    expect(created).toMatchObject({ id: 1, created_project: "fresh" });
-    const second = await toolResult(await tool(auth, "fresh", "create", { title: "second" }));
-    expect(second).not.toHaveProperty("created_project");
+    // From a project's own object, as from a request naming none.
+    expect(
+      await toolResult(await tool(auth, "things", "create_project", { project: "fresh" })),
+    ).toEqual({ project: "fresh", created: true });
+    expect(await createProject(auth, "FRESH")).toEqual({ project: "fresh", created: false });
+    expect(await storedTables("fresh")).not.toEqual([]);
     expect(await listed(alex)).toContainEqual({ project: "fresh", aliases: [] });
     expect((await request("GET", "/fresh/", alex)).status).toBe(200);
+    expect(await toolResult(await tool(auth, "fresh", "list", {}))).toEqual({ items: [] });
+    const created = await toolResult<{ id: number }>(
+      await tool(auth, "fresh", "create", { title: "in the fresh project", project: "fresh" }),
+    );
+    expect(created).toMatchObject({ id: 1 });
   });
 
   it("lists each project's counts and last change, read from its own object", async () => {
@@ -101,10 +130,9 @@ describe("projects", () => {
     await onDirectory(
       Effect.andThen(Directory.registerProject("things"), Directory.addAlias("things", "t")),
     );
-    const throughAlias = await toolResult<{ id: number; created_project?: string }>(
+    const throughAlias = await toolResult<{ id: number }>(
       await tool(alex, "T", "create", { title: "through the alias" }),
     );
-    expect(throughAlias).not.toHaveProperty("created_project");
     const shown = await toolResult<{ items: Array<{ title: string }> }>(
       await tool(alex, "things", "show", {
         ids: [throughAlias.id],

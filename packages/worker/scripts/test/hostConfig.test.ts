@@ -13,7 +13,7 @@ const options: WorkerOptions = {
   name: "rotta-test",
   domain: "rotta.example.com",
   auth: { ...access(), bindings: { AUTH_SETTING: bindings.text("example") } },
-  config: { models: { standard: "example-model" }, hooks: { after_task: "example-hook" } },
+  config: { models: { standard: "example-model" } },
 };
 
 const customSummaryModel = "@cf/google/gemma-4-26b-a4b-it";

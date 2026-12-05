@@ -154,8 +154,8 @@ refuses. The project is `ROTTA_PROJECT`, else the repo's `rotta.project` git
 config, else the `origin` repository name (`docs/connect-agents.md`, "Choose a
 project"). This repo sets neither, so its project is its repository name,
 `rotta`.
-No header means only `prime`; a pi session without a project registers no
-rotta integration. If tools are missing, check
+No header gets every tool, with each project call refused until one names a
+project; a pi session without a project registers no rotta integration. If tools are missing, check
 project selection and server availability -- don't fall back to CLI agent
 commands. The CLI has none.
 

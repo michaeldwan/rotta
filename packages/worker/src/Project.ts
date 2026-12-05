@@ -13,10 +13,11 @@
 // or an import) and after a summaries pass that saved any.
 //
 // A Durable Object exists for any name, so a project's database is its
-// storage once migrated, which only the project's first write or an import
-// does, after registering the project in the Directory object. Until then the
-// project reads as empty: a read runs on the storage migrated inside a
-// transaction that is rolled back, which leaves nothing behind.
+// storage once migrated, which only `create` (the `create_project` tool) or an
+// import does, after registering the project in the Directory object. The
+// Worker sends MCP only to a project the directory has. One registered
+// without a database reads as empty: a read runs on the storage migrated
+// inside a transaction that is rolled back, which leaves nothing behind.
 //
 // The Worker copies a whole project in and out through `exportSnapshot` and
 // `importSnapshot`, each one RPC call carrying every row, which bounds the
@@ -53,7 +54,14 @@ import {
   saveBackup,
   saveScheduledBackup,
 } from "./backupStorage.ts";
-import { hostedDirectory, refused, type Refused } from "./Directory.ts";
+import {
+  createProject,
+  hostedDirectory,
+  type Outcome,
+  outcomeOf,
+  refused,
+  type Refused,
+} from "./Directory.ts";
 import type { WorkerEnv } from "./env.ts";
 import { layerWorkersAiSummaries } from "./summaries.ts";
 
@@ -170,7 +178,7 @@ export class Project extends DurableObject<WorkerEnv> {
     return name;
   }
 
-  /** Whether the project has a database: storage its first write or an import migrated. */
+  /** Whether the project has a database: storage `create` or an import migrated. */
   #hasDatabase(): boolean {
     return (
       this.ctx.storage.sql
@@ -247,6 +255,29 @@ export class Project extends DurableObject<WorkerEnv> {
   }
 
   /**
+   * Starts this object's project, as `create_project` does: registers it in
+   * the Directory object, then creates its database, removing a registration
+   * this made when the database can't be created. `created` is false when the
+   * directory already had the project. Refused for a name the directory
+   * refuses, or one taken in another case since the caller resolved it.
+   */
+  create(): Promise<Outcome<{ readonly project: string; readonly created: boolean }>> {
+    const project = this.#project;
+    const open = Effect.tryPromise({ try: () => this.#open(), catch: (cause) => cause });
+    return outcomeOf(
+      Effect.flatMap(registerProject(project), ({ registered }) =>
+        open.pipe(
+          Effect.orDie,
+          Effect.onError(() =>
+            registered ? Effect.ignore(hostedDirectory.unregisterProject(project)) : Effect.void,
+          ),
+          Effect.as({ project, created: registered }),
+        ),
+      ),
+    );
+  }
+
+  /**
    * The project's rows as a snapshot, read in one transaction, with their
    * state (`snapshotState`): what a replacing import names to say which rows
    * it replaces. The database is migrated first, as for any request, so the
@@ -266,7 +297,7 @@ export class Project extends DurableObject<WorkerEnv> {
   /**
    * Makes the project's rows a snapshot's, in one transaction
    * (`loadSnapshot`): what moves a project from a local store to this one.
-   * Like a first write, it registers the project in the directory before
+   * Like `create`, it registers the project in the directory before
    * creating its database, and removes the registration again when it
    * registered it and the import doesn't load, however it ends. Refused
    * unless the snapshot was taken at the migrations this build runs.
@@ -312,8 +343,8 @@ export class Project extends DurableObject<WorkerEnv> {
       return importRefusal(project, error);
     } finally {
       // Refused, failed or died, the transaction rolled back, so a project
-      // this import registered has no database: it isn't one. Unless a first
-      // write, landing while this import waited on the directory, created
+      // this import registered has no database: it isn't one. Unless a
+      // `create`, landing while this import waited on the directory, created
       // the database since.
       if (registration.success.registered && !this.#hasDatabase()) {
         await Effect.runPromise(Effect.ignore(hostedDirectory.unregisterProject(project)));
@@ -421,7 +452,8 @@ export class Project extends DurableObject<WorkerEnv> {
 
   /**
    * The project's database, migrated, opened once for the object's life:
-   * creating it when the project has none, which only a first write does.
+   * creating it when the project has none, which only `create` or a write to
+   * a project registered without one does.
    */
   #open(): Promise<Context.Context<Database>> {
     this.#database ??= this.#openClient()
@@ -487,6 +519,8 @@ export class Project extends DurableObject<WorkerEnv> {
           config: readConfig(this.env),
           connection,
           database: (name) => Layer.effectContext(connection(name)),
+          // Its own project exists, so the server never asks to create it.
+          createProject,
           withEmptyDatabase: (effect) =>
             Effect.flatMap(
               Effect.promise(() => this.#openClient()),

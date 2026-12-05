@@ -15,7 +15,7 @@ import { Shell, ShellAction } from "./Shell.ts";
 // its square at the start of the phone's tab bar, and the popover it opens,
 // with a search, each project's counts (the needs-you count, a dot while an
 // agent holds something, a mark on a stale backup), All projects, and a note
-// that a project comes from an agent's first write.
+// that an agent creates a project when asked.
 //
 // The shell keeps whether it is open (the ProjectSwitcher overlay), so the P
 // key opens it too. App draws one in the sidebar and one in the tab bar;
@@ -197,7 +197,7 @@ export const ProjectSwitcherNoDeps = ProjectSwitcherDef.make({
                         .class("tlink")
                         .on("click", ProjectSwitcherMessage.ClickedAllProjects())
                         .children("All projects"),
-                      h.span("An agent’s first write creates a project"),
+                      h.span("Ask an agent to create a project"),
                     ),
                 ),
             ),

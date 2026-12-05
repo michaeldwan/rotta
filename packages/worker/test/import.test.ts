@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import {
   changesOf,
+  createProject,
   digest,
   listed,
   onDirectory,
@@ -44,8 +45,11 @@ const exported = async (project: string) => {
   return (await response.json()) as { project: string; state: string; snapshot: Snapshot };
 };
 
-const create = async (project: string, title: string) =>
-  toolResult<{ id: number }>(await tool(imp, project, "create", { title }));
+/** Creates a thing in the project, starting the project with create_project when it's new. */
+const create = async (project: string, title: string) => {
+  await createProject(imp, project);
+  return toolResult<{ id: number }>(await tool(imp, project, "create", { title }));
+};
 
 /** The titles of those of `ids` the project has. */
 const titles = async (project: string, ids: ReadonlyArray<number>) =>
@@ -108,7 +112,7 @@ describe("importing a snapshot", () => {
   });
 
   it("refuses a project that already has things", async () => {
-    await toolResult(await tool(imp, "full", "create", { title: "already here" }));
+    await create("full", "already here");
     const response = await importInto("full", snapshot());
     expect(response.status).toBe(409);
     expect(await response.text()).toContain("already has things");
@@ -385,6 +389,7 @@ describe("replacing a project's rows", () => {
   });
 
   it("counts a summary saved since the export as a change", async () => {
+    await createProject(imp, "summarized");
     await toolResult(
       await tool(imp, "summarized", "create", { title: "a plan", body: "Worth a summary." }),
     );

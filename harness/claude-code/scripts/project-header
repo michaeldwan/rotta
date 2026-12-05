@@ -7,8 +7,8 @@
 #   directory, the `rotta.project` git config, else the repository name from
 #   the `origin` remote's URL. Claude Code runs the helper in the plugin's
 #   directory, so the session's directory is the working directory of its
-#   parent, the Claude Code process. With no project header the server offers
-#   only `prime`, which says how to opt in.
+#   parent, the Claude Code process. With no project header the server
+#   refuses each project call and says how to name one.
 # - X-Rotta-Host: ROTTA_HOST when set; else `claude-code-remote` in a Claude
 #   Code remote session (CLAUDE_CODE_REMOTE or CLAUDE_CODE_REMOTE_SESSION_ID
 #   set), whose container hostname means nothing; else the hostname up to its
