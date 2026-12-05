@@ -1,6 +1,6 @@
 import { ProjectAvatar } from "#components/Project";
 import { UpDownIcon } from "#components/Glyph";
-import { backupNeedsYou, matchProjects, projectBackup } from "#domain/Project";
+import { backupNeedsYou, isQuietProject, matchProjects, projectBackup } from "#domain/Project";
 import { timeAgo } from "#domain/Time";
 import { ListProjects } from "#queries/ListProjects";
 import { ServerStatus } from "#queries/ServerStatus";
@@ -138,7 +138,14 @@ export const ProjectSwitcherNoDeps = ProjectSwitcherDef.make({
                         const status = AsyncResult.value(h.queries.status);
                         if (matches.length === 0)
                           return h.p.class("empty").children(h.b("No project by that name"));
-                        return matches.map((entry, i) => {
+                        const showQuietSplit =
+                          model.query.trim() === "" &&
+                          matches.some((entry) => !isQuietProject(entry, now)) &&
+                          matches.some((entry) => isQuietProject(entry, now));
+                        const firstQuiet = showQuietSplit
+                          ? matches.findIndex((entry) => isQuietProject(entry, now))
+                          : -1;
+                        return matches.flatMap((entry, i) => {
                           const current = entry.project === project;
                           const counts = entry.counts;
                           const backup = projectBackup(
@@ -155,7 +162,9 @@ export const ProjectSwitcherNoDeps = ProjectSwitcherDef.make({
                           ]
                             .filter((part) => part !== "")
                             .join(" · ");
-                          return h.button
+                          const reviewable = counts?.reviewable ?? 0;
+                          const needsYouCount = counts?.needs_you ?? 0;
+                          const row = h.button
                             .key(entry.project)
                             .class("prow", i === model.highlight && "on")
                             .attr("aria-current", current ? "true" : undefined)
@@ -166,26 +175,29 @@ export const ProjectSwitcherNoDeps = ProjectSwitcherDef.make({
                             .children(
                               ProjectAvatar(h, entry.project),
                               h.span.children(h.b(entry.project), sub === "" ? null : h.small(sub)),
-                              h.span
-                                .class("pbad")
-                                .children(
-                                  backupNeedsYou(backup) &&
-                                    h.span
-                                      .class("warn")
-                                      .attr("title", "The backup is stale")
-                                      .children("!"),
-                                  counts !== undefined &&
-                                    counts.claimed > 0 &&
-                                    h.span.class("fl").attr("title", `${counts.claimed} claimed`),
-                                  counts !== undefined &&
-                                    counts.needs_you > 0 &&
-                                    h.span
-                                      .class("hot")
-                                      .attr("title", `${counts.needs_you} need you`)
-                                      .children(String(counts.needs_you)),
-                                  current && h.span.attr("aria-hidden", "true").children("✓"),
-                                ),
+                              h.span.class("pbad").children(
+                                backupNeedsYou(backup) &&
+                                  h.span
+                                    .class("warn")
+                                    .attr("title", "The backup is stale")
+                                    .children("!"),
+                                counts !== undefined &&
+                                  counts.claimed > 0 &&
+                                  h.span
+                                    .class("live-cnt")
+                                    .attr("title", `${counts.claimed} claimed`)
+                                    .children(String(counts.claimed)),
+                                needsYouCount > 0 &&
+                                  h.span
+                                    .class(reviewable > 0 ? "hot" : "soft-you")
+                                    .attr("title", `${needsYouCount} need you`)
+                                    .children(String(needsYouCount)),
+                                current && h.span.attr("aria-hidden", "true").children("✓"),
+                              ),
                             );
+                          return i === firstQuiet
+                            ? [h.div.key("quiet-sep").class("psep").children("Quiet"), row]
+                            : [row];
                         });
                       },
                     }),

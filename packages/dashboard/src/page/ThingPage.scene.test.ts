@@ -47,14 +47,46 @@ const page = (thing: Thing, things: ReadonlyArray<ListThing>) =>
   );
 
 describe("ThingPage", () => {
-  it.effect("scene: an empty pane says how to open something", () =>
+  it.effect("scene: an empty pane says how to open something when there are no open plans", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThingPageNoDeps, {
         project: "things",
         thingId: null,
         overlay: Overlay.cases.None.make({}),
       });
-      s.expect(Locator.text("Pick something from the list")).toExist();
+      s.shared(Shell, shellValue())
+        .loaded("things", { things: [] })
+        .expect(Locator.text("Pick something from the list"))
+        .toExist();
+    }),
+  );
+
+  it.effect("scene: an empty pane shows Active plans pulse cards when open plans exist", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThingPageNoDeps, {
+        project: "things",
+        thingId: null,
+        overlay: Overlay.cases.None.make({}),
+      });
+      s.shared(Shell, shellValue())
+        .loaded("things", {
+          things: [
+            row(1, { type: "plan", title: "Live rollout", frontier: "blocked" }),
+            row(2, {
+              title: "Build worker",
+              parent_ids: [1],
+              claim: {
+                claimed_at: at,
+                expires_at: "2026-12-03T12:00:00Z",
+                claimed_by: { agent: "claude-code" },
+              },
+            }),
+          ],
+        })
+        .expect(Locator.text("Active plans in things"))
+        .toExist()
+        .expect(HtmlLocator.role("link", { name: /Live rollout/ }))
+        .toHaveAttribute("href", "/things/-/1");
     }),
   );
 

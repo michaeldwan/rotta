@@ -3,6 +3,7 @@ import { Html, HtmlHead, HtmlSubscription } from "@effect/ui/html";
 import { Toaster, ToasterRelay, ToastProvider } from "@effect/ui-kit";
 import { Clock, Duration, Effect, Layer, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { defaultView } from "#domain/View";
 import { nextClaimExpiry } from "#domain/Thing";
 import { nextTheme, ThemeChoice, themeStorageKey } from "#domain/Theme";
 import { ListProjects } from "#queries/ListProjects";
@@ -218,7 +219,7 @@ export const shellValueOf = (model: AppModel): ShellValue => {
   const place = placeOf(model.route);
   return {
     project: place._tag === "Project" ? place.project : null,
-    view: place._tag === "Project" ? place.view : "needs-you",
+    view: place._tag === "Project" ? place.view : defaultView,
     thingId: place._tag === "Project" ? (place.thingId ?? null) : null,
     overlay: model.overlay,
     narrow: model.narrow,

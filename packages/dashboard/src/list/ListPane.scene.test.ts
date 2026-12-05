@@ -249,6 +249,26 @@ describe("ListPane", () => {
       }),
   );
 
+  it.effect(
+    "Activity: puts live claims in Running now, nudges reviewable plans, and streams recent work",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene("activity");
+        s.expect(heading(/^Activity\s*1$/))
+          .toExist()
+          .expect(HtmlLocator.role("link", { name: /2 plans ready to review/ }))
+          .toHaveAttribute("href", "/things?view=needs-you")
+          .expect(heading(/^Running now 1/))
+          .toExist()
+          .expect(row(6))
+          .toHaveText(/pi/)
+          .expect(heading(/^Today/))
+          .toExist()
+          .expect(row(8))
+          .toHaveText(/in T4 Big plan/);
+      }),
+  );
+
   it.effect("Recent: things by last change, grouped by day, open and closed", () =>
     Effect.gen(function* () {
       const s = yield* scene("recent");
@@ -259,13 +279,14 @@ describe("ListPane", () => {
         .expect(row(8))
         .toHaveText(/closed/)
         .expect(row(1))
-        .toHaveText(/changed/);
+        .toHaveText(/needs review/);
     }),
   );
 
   it.effect("empty states", () =>
     Effect.gen(function* () {
       const plain = [thing(1, { frontier: "ready" })];
+      (yield* scene("activity", [])).expect(Locator.text("No activity yet")).toExist();
       (yield* scene("needs-you", plain)).expect(Locator.text("Nothing needs you")).toExist();
       (yield* scene("claimed", plain))
         .expect(Locator.text("1 thing is ready to hand off."))

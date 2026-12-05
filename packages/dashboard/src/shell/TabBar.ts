@@ -1,13 +1,13 @@
 import { icons, LineIcon } from "#components/Glyph";
 import { indexThings } from "#domain/Thing";
-import { ViewName, viewInfo, views } from "#domain/View";
+import { isActivityView, ViewName, viewInfo, views } from "#domain/View";
 import { ProjectMeta } from "#queries/ProjectMeta";
 import { ThingList } from "#queries/ThingList";
 import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { viewCount } from "../list/views.ts";
+import { reviewablePlans, viewCount } from "../list/views.ts";
 import { projectHref } from "../routes.ts";
 import { devPill } from "./footer.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.ts";
@@ -77,17 +77,27 @@ export const TabBarNoDeps = Html.component({
             const count = Option.getOrUndefined(
               Option.map(things, (index) => viewCount(name, index)),
             );
+            const active = name === "activity" ? isActivityView(view) : view === name;
+            const hasReviewable = Option.getOrElse(
+              Option.map(things, (index) => reviewablePlans(index).length > 0),
+              () => false,
+            );
+            const badgeTone =
+              name === "activity" && count !== undefined && count > 0
+                ? "agent"
+                : name === "needs-you" && count !== undefined && count > 0
+                  ? hasReviewable
+                    ? "hot"
+                    : "soft-you"
+                  : undefined;
             return h.a
               .key(name)
-              .class("nav", view === name && "on")
+              .class("nav", active && "on")
               .attr("href", projectHref(project, name, h.reads.shell.thingId ?? undefined))
-              .attr("aria-current", view === name ? "page" : undefined)
+              .attr("aria-current", active ? "page" : undefined)
               .children(
                 viewInfo[name].label,
-                count !== undefined &&
-                  h.span
-                    .class("n", name === "needs-you" && count > 0 && "hot")
-                    .children(String(count)),
+                count !== undefined && h.span.class("n", badgeTone).children(String(count)),
               );
           }),
           h.button.class("nav").on("click", TabBarMessage.ClickedGraph()).children("Graph"),

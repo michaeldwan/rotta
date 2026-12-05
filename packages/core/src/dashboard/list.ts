@@ -1,12 +1,21 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { isSqlError, type SqlError } from "effect/sql/SqlError";
-import { actorJson } from "../model/actors.ts";
+import { actorField, actorJson } from "../model/actors.ts";
 import { formatMs, now } from "../model/records.ts";
 import { currentSummaries } from "../model/summaries.ts";
 import { attachFrontier, attachParents, toRecord, type ThingRow } from "../model/things.ts";
+import type { Frontier } from "../tools/inputs.ts";
 import type { GoalState } from "../tools/outputs.ts";
-import type { GoalCounts, LinkIds, ListThing, ProjectActivity, ThingList } from "./schema.ts";
+import type {
+  ActiveClaim,
+  GoalCounts,
+  LinkIds,
+  ListThing,
+  ProjectActivity,
+  ProjectFocus,
+  ThingList,
+} from "./schema.ts";
 
 // The dashboard's list of a project's things and its per-project counts: the
 // reads behind api/things and /_/projects. The list sends what a list row,
@@ -136,9 +145,10 @@ export const thingList: Effect.Effect<ThingList, never, SqlClient> = orDie(
 );
 
 /**
- * A project's counts (`ProjectCounts`) and its last change, the newest
- * `updated_at` of its live things, in one query: what /_/projects lists for
- * each project.
+ * A project's counts (`ProjectCounts`), its last activity (the newest
+ * `updated_at` of its live things or `claimed_at` of its live claims),
+ * up to 5 live claims, and its most active open root plan: what /_/projects
+ * lists for each project.
  */
 export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> = orDie(
   Effect.gen(function* () {
@@ -146,6 +156,7 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
     const at = yield* now;
     const rows = yield* sql<{
       readonly needs_you: number;
+      readonly reviewable: number;
       readonly claimed: number;
       readonly ready: number;
       readonly inbox: number;
@@ -158,6 +169,8 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
             AND (f.frontier = 'reviewable' OR t.id IN (
               SELECT thing_id FROM frontier_reasons WHERE type IN ('goal_unapproved', 'no_goals')
             ))) AS needs_you,
+        (SELECT COUNT(*) FROM things_live t JOIN things_frontier f ON f.id = t.id
+          WHERE t.status = 'open' AND t.type = 'plan' AND f.frontier = 'reviewable') AS reviewable,
         (SELECT COUNT(*) FROM things_live t
           WHERE t.status = 'open' AND t.id IN (SELECT thing_id FROM held)) AS claimed,
         (SELECT COUNT(*) FROM things_live t JOIN things_frontier f ON f.id = t.id
@@ -166,17 +179,123 @@ export const projectActivity: Effect.Effect<ProjectActivity, never, SqlClient> =
           WHERE t.status = 'open' AND t.type = 'note' AND NOT EXISTS (
             SELECT 1 FROM edges_live e WHERE e.source_id = t.id AND e.type = 'child_of'
           )) AS inbox,
-        (SELECT MAX(updated_at) FROM things_live) AS updated_at
+        (SELECT MAX(ts) FROM (
+          SELECT updated_at AS ts FROM things_live
+          UNION ALL
+          SELECT c.claimed_at AS ts FROM claims c
+          JOIN things_live t ON t.id = c.thing_id
+          WHERE t.status = 'open' AND c.expires_at > ${at}
+        )) AS updated_at
     `;
     const row = rows[0]!;
+    let activeClaims: Array<ActiveClaim> | undefined;
+    if (row.claimed > 0) {
+      const claimRows = yield* sql<{
+        readonly id: number;
+        readonly title: string;
+        readonly claimed_at: number;
+        readonly claimed_by: string | null;
+        readonly parent_id: number | null;
+        readonly parent_title: string | null;
+      }>`
+        SELECT t.id, t.title, c.claimed_at, ${sql.literal(actorJson("c.claimed_by"))} AS claimed_by,
+               p.id AS parent_id, p.title AS parent_title
+        FROM claims c
+        JOIN things_live t ON t.id = c.thing_id
+        LEFT JOIN things_live p ON p.id = (
+          SELECT e.target_id FROM edges_live e
+          JOIN things_live p2 ON p2.id = e.target_id
+          WHERE e.source_id = t.id AND e.type = 'child_of'
+          ORDER BY e.created_at, e.target_id
+          LIMIT 1
+        )
+        WHERE t.status = 'open' AND c.expires_at > ${at}
+        ORDER BY c.claimed_at DESC, t.id
+        LIMIT 5
+      `;
+      if (claimRows.length > 0) {
+        activeClaims = claimRows.map((claim): ActiveClaim => ({
+          id: claim.id,
+          title: claim.title,
+          ...(claim.parent_id === null ? {} : { parent_id: claim.parent_id }),
+          ...(claim.parent_title === null ? {} : { parent_title: claim.parent_title }),
+          claimed_at: formatMs(claim.claimed_at),
+          ...actorField("claimed_by", claim.claimed_by),
+        }));
+      }
+    }
+
+    let focus: ProjectFocus | undefined;
+    if (row.updated_at !== null) {
+      const focusRows = yield* sql<{
+        readonly id: number;
+        readonly title: string;
+        readonly frontier: Frontier;
+        readonly done: number;
+        readonly total: number;
+      }>`
+        WITH RECURSIVE
+        roots(id) AS (
+          SELECT t.id FROM things_live t
+          WHERE t.status = 'open' AND t.type = 'plan'
+            AND NOT EXISTS (
+              SELECT 1 FROM edges_live e
+              JOIN things_live p ON p.id = e.target_id
+              WHERE e.source_id = t.id AND e.type = 'child_of' AND p.status = 'open'
+            )
+        ),
+        tree(root_id, id) AS (
+          SELECT id, id FROM roots
+          UNION
+          SELECT tr.root_id, e.source_id
+          FROM tree tr
+          JOIN edges_live e ON e.target_id = tr.id AND e.type = 'child_of'
+          JOIN things_live c ON c.id = e.source_id
+        ),
+        held AS (
+          SELECT thing_id, MAX(claimed_at) AS claimed_at
+          FROM claims WHERE expires_at > ${at}
+          GROUP BY thing_id
+        )
+        SELECT r.id, rt.title, COALESCE(rf.frontier, rt.status) AS frontier,
+               SUM(CASE WHEN tr.id != r.id AND d.type != 'note' AND d.status = 'done' THEN 1 ELSE 0 END) AS done,
+               SUM(CASE WHEN tr.id != r.id AND d.type != 'note' AND d.status != 'canceled' THEN 1 ELSE 0 END) AS total
+        FROM roots r
+        JOIN things_live rt ON rt.id = r.id
+        LEFT JOIN things_frontier rf ON rf.id = r.id
+        JOIN tree tr ON tr.root_id = r.id
+        JOIN things_live d ON d.id = tr.id
+        LEFT JOIN held h ON h.thing_id = d.id AND d.status = 'open'
+        GROUP BY r.id
+        ORDER BY
+          MAX(CASE WHEN h.thing_id IS NOT NULL THEN 1 ELSE 0 END) DESC,
+          MAX(CASE WHEN h.claimed_at IS NOT NULL AND h.claimed_at > d.updated_at THEN h.claimed_at ELSE d.updated_at END) DESC,
+          r.id DESC
+        LIMIT 1
+      `;
+      const picked = focusRows[0];
+      if (picked !== undefined) {
+        focus = {
+          id: picked.id,
+          title: picked.title,
+          frontier: picked.frontier,
+          done: picked.done,
+          total: picked.total,
+        };
+      }
+    }
+
     return {
       counts: {
         needs_you: row.needs_you,
+        reviewable: row.reviewable,
         claimed: row.claimed,
         ready: row.ready,
         inbox: row.inbox,
       },
       ...(row.updated_at === null ? {} : { updated_at: formatMs(row.updated_at) }),
+      ...(activeClaims === undefined ? {} : { active_claims: activeClaims }),
+      ...(focus === undefined ? {} : { focus }),
     };
   }),
 );

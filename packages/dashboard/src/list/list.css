@@ -39,6 +39,9 @@
   border-radius: 99px;
   border: 1px solid var(--line2);
   color: var(--ink2);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 .chip.on {
   background: var(--ink);
@@ -220,6 +223,54 @@
 }
 .old {
   color: var(--ink2);
+}
+
+/* Activity: compact reviewable nudge */
+.rnudge {
+  margin: 10px 14px 2px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--you-t);
+  border: 1px solid color-mix(in srgb, var(--you) 30%, var(--line));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--you);
+  text-decoration: none;
+}
+.rnudge:hover {
+  border-color: var(--you);
+}
+.rnudge .rgo {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+/* Plans: 1-line active child preview on collapsed live plans */
+.live-sub {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--agent-t);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.live-sub-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.live-sub-m {
+  color: var(--agent);
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
 }
 
 /* Needs you's link to the inbox, under its counted groups */

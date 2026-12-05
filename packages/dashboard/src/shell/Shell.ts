@@ -66,10 +66,10 @@ export const ShellValue = Schema.Struct({
 });
 export type ShellValue = typeof ShellValue.Type;
 
-/** A shell value for tests and stories: a project on Needs you with nothing open, at a fixed time. */
+/** A shell value for tests and stories: a project on Activity with nothing open, at a fixed time. */
 export const shellValue = (value: Partial<ShellValue> = {}): ShellValue => ({
   project: "things",
-  view: "needs-you",
+  view: "activity",
   thingId: null,
   overlay: Overlay.cases.None.make({}),
   narrow: false,

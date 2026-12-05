@@ -28,7 +28,6 @@ import {
   create,
   createClosed,
   importedIds,
-  insertClaim,
   parent,
   plan,
   run,
@@ -169,15 +168,16 @@ describe("projectActivity", () => {
     Effect.gen(function* () {
       const empty = yield* projectActivity;
       assert.deepStrictEqual(empty, {
-        counts: { needs_you: 0, claimed: 0, ready: 0, inbox: 0 },
+        counts: { needs_you: 0, reviewable: 0, claimed: 0, ready: 0, inbox: 0 },
       });
       yield* seedFrontierFixture;
       const seeded = (yield* Schema.encodeEffect(ProjectActivity)(yield* projectActivity)) as Json;
       assert.deepStrictEqual(seeded.counts, expectedProjectCounts);
       assert.strictEqual(seeded.updated_at, new Date(1_790_000_000_000).toISOString());
+      assert.isDefined(seeded.focus);
     }));
 
-  test("a claimed thing counts as claimed, not ready, until the claim expires", () =>
+  test("a claimed thing counts as claimed, not ready, updates activity time and surfaces in active_claims until the claim expires", () =>
     Effect.gen(function* () {
       const work = yield* approvedPlan("work");
       const step = yield* task("step", work.id);
@@ -189,25 +189,39 @@ describe("projectActivity", () => {
       assert.strictEqual(done.status, "done");
       assert.deepStrictEqual((yield* projectActivity).counts, {
         needs_you: 0,
+        reviewable: 0,
         claimed: 0,
         ready: 2,
         inbox: 1,
       });
-      yield* insertClaim(step.id);
-      assert.deepStrictEqual((yield* projectActivity).counts, {
+      yield* TestClock.adjust("5 minutes");
+      yield* run("claim", { ids: [step.id] });
+      const live = yield* projectActivity;
+      assert.deepStrictEqual(live.counts, {
         needs_you: 0,
+        reviewable: 0,
         claimed: 1,
         ready: 1,
         inbox: 1,
       });
+      assert.strictEqual(live.updated_at, new Date(T0 + 5 * 60_000).toISOString());
+      assert.strictEqual(live.active_claims?.length, 1);
+      assert.strictEqual(live.active_claims?.[0]?.id, step.id);
+      assert.strictEqual(live.active_claims?.[0]?.parent_id, work.id);
+      assert.strictEqual(live.focus?.id, work.id);
+      assert.strictEqual(live.focus?.done, 0);
+      assert.strictEqual(live.focus?.total, 2);
       yield* TestClock.adjust("31 minutes");
-      assert.deepStrictEqual((yield* projectActivity).counts, {
+      const expired = yield* projectActivity;
+      assert.deepStrictEqual(expired.counts, {
         needs_you: 0,
+        reviewable: 0,
         claimed: 0,
         ready: 2,
         inbox: 1,
       });
-      assert.strictEqual((yield* projectActivity).updated_at, new Date(T0).toISOString());
+      assert.isUndefined(expired.active_claims);
+      assert.strictEqual(expired.updated_at, new Date(T0).toISOString());
     }));
 });
 

@@ -1,7 +1,7 @@
 import { icons, LineIcon } from "#components/Glyph";
 import { ThemeChoice } from "#domain/Theme";
 import { indexThings } from "#domain/Thing";
-import { graphIcon, ViewName, viewInfo, views } from "#domain/View";
+import { graphIcon, isActivityView, ViewName, viewInfo, views } from "#domain/View";
 import { projectBackup } from "#domain/Project";
 import { ProjectChanges } from "#queries/ProjectChanges";
 import { ProjectMeta } from "#queries/ProjectMeta";
@@ -11,7 +11,7 @@ import { Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { viewCount } from "../list/views.ts";
+import { reviewablePlans, viewCount } from "../list/views.ts";
 import { projectHref } from "../routes.ts";
 import { backupLine, devPill, type FooterLine, syncLine } from "./footer.ts";
 import { ProjectSwitcher } from "./ProjectSwitcher.ts";
@@ -88,19 +88,33 @@ export const SidebarNoDeps = SidebarDef.make({
     const meta = Option.getOrUndefined(AsyncResult.value(h.queries.meta));
     const sync = Option.getOrUndefined(AsyncResult.value(h.queries.changes));
     const pill = devPill(import.meta.env.DEV, meta?.store);
+    const hasReviewable = Option.getOrElse(
+      Option.map(things, (index) => reviewablePlans(index).length > 0),
+      () => false,
+    );
     const navLink = (name: ViewName) => {
       const info = viewInfo[name];
       const count = Option.getOrUndefined(Option.map(things, (index) => viewCount(name, index)));
+      const active = name === "activity" ? isActivityView(view) : view === name;
+      const badgeTone =
+        name === "activity" && count !== undefined && count > 0
+          ? "agent"
+          : name === "needs-you" && count !== undefined && count > 0
+            ? hasReviewable
+              ? "hot"
+              : "soft-you"
+            : undefined;
       return h.a
         .key(name)
-        .class("nav", view === name && "on")
+        .class("nav", active && "on")
         .attr("href", projectHref(project, name, h.reads.shell.thingId ?? undefined))
-        .attr("aria-current", view === name ? "page" : undefined)
+        .attr("aria-current", active ? "page" : undefined)
         .children(
-          LineIcon(h, info.icon),
+          name === "activity" && count !== undefined && count > 0
+            ? h.span.class("nav-live", "pulse").attr("aria-hidden", "true")
+            : LineIcon(h, info.icon),
           info.label,
-          count !== undefined &&
-            h.span.class("n", name === "needs-you" && count > 0 && "hot").children(String(count)),
+          count !== undefined && h.span.class("n", badgeTone).children(String(count)),
         );
     };
     return h.aside
@@ -124,14 +138,16 @@ export const SidebarNoDeps = SidebarDef.make({
           .on("click", SidebarMessage.ClickedCapture())
           .children(LineIcon(h, icons.capture), "Capture", h.kbd("C")),
         h.nav.attr("aria-label", "Views").children(
-          h.div.class("navh").children("Queues"),
-          views.filter((name) => viewInfo[name].section === "Queues").map(navLink),
-          h.div.class("navh").children("Browse"),
-          views.filter((name) => viewInfo[name].section === "Browse").map(navLink),
+          h.div.class("navh").children("Now"),
+          views.filter((name) => viewInfo[name].section === "Now").map(navLink),
+          h.div.class("navh").children("Work"),
+          views.filter((name) => viewInfo[name].section === "Work").map(navLink),
           h.button
             .class("nav")
             .on("click", SidebarMessage.ClickedGraph())
             .children(LineIcon(h, graphIcon), "Graph", h.span.class("n").children(h.kbd("G"))),
+          h.div.class("navh").children("Triage"),
+          views.filter((name) => viewInfo[name].section === "Triage").map(navLink),
         ),
         h.div.class("foot").children(
           footerRow(h, syncLine(sync, now), true),

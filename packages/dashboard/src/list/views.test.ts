@@ -145,26 +145,58 @@ describe("views", () => {
     assert.strictEqual(viewCount("recent", indexThings(things)), undefined);
   });
 
-  it("Plans: open plans with no open parent are roots, and a row opens to plans, tasks in dependency order, then notes", () => {
+  it("Activity: puts live claims in Running now first, then the rest by activity time without duplicates", () => {
+    const olderClaimed = thing(10, {
+      frontier: "ready",
+      updated_at: day(5),
+      claim: { claimed_at: day(0), expires_at: day(-1), claimed_by: { agent: "claude-code" } },
+    });
+    const recent = thing(11, { status: "done", frontier: "done", updated_at: day(0.05) });
+    const index = indexThings([olderClaimed, recent]);
+    const groups = viewGroups("activity", index, now);
+    assert.deepStrictEqual(
+      groups.map((group) => [group.key, ids(group.things)]),
+      [
+        ["running", [10]],
+        ["Today", [11]],
+      ],
+    );
+    assert.strictEqual(viewCount("activity", index), 1);
+    assert.strictEqual(viewCount("activity", indexThings([recent])), undefined);
+  });
+
+  it("Plans: open plans with no open parent are roots, sorted by subtree liveness by default or by state", () => {
     const index = indexThings([
-      thing(1, { type: "plan" }),
-      thing(2, { type: "plan", frontier: "reviewable" }),
+      thing(1, { type: "plan", updated_at: day(4) }),
+      thing(2, { type: "plan", frontier: "reviewable", updated_at: day(2) }),
       // Under a closed plan, a plan is a root.
-      thing(3, { status: "done", frontier: "done", type: "plan" }),
-      thing(4, { type: "plan", parent_ids: [3] }),
-      thing(10, { parent_ids: [1], edges: { incoming: { blocks: [11] } } }),
-      thing(11, { parent_ids: [1], frontier: "ready" }),
-      thing(12, { type: "note", frontier: "open", parent_ids: [1] }),
-      thing(13, { type: "plan", parent_ids: [1] }),
-      thing(14, { status: "done", frontier: "done", parent_ids: [1] }),
+      thing(3, { status: "done", frontier: "done", type: "plan", updated_at: day(5) }),
+      thing(4, { type: "plan", parent_ids: [3], updated_at: day(3) }),
+      thing(10, {
+        parent_ids: [1],
+        edges: { incoming: { blocks: [11] } },
+        updated_at: day(4),
+      }),
+      thing(11, {
+        parent_ids: [1],
+        frontier: "ready",
+        updated_at: day(4),
+        claim,
+      }),
+      thing(12, { type: "note", frontier: "open", parent_ids: [1], updated_at: day(4) }),
+      thing(13, { type: "plan", parent_ids: [1], updated_at: day(4) }),
+      thing(14, { status: "done", frontier: "done", parent_ids: [1], updated_at: day(4) }),
     ]);
-    assert.deepStrictEqual(ids(planRoots(index)), [2, 1, 4]);
+    // Plan 1 is blocked on its own, but has a live claim inside (T11), so it leads in active sort.
+    assert.deepStrictEqual(ids(planRoots(index)), [1, 2, 4]);
+    // State sort puts reviewable first, then blocked by each plan's own updated_at (4 is newer than 1).
+    assert.deepStrictEqual(ids(planRoots(index, "state")), [2, 4, 1]);
     assert.strictEqual(viewCount("plans", index), 4);
     assert.deepStrictEqual(
       treeRows(index, new Set()).map((row) => [row.thing.id, row.openChildren]),
       [
-        [2, 0],
         [1, 4],
+        [2, 0],
         [4, 0],
       ],
     );
@@ -172,16 +204,16 @@ describe("views", () => {
     assert.deepStrictEqual(
       open.map((row) => [row.thing.id, row.depth]),
       [
-        [2, 0],
         [1, 0],
         [13, 1],
         [11, 1],
         [10, 1],
         [12, 1],
+        [2, 0],
         [4, 0],
       ],
     );
-    assert.strictEqual(open[1]!.closed, 1);
+    assert.strictEqual(open[0]!.closed, 1);
     assert.deepStrictEqual(expandable(index), [1]);
   });
 

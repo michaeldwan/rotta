@@ -195,6 +195,9 @@ describe("the dashboard's reads", () => {
     const project = await counts();
     expect(project?.counts).toEqual({
       needs_you: needsYou.length,
+      reviewable: open.items.filter(
+        (thing) => thing.type === "plan" && thing.frontier === "reviewable",
+      ).length,
       claimed: open.items.filter((thing) => thing.claimed === true).length,
       ready: open.items.filter((thing) => thing.frontier === "ready" && thing.claimed !== true)
         .length,

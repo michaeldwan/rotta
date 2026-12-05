@@ -230,7 +230,13 @@ export const readFrontier = (ids: ReadonlyMap<string, ThingId>) =>
  * with unapproved goals; goalless and unplanned, with none), the unclaimed
  * ready things, and the one note with no parent.
  */
-export const expectedProjectCounts = { needs_you: 7, claimed: 0, ready: 4, inbox: 1 };
+export const expectedProjectCounts = {
+  needs_you: 7,
+  reviewable: 1,
+  claimed: 0,
+  ready: 4,
+  inbox: 1,
+};
 
 /**
  * Reads the dashboard's list (`thingList`) back in the shape of
