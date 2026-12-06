@@ -3,7 +3,7 @@
 // ROTTA_RELEASES_URL. Each release holds a stand-in binary for every platform,
 // which prints the release's version, and their SHA256SUMS.
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -148,6 +148,25 @@ describe("install.sh", () => {
       () => assert.fail(`${link} was made`),
       () => {},
     );
+  });
+
+  it("replaces another link at ~/.local/bin/rotta, saying so, but leaves a file there", async () => {
+    const { s, releases, target, link, install } = await setUp();
+    await release(releases, "2026.12.1", { latest: true });
+    await mkdir(join(s.home, ".local", "bin"), { recursive: true });
+    const elsewhere = join(s.home, "elsewhere");
+    await symlink(elsewhere, link);
+    const relinked = await install();
+    assert.strictEqual(relinked.code, 0, relinked.stderr);
+    assert.strictEqual(await readlink(link), target);
+    assert.include(relinked.stdout, `replacing its link to ${elsewhere}`);
+
+    await rm(link);
+    await writeFile(link, "a file of the user's\n");
+    const kept = await install();
+    assert.strictEqual(kept.code, 0, kept.stderr);
+    assert.strictEqual(await readFile(link, "utf8"), "a file of the user's\n");
+    assert.include(kept.stderr, "isn't a link, so it's left as it is");
   });
 
   it("installs under ~/.local/share when XDG_DATA_HOME isn't an absolute path", async () => {

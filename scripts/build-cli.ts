@@ -44,9 +44,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import cli from "../packages/cli/package.json" with { type: "json" };
 import { readSkills, skillsPath } from "../packages/cli/src/skills.ts";
-import { binaryName, type Platform, platforms } from "./platforms.ts";
-
-export { binaryName, type Platform, platforms };
+import { binaryName, hostPlatform, type Platform, platforms } from "./platforms.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = join(root, "packages", "cli", "src");
@@ -109,7 +107,7 @@ const sign = (file: string) => {
   execFileSync("codesign", ["--verify", "--strict", file], { stdio: ["ignore", 2, 2] });
 };
 
-export interface BuildOptions {
+interface BuildOptions {
   /** Ad-hoc sign the darwin binaries with `codesign`; macOS only. */
   readonly sign?: boolean;
 }
@@ -120,7 +118,7 @@ export interface BuildOptions {
  * root: the bundle names each module by its path from the working directory,
  * so the binaries are the same wherever this runs.
  */
-export const build = async (
+const build = async (
   targets: ReadonlyArray<Platform>,
   out: string,
   options: BuildOptions = {},
@@ -180,10 +178,6 @@ export const build = async (
   writeFileSync(join(out, "SHA256SUMS"), binaries.map(checksumLine).join(""));
   return binaries;
 };
-
-/** This machine's platform, if the CLI is built for it. */
-const hostPlatform = (): Platform | undefined =>
-  platforms.find((platform) => platform === `${process.platform}-${process.arch}`);
 
 if (import.meta.main) {
   try {

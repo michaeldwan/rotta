@@ -7,12 +7,12 @@ import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
-import { type Platform, platformPackage, platforms } from "../../../scripts/platforms.ts";
+import { hostPlatform, type Platform, platformPackage } from "../../../scripts/platforms.ts";
 import { runProgram, tempDir } from "./processes.ts";
 
 const launcher = fileURLToPath(new URL("../bin/rotta", import.meta.url));
 
-const host = platforms.find((platform) => platform === `${process.platform}-${process.arch}`);
+const host = hostPlatform();
 
 const env = { PATH: "/usr/bin:/bin" };
 

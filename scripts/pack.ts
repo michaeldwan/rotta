@@ -42,6 +42,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   binaryName,
+  hostPlatform,
   packagedBinary,
   type Platform,
   platformPackage,
@@ -212,10 +213,6 @@ const packPlatform = (platform: Platform, binary: string, cli: Cli, out: string)
     rmSync(stage, { recursive: true, force: true });
   }
 };
-
-/** This machine's platform, if the CLI is built for it. */
-const hostPlatform = (): Platform | undefined =>
-  platforms.find((platform) => platform === `${process.platform}-${process.arch}`);
 
 /**
  * Checks that `binaries` holds a binary for every platform and that this

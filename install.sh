@@ -100,14 +100,24 @@ actual=$(checksum "$tmp/rotta")
   fail "refusing to install $asset: its SHA-256 is $actual, but SHA256SUMS says $expected"
 
 chmod 755 "$tmp/rotta"
-printed=$("$tmp/rotta" --version 2>&1) || fail "$asset didn't run on this machine: $printed"
+# Run piped from curl, this script's stdin is the rest of the script.
+printed=$("$tmp/rotta" --version </dev/null 2>&1) || fail "$asset didn't run on this machine: $printed"
 mv -f "$tmp/rotta" "$target"
 echo "Installed $printed at $target"
 
 mkdir -p "$bin"
-if [ "$(readlink "$link" 2>/dev/null || true)" != "$target" ]; then
-  ln -sf "$target" "$link"
-  echo "Linked $link to it"
+current=$(readlink "$link" 2>/dev/null || true)
+if [ "$current" != "$target" ]; then
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    echo "Note: $link exists and isn't a link, so it's left as it is. Remove it and run this again to link it to $target." >&2
+  else
+    ln -sf "$target" "$link"
+    if [ -n "$current" ]; then
+      echo "Linked $link to it, replacing its link to $current"
+    else
+      echo "Linked $link to it"
+    fi
+  fi
 fi
 
 case :$PATH: in

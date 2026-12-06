@@ -6,6 +6,10 @@
 export const platforms = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
 export type Platform = (typeof platforms)[number];
 
+/** This machine's platform, if the CLI is built for it. */
+export const hostPlatform = (): Platform | undefined =>
+  platforms.find((platform) => platform === `${process.platform}-${process.arch}`);
+
 /** The binary's file name for `platform`, which a GitHub release uses too. */
 export const binaryName = (platform: Platform): string => `rotta-${platform}`;
 
