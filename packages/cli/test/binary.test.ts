@@ -1,14 +1,15 @@
 // The CLI compiled into a single-file Bun binary for this machine by
 // scripts/build-cli.ts, run as a process: it reports the CLI package's version
 // and needs --dir for a push or pull, as the published package does; it
-// installs the skills it was built with; it pushes and pulls on the SQLite
-// Bun uses on this platform; and it ignores the .env and bunfig.toml of the
-// directory it runs in.
+// installs the skills it was built with; setup copies it to the fixed path
+// and records it there; it pushes and pulls on the SQLite Bun uses on this
+// platform; and it ignores the .env and bunfig.toml of the directory it runs
+// in.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, assert, beforeAll, describe, it } from "vitest";
 import cli from "../package.json" with { type: "json" };
@@ -61,6 +62,31 @@ describe("the compiled CLI", () => {
     );
     assert.strictEqual(result.code, 0, result.stderr);
     assert.deepStrictEqual(readSkills(skills), readSkills(join(root, ...skillsPath)));
+  });
+
+  it("copies itself to the fixed path, replacing an older copy, and records that copy, which runs", async () => {
+    const s = await scratchHome();
+    const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
+    await mkdir(dirname(fixed), { recursive: true });
+    await writeFile(fixed, "an older copy");
+    const first = await run(["setup", "--url", "http://127.0.0.1:8787", "generic"], {
+      cwd: s.home,
+      env: s.env,
+    });
+    assert.strictEqual(first.code, 0, first.stderr);
+    const report = JSON.parse(first.stdout);
+    assert.deepStrictEqual(report.relay, { command: fixed, changed: true, copied_from: binary });
+    const entry = report.harnesses[0].steps.register.entry.mcpServers.rotta;
+    assert.deepStrictEqual([entry.command, ...entry.args], [fixed, "mcp", "--harness", "generic"]);
+    assert.deepStrictEqual(JSON.parse(await readFile(s.configFile, "utf8")).relay, {
+      command: fixed,
+    });
+    const version = await runProgram(fixed, ["--version"]);
+    assert.strictEqual(version.stdout, `rotta ${cli.version}\n`, version.stderr);
+    // Run from the copy, setup has nothing to copy or record.
+    const again = await runProgram(fixed, ["setup", "generic"], { cwd: s.home, env: s.env });
+    assert.strictEqual(again.code, 0, again.stderr);
+    assert.deepStrictEqual(JSON.parse(again.stdout).relay, { command: fixed, changed: false });
   });
 
   it("pushes a project and pulls it back", async () => {

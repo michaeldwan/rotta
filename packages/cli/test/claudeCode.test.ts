@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { chmod, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
 import { recordRelay, relayFile } from "../src/config.ts";
@@ -99,7 +99,6 @@ const context = (
 ): AdapterContext => ({
   env: {},
   source,
-  paths: { node: "/fake/bin/node", cli: "/fake/rotta/main.js" },
   relay: () => assert.fail("the plugin's launcher starts the relay"),
   which: (program) => (claude && program === "claude" ? "/fake/bin/claude" : undefined),
   run: claude?.run ?? (() => assert.fail("nothing to run")),
@@ -248,24 +247,33 @@ describe("the Claude Code plugin's launcher", () => {
     assert.include(result.stderr, "`rotta setup`");
   });
 
-  it("starts the recorded CLI's relay for Claude Code in the session's directory", async () => {
+  it("runs the recorded command and its arguments for Claude Code in the session's directory", async () => {
     const s = await scratchHome();
     const cli = await echoCli(s.home);
-    recordRelay({ node: process.execPath, cli }, s.env);
+    recordRelay({ command: process.execPath, args: [cli, "two words"] }, s.env);
     const session = await s.directory("work", "dir with spaces");
-    const result = await runLauncher(s, session, { XDG_CONFIG_HOME: s.env["XDG_CONFIG_HOME"]! });
+    const env = { XDG_CONFIG_HOME: s.env["XDG_CONFIG_HOME"]! };
+    const result = await runLauncher(s, session, env);
     assert.strictEqual(result.code, 0, result.stderr);
     assert.deepStrictEqual(JSON.parse(result.stdout), {
-      args: ["mcp", "--harness", "claude-code"],
+      args: ["two words", "mcp", "--harness", "claude-code"],
       cwd: session,
     });
+    // A command recorded alone, as the installed binary is.
+    const binary = join(s.home, "rotta");
+    await writeFile(binary, '#!/bin/sh\necho "$# $*"\n');
+    await chmod(binary, 0o755);
+    recordRelay({ command: binary }, s.env);
+    const alone = await runLauncher(s, session, env);
+    assert.strictEqual(alone.code, 0, alone.stderr);
+    assert.strictEqual(alone.stdout, "3 mcp --harness claude-code\n");
   });
 
   it("reads the config directory from XDG_CONFIG_HOME only when it's absolute", async () => {
     const s = await scratchHome();
     const cli = await echoCli(s.home);
     // Recorded under HOME's .config, as for an unset XDG_CONFIG_HOME.
-    recordRelay({ node: process.execPath, cli }, { HOME: s.home });
+    recordRelay({ command: process.execPath, args: [cli] }, { HOME: s.home });
     assert.strictEqual((await runLauncher(s, s.home)).code, 0);
     assert.strictEqual((await runLauncher(s, s.home, { XDG_CONFIG_HOME: "relative" })).code, 0);
     const elsewhere = await s.directory("elsewhere");
@@ -274,43 +282,35 @@ describe("the Claude Code plugin's launcher", () => {
     assert.include(result.stderr, join(elsewhere, "rotta", "relay"));
   });
 
-  it("says which recorded path is gone", async () => {
+  it("says when the recorded command is gone, or the relay file names none", async () => {
     const s = await scratchHome();
-    const cli = await echoCli(s.home);
-    const node = join(s.home, "old-node");
-    await writeFile(node, "#!/bin/sh\n");
-    await chmod(node, 0o755);
-    recordRelay({ node, cli }, { HOME: s.home });
-    await rm(node);
-    const noNode = await runLauncher(s, s.home);
-    assert.strictEqual(noNode.code, 1);
-    assert.include(noNode.stderr, `the Node that rotta setup recorded, ${node}, isn't there`);
-    recordRelay({ node: process.execPath, cli }, { HOME: s.home });
-    await rm(cli);
-    const noCli = await runLauncher(s, s.home);
-    assert.strictEqual(noCli.code, 1);
-    assert.include(noCli.stderr, `the rotta CLI that rotta setup recorded, ${cli}, isn't there`);
-    await writeFile(relayFile({ HOME: s.home }), "# nothing\n");
-    assert.include((await runLauncher(s, s.home)).stderr, "doesn't name the Node and CLI");
+    const command = join(s.home, "old-rotta");
+    await writeFile(command, "#!/bin/sh\n");
+    await chmod(command, 0o755);
+    recordRelay({ command }, { HOME: s.home });
+    await rm(command);
+    const gone = await runLauncher(s, s.home);
+    assert.strictEqual(gone.code, 1);
+    assert.include(gone.stderr, `the command that rotta setup recorded, ${command}, isn't there`);
+    for (const text of ["# nothing\n", `node=${process.execPath}\ncli=${command}\n`]) {
+      await writeFile(relayFile({ HOME: s.home }), text);
+      const none = await runLauncher(s, s.home);
+      assert.strictEqual(none.code, 1);
+      assert.include(none.stderr, "doesn't name the command to run");
+    }
   });
 
-  it("runs the node and rotta on PATH when the recorded ones are gone", async () => {
+  it("runs the rotta on PATH when the recorded command is gone", async () => {
     const s = await scratchHome();
-    const cli = await echoCli(s.home);
-    const node = join(s.home, "old-node");
-    recordRelay({ node, cli }, { HOME: s.home });
-    const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
-    const viaNode = await runLauncher(s, s.home, { PATH: path });
-    assert.strictEqual(viaNode.code, 0, viaNode.stderr);
-    assert.deepStrictEqual(JSON.parse(viaNode.stdout).args, ["mcp", "--harness", "claude-code"]);
-    assert.include(viaNode.stderr, `${node}, isn't there any more; running`);
+    const command = join(s.home, "gone");
+    recordRelay({ command, args: ["--old"] }, { HOME: s.home });
     const bin = await s.directory("bin");
     await writeFile(join(bin, "rotta"), '#!/bin/sh\necho "rotta $*"\n');
     await chmod(join(bin, "rotta"), 0o755);
-    recordRelay({ node: process.execPath, cli: join(s.home, "gone.mjs") }, { HOME: s.home });
     const viaRotta = await runLauncher(s, s.home, { PATH: `${bin}:/usr/bin:/bin` });
     assert.strictEqual(viaRotta.code, 0, viaRotta.stderr);
     assert.strictEqual(viaRotta.stdout, "rotta mcp --harness claude-code\n");
+    assert.include(viaRotta.stderr, `${command}, isn't there any more; running`);
   });
 
   it("answers as a server with no tools whose instructions name the fix before setup has run", async () => {
@@ -338,14 +338,14 @@ describe("the Claude Code plugin's launcher", () => {
       env: s.env,
       cwd: s.home,
       url: "http://127.0.0.1:9/mcp",
-      paths: { node: process.execPath, cli: main },
+      cli: { kind: "script", runtime: process.execPath, script: main },
       adapters: [],
       log: () => {},
     });
     assert.strictEqual(report.relay?.changed, true);
     assert.include(
       readFileSync(relayFile(s.env), "utf8"),
-      `node=${process.execPath}\ncli=${main}\n`,
+      `command=${process.execPath}\narg=${main}\n`,
     );
     const session = await s.directory("plain");
     const client = new Client({ name: "claude-code", version: "0" });

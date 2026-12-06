@@ -1,6 +1,6 @@
 // The `pi` adapter. The rotta extension for pi (`@michaeldwan/pi-rotta`,
 // `harness/pi` in a checkout) registers the relay itself in each session,
-// with pi's session id and model in its environment, from the paths setup
+// with pi's session id and model in its environment, from the command setup
 // recorded, and carries the skills and `/rotta-*` commands. So setting pi up
 // is installing that extension as a pi package: from npm, or with `--from`,
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the

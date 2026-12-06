@@ -2,7 +2,7 @@
 // to find its harness on this machine, register the relay (`rotta mcp
 // --harness <name>`) with it, install its skills or commands, and take its
 // registration out again. Setup does the rest: the URL, the sign-in, the
-// recorded Node and CLI paths, choosing harnesses and reporting.
+// recorded relay command, choosing harnesses and reporting.
 //
 // Adding a harness is one module that exports a `HarnessAdapter`, listed in
 // `index.ts`, plus an entry in identify.ts's `harnesses` table for the
@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isObject } from "@rotta/core";
-import type { RelayPaths } from "../config.ts";
+import type { RelayRecord } from "../config.ts";
 
 /** The GitHub repository whose root marketplace files publish the Claude Code and Codex plugins. */
 export const publishedRepository = "michaeldwan/rotta";
@@ -41,9 +41,9 @@ export type IntegrationSource =
 
 /** The command a harness runs to start the relay for a session, in the session's directory. */
 export interface RelayCommand {
-  /** The Node executable, absolute. */
+  /** The recorded command, absolute. */
   readonly command: string;
-  /** The CLI's entry script, then `mcp --harness <name>`. */
+  /** The recorded arguments, then `mcp --harness <name>`. */
   readonly args: ReadonlyArray<string>;
   /**
    * Variables to register with the command, since a harness may not pass
@@ -82,8 +82,6 @@ export interface AdapterContext {
   /** The environment to read and to run programs with: HOME, PATH, CODEX_HOME and the like. */
   readonly env: NodeJS.ProcessEnv;
   readonly source: IntegrationSource;
-  /** The recorded Node and CLI paths. */
-  readonly paths: RelayPaths;
   /** The relay command for a harness, registered with `--harness <harness>`. */
   readonly relay: (harness: string) => RelayCommand;
   /** The executable `program` on the environment's PATH, absolute, or undefined. */
@@ -150,16 +148,16 @@ export interface HarnessAdapter {
 // ---------------------------------------------------------------------------
 // Helpers for adapters
 
-/** The relay command for `harness`: `<node> <cli> mcp --harness <harness>`. */
+/** The relay command for `harness`: the recorded command and arguments, then `mcp --harness <harness>`. */
 export const relayCommand = (
-  paths: RelayPaths,
+  relay: RelayRecord,
   harness: string,
   env: NodeJS.ProcessEnv,
 ): RelayCommand => {
   const xdg = env["XDG_CONFIG_HOME"];
   return {
-    command: paths.node,
-    args: [paths.cli, "mcp", "--harness", harness],
+    command: relay.command,
+    args: [...(relay.args ?? []), "mcp", "--harness", harness],
     env: xdg && isAbsolute(xdg) ? { XDG_CONFIG_HOME: xdg } : {},
   };
 };

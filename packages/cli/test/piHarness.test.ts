@@ -6,7 +6,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, assert, describe, it, vi } from "vitest";
-import extension, { literal, relayPaths, relayServer } from "../../../harness/pi/index.ts";
+import extension, { literal, recordedRelay, relayServer } from "../../../harness/pi/index.ts";
 import { recordRelay, relayFile } from "../src/config.ts";
 import type { AdapterContext, CommandResult } from "../src/harnesses/adapter.ts";
 import { parsePiList, pi } from "../src/harnesses/pi.ts";
@@ -17,7 +17,8 @@ import { tempDir } from "./processes.ts";
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const extensionDir = join(checkout, "harness", "pi");
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-const paths = { node: process.execPath, cli: main };
+/** The relay as setup records it for the CLI from source. */
+const relay = { command: process.execPath, args: [main] };
 
 /** A fake pi API: the handlers the extension adds, the servers it registers and the notices it gives. */
 const fakePi = () => {
@@ -58,7 +59,7 @@ describe("the pi extension", () => {
 
   it("registers the relay with the session and model, again only when the model changes", async () => {
     const s = await scratchHome();
-    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay: paths });
+    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay });
     const fake = loadExtension(s);
     const model = { provider: "anthropic", id: "claude-opus" };
     fake.emit("session_start", { reason: "startup" }, fake.ctx(model));
@@ -133,44 +134,39 @@ describe("the pi extension", () => {
 
   it("names what's wrong with the recorded relay, with `rotta setup` as the fix", async () => {
     const s = await scratchHome();
-    const problem = (result: ReturnType<typeof relayPaths>) =>
+    const problem = (result: ReturnType<typeof recordedRelay>) =>
       "problem" in result ? result.problem : "";
-    assert.match(problem(relayPaths(s.env)), /doesn't exist\. Run `rotta setup`/);
+    assert.match(problem(recordedRelay(s.env)), /doesn't exist\. Run `rotta setup`/);
     await s.writeConfig("{not json");
-    assert.match(problem(relayPaths(s.env)), /isn't valid JSON/);
+    assert.match(problem(recordedRelay(s.env)), /isn't valid JSON/);
     // The relay file setup writes beside it still starts the relay, which reports the invalid file.
     await s.writeConfig({});
-    recordRelay(paths, s.env);
+    recordRelay(relay, s.env);
     await s.writeConfig("{not json");
-    assert.deepStrictEqual(relayPaths(s.env), paths);
+    assert.deepStrictEqual(recordedRelay(s.env), relay);
     await rm(relayFile(s.env));
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
-    assert.match(problem(relayPaths(s.env)), /doesn't say where the rotta CLI is/);
-    const gone = join(s.home, "gone.js");
-    await s.writeConfig({ relay: { node: process.execPath, cli: gone } });
-    assert.include(problem(relayPaths(s.env)), gone);
-    assert.match(problem(relayPaths(s.env)), /rotta setup` again/);
-    // A recorded Node that's gone is replaced by the one running pi.
-    await s.writeConfig({ relay: { node: join(s.home, "old-node"), cli: main } });
-    assert.deepStrictEqual(relayPaths(s.env), { node: process.execPath, cli: main });
-    // pi built as a standalone binary runs the `node` on PATH.
-    const bin = await s.directory("bin");
-    await writeFile(join(bin, "node"), "#!/bin/sh\n");
-    await chmod(join(bin, "node"), 0o755);
-    assert.deepStrictEqual(relayPaths({ ...s.env, PATH: `/nowhere:${bin}` }, false), {
-      node: join(bin, "node"),
-      cli: main,
-    });
-    assert.include(problem(relayPaths({ ...s.env, PATH: "/nowhere" }, false)), "old-node");
-    await s.writeConfig({ relay: paths });
-    assert.deepStrictEqual(relayPaths(s.env), paths);
+    assert.match(problem(recordedRelay(s.env)), /doesn't say how to start the rotta CLI/);
+    // Nor does the record earlier versions of setup wrote.
+    await s.writeConfig({ relay: { node: process.execPath, cli: main } });
+    assert.match(problem(recordedRelay(s.env)), /doesn't say how to start the rotta CLI/);
+    const gone = join(s.home, "gone");
+    await s.writeConfig({ relay: { command: gone } });
+    assert.include(problem(recordedRelay(s.env)), gone);
+    assert.match(problem(recordedRelay(s.env)), /rotta setup` again/);
+    await s.writeConfig({ relay: { command: process.execPath } });
+    assert.deepStrictEqual(recordedRelay(s.env), { command: process.execPath });
   });
 
   it("registers values pi would expand as literals, and unknown ones empty", () => {
     assert.strictEqual(literal("a$b"), "a$$b");
     assert.strictEqual(literal("!cmd"), "$!cmd");
     assert.strictEqual(literal("${HOME}"), "$${HOME}");
-    const config = relayServer(paths, undefined, undefined) as { env: Record<string, string> };
+    const config = relayServer({ command: "/bin/rotta" }, undefined, undefined) as {
+      args: Array<string>;
+      env: Record<string, string>;
+    };
+    assert.deepStrictEqual(config.args, ["mcp", "--harness", "pi"]);
     assert.deepStrictEqual(config.env, { PI_SESSION_ID: "", PI_PROVIDER: "", PI_MODEL: "" });
   });
 });
@@ -195,8 +191,7 @@ const fakeContext = (
     env: {},
     source:
       options.from === undefined ? { kind: "published" } : { kind: "checkout", root: options.from },
-    paths,
-    relay: () => ({ command: paths.node, args: [paths.cli], env: {} }),
+    relay: () => ({ command: relay.command, args: relay.args, env: {} }),
     which: (program) => (program === "pi" ? "/fake/bin/pi" : undefined),
     run: (program, args, runOptions) => {
       assert.strictEqual(program, "/fake/bin/pi");
@@ -361,7 +356,7 @@ describe("the pi adapter", () => {
       env: { ...s.env, PATH: `${bin}:/usr/bin:/bin` },
       cwd: s.home,
       url: "http://127.0.0.1:8787",
-      paths,
+      cli: { kind: "script", runtime: process.execPath, script: main },
       adapters: [pi],
       log: () => {},
     });

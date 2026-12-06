@@ -3,15 +3,16 @@
 # session: the plugin's MCP server (../.mcp.json), run in the session's
 # directory.
 #
-# It runs the Node and CLI that `rotta setup` recorded, since Node may not be
-# on the PATH Claude Code gives it. They're in config.json's `relay`, but this
-# script can't parse JSON without Node, so it reads the same paths from the
-# `relay` file setup writes beside config.json: `node=<path>` and
-# `cli=<path>` lines. It reads the file; it never runs it.
+# It runs the command that `rotta setup` recorded, since the CLI may not be
+# on the PATH Claude Code gives it. It's in config.json's `relay`, but this
+# script can't parse JSON, so it reads the same command from the `relay` file
+# setup writes beside config.json: a `command=<path>` line and one
+# `arg=<value>` line per argument, in order. It runs the command, the
+# arguments, then `mcp --harness claude-code`. It reads the file; it never
+# runs it.
 #
-# When the recorded Node is gone, as after Node is upgraded, it runs the
-# `node` on PATH; when the recorded CLI is gone, the `rotta` on PATH. When
-# neither works, or setup hasn't run, it says why on stderr, which Claude
+# When the recorded command is gone, it runs the `rotta` on PATH. When that
+# doesn't work either, or setup hasn't run, it says why on stderr, which Claude
 # Code keeps in the server's MCP log (mcp-logs-plugin-rotta-rotta), and
 # answers as a stand-in MCP server with no tools whose instructions say
 # what's wrong and how to fix it, so the session's model can tell the user.
@@ -67,31 +68,24 @@ setup="run \`rotta setup\` in a terminal (install the CLI first with \`npm insta
 
 [ -f "$file" ] || stand_in "rotta isn't set up on this machine: $file is missing. To connect Claude Code, $setup."
 
-node=
-cli=
+relay_command=
+# The recorded arguments, in order, as the positional parameters.
+set --
 while IFS= read -r line || [ -n "$line" ]; do
   case $line in
-    node=*) node=${line#node=} ;;
-    cli=*) cli=${line#cli=} ;;
+    command=*) relay_command=${line#command=} ;;
+    arg=*) set -- "$@" "${line#arg=}" ;;
   esac
 done <"$file"
 
-[ -n "$node" ] && [ -n "$cli" ] || stand_in "$file doesn't name the Node and CLI to run. To fix it, $setup."
+[ -n "$relay_command" ] || stand_in "$file doesn't name the command to run. To fix it, $setup."
 
-if [ ! -f "$cli" ]; then
+if [ ! -x "$relay_command" ]; then
   if rotta=$(command -v rotta); then
-    note "the rotta CLI that rotta setup recorded, $cli, isn't there any more; running $rotta. To record it, $setup."
+    note "the command that rotta setup recorded, $relay_command, isn't there any more; running $rotta. To record it, $setup."
     exec "$rotta" mcp --harness claude-code
   fi
-  stand_in "the rotta CLI that rotta setup recorded, $cli, isn't there any more (moved or upgraded?), and there's no rotta on PATH. To fix it, $setup."
-fi
-if [ ! -x "$node" ]; then
-  if found=$(command -v node); then
-    note "the Node that rotta setup recorded, $node, isn't there any more; running $found. To record it, $setup."
-    node=$found
-  else
-    stand_in "the Node that rotta setup recorded, $node, isn't there any more (moved or upgraded?), and there's no node on PATH. To fix it, $setup."
-  fi
+  stand_in "the command that rotta setup recorded, $relay_command, isn't there any more (moved or upgraded?), and there's no rotta on PATH. To fix it, $setup."
 fi
 
-exec "$node" "$cli" mcp --harness claude-code
+exec "$relay_command" "$@" mcp --harness claude-code

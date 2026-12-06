@@ -1,18 +1,23 @@
-// `rotta setup`: the URL, sign-in and recorded paths it writes, how it picks
-// and reports harnesses through their adapters, and the generic adapter.
+// `rotta setup`: the URL, sign-in and relay command it records, the binary it
+// copies into place, how it picks and reports harnesses through their
+// adapters, and the generic adapter.
 // Every case runs in a scratch home (home.ts), with fake adapters or no
 // harness program on PATH, so nothing reads or changes a real harness.
-import { existsSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
+import { readConfig, relayFile } from "../src/config.ts";
 import { storedSignIn } from "../src/credentials.ts";
 import type { AdapterContext, HarnessAdapter, StepResult } from "../src/harnesses/adapter.ts";
 import { generic } from "../src/harnesses/generic.ts";
+import { identify } from "../src/identify.ts";
 import {
-  lastingPaths,
-  runningPaths,
+  installedBinary,
+  lastingPath,
+  type RunningCli,
+  runningCli,
   runSetup,
   SetupError,
   type SetupOptions,
@@ -61,12 +66,15 @@ const fakeAdapter = (
   return { adapter, calls };
 };
 
-/** runSetup in a scratch home, recording the running CLI's paths. */
+/** The CLI from source, run by this Node. */
+const fromSource: RunningCli = { kind: "script", runtime: process.execPath, script: main };
+
+/** runSetup in a scratch home, recording the CLI from source. */
 const setup = (s: ScratchHome, options: Partial<SetupOptions> = {}) =>
   runSetup({
     env: s.env,
     cwd: s.home,
-    paths: { node: process.execPath, cli: main },
+    cli: fromSource,
     signIn: () => Promise.reject(new Error("no sign-in in this test")),
     log: () => {},
     ...options,
@@ -85,7 +93,7 @@ const signedIn = (server: string): SignedIn => ({
 });
 
 describe("rotta setup", () => {
-  it("saves the URL and the relay's paths, keeping the rest of the config file, and changes nothing the second time", async () => {
+  it("saves the URL and the relay's command, keeping the rest of the config file, and changes nothing the second time", async () => {
     const s = await scratchHome();
     await s.writeConfig({ hooks: { after_run: "review" }, later: { kept: true } });
     const first = await setup(s, { url: "http://127.0.0.1:8787", adapters: [] });
@@ -94,14 +102,25 @@ describe("rotta setup", () => {
       status: "not_needed",
       server: "http://127.0.0.1:8787",
     });
-    assert.strictEqual(first.relay?.changed, true);
+    assert.deepStrictEqual(first.relay, {
+      command: process.execPath,
+      args: [main],
+      changed: true,
+    });
     assert.strictEqual(first.ok, true);
     assert.deepStrictEqual(await readJson(s.configFile), {
       hooks: { after_run: "review" },
       later: { kept: true },
       url: "http://127.0.0.1:8787/mcp",
-      relay: { node: process.execPath, cli: main },
+      relay: { command: process.execPath, args: [main] },
     });
+    assert.strictEqual(
+      await readFile(relayFile(s.env), "utf8"),
+      "# Written by `rotta setup`, which also records this in config.json's relay. A harness\n" +
+        "# launcher runs the command, then each arg in order, then `mcp --harness <name>`.\n" +
+        "# Run `rotta setup` again to change it.\n" +
+        `command=${process.execPath}\narg=${main}\n`,
+    );
     const second = await setup(s, { adapters: [] });
     assert.deepStrictEqual(second.url, { value: "http://127.0.0.1:8787/mcp", changed: false });
     assert.strictEqual(second.relay?.changed, false);
@@ -290,63 +309,174 @@ describe("rotta setup", () => {
     await writeFile(script, "");
     await mkdir(join(dir, "bin"));
     await symlink(script, join(dir, "bin", "rotta"));
-    const paths = runningPaths(join(dir, "bin", "rotta"));
-    assert.strictEqual(paths.cli, script);
-    assert.strictEqual(realpathSync(paths.node), realpathSync(process.execPath));
+    const cli = runningCli(import.meta.url, join(dir, "bin", "rotta"));
+    assert.strictEqual(cli.kind === "script" ? cli.script : undefined, script);
+    assert.strictEqual(
+      cli.kind === "script" ? realpathSync(cli.runtime) : undefined,
+      realpathSync(process.execPath),
+    );
     const s = await scratchHome();
-    const report = await setup(s, { url: "http://127.0.0.1:8787/mcp", adapters: [], paths });
+    const report = await setup(s, { url: "http://127.0.0.1:8787/mcp", adapters: [], cli });
     assert.include(report.relay?.warning ?? "", "npm install -g rotta");
+  });
+
+  it("replaces a relay that isn't a record, as earlier versions wrote, and finds the URL beside it", async () => {
+    const s = await scratchHome();
+    await s.writeConfig({
+      url: "http://127.0.0.1:8787/mcp",
+      relay: { node: process.execPath, cli: main },
+    });
+    // Until then the file is invalid, for everything that reads it.
+    assert.match(readConfig(s.configFile).error ?? "", /`relay.command`.*rotta setup/);
+    assert.isDefined(
+      identify({ cwd: s.home, env: s.env, processes: () => undefined }).config.error,
+    );
+    const report = await setup(s, { adapters: [] });
+    assert.strictEqual(report.ok, true);
+    assert.deepStrictEqual(report.url, { value: "http://127.0.0.1:8787/mcp", changed: false });
+    assert.strictEqual(report.relay?.changed, true);
+    assert.deepStrictEqual(await readJson(s.configFile), {
+      url: "http://127.0.0.1:8787/mcp",
+      relay: { command: process.execPath, args: [main] },
+    });
+    // Anything else wrong with the file still stops it, changing nothing.
+    await s.writeConfig({ url: 7, relay: { node: process.execPath, cli: main } });
+    const error = await setup(s, { adapters: [] }).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    assert.instanceOf(error, SetupError);
+    assert.match(error?.message ?? "", /`url` isn't a string/);
+    assert.deepStrictEqual(await readJson(s.configFile), {
+      url: 7,
+      relay: { node: process.execPath, cli: main },
+    });
   });
 });
 
-describe("lastingPaths", () => {
+describe("rotta setup, run from the compiled binary", () => {
+  /** A stand-in for a compiled binary: a file holding `bytes`. */
+  const binary = async (bytes: string) => {
+    const dir = await tempDir("rotta-binary-");
+    const path = join(dir, "rotta-darwin-arm64");
+    await writeFile(path, bytes);
+    return { kind: "binary", path } as const;
+  };
+
+  /** What an open file descriptor reads from the start, up to `length` bytes. */
+  const readFd = (fd: number, length: number) => {
+    const buffer = Buffer.alloc(length);
+    return buffer.subarray(0, readSync(fd, buffer, 0, length, 0)).toString();
+  };
+
+  it("copies itself to the fixed path and records it, then changes nothing the second time", async () => {
+    const s = await scratchHome();
+    const cli = await binary("binary one");
+    const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
+    assert.strictEqual(installedBinary(s.env), fixed);
+    const one = fakeAdapter("one");
+    const first = await setup(s, { url: "http://127.0.0.1:8787", adapters: [one.adapter], cli });
+    assert.deepStrictEqual(first.relay, { command: fixed, changed: true, copied_from: cli.path });
+    assert.strictEqual(await readFile(fixed, "utf8"), "binary one");
+    assert.strictEqual(statSync(fixed).mode & 0o777, 0o755);
+    assert.deepStrictEqual(await readJson(s.configFile), {
+      url: "http://127.0.0.1:8787/mcp",
+      relay: { command: fixed },
+    });
+    assert.isTrue((await readFile(relayFile(s.env), "utf8")).endsWith(`\ncommand=${fixed}\n`));
+    assert.deepStrictEqual(one.calls[0]!.context.relay("one"), {
+      command: fixed,
+      args: ["mcp", "--harness", "one"],
+      env: { XDG_CONFIG_HOME: s.env["XDG_CONFIG_HOME"]! },
+    });
+    const second = await setup(s, { adapters: [], cli });
+    assert.deepStrictEqual(second.relay, { command: fixed, changed: false });
+    // Run from the fixed path itself, it has nothing to copy.
+    const installed = await setup(s, { adapters: [], cli: { kind: "binary", path: fixed } });
+    assert.deepStrictEqual(installed.relay, { command: fixed, changed: false });
+  });
+
+  it("replaces an older copy by renaming a new one over it, leaving the old file to whoever has it open", async () => {
+    const s = await scratchHome();
+    await setup(s, { url: "http://127.0.0.1:8787", adapters: [], cli: await binary("old copy") });
+    const fixed = installedBinary(s.env);
+    const before = statSync(fixed).ino;
+    const running = openSync(fixed, "r");
+    try {
+      const cli = await binary("new copy");
+      const report = await setup(s, { adapters: [], cli });
+      assert.deepStrictEqual(report.relay, {
+        command: fixed,
+        changed: true,
+        copied_from: cli.path,
+      });
+      assert.strictEqual(await readFile(fixed, "utf8"), "new copy");
+      assert.notStrictEqual(statSync(fixed).ino, before);
+      assert.strictEqual(readFd(running, 64), "old copy");
+    } finally {
+      closeSync(running);
+    }
+  });
+
+  it("puts the copy under ~/.local/share without an absolute XDG_DATA_HOME, and leaves it on --remove", async () => {
+    const s = await scratchHome();
+    const env = { ...s.env, XDG_DATA_HOME: "relative" };
+    const fixed = join(s.home, ".local", "share", "rotta", "bin", "rotta");
+    assert.strictEqual(installedBinary(env), fixed);
+    const one = fakeAdapter("one");
+    await setup(s, { env, url: "http://127.0.0.1:8787", adapters: [], cli: await binary("b") });
+    assert.strictEqual(await readFile(fixed, "utf8"), "b");
+    const removed = await setup(s, { env, adapters: [one.adapter], remove: true });
+    assert.isTrue(removed.ok);
+    assert.isTrue(existsSync(fixed));
+  });
+
+  it("knows it's the compiled binary by its modules' URLs in Bun's embedded file system", () => {
+    assert.deepStrictEqual(runningCli("file:///$bunfs/root/rotta-darwin-arm64", undefined), {
+      kind: "binary",
+      path: process.execPath,
+    });
+    assert.strictEqual(runningCli(import.meta.url, main).kind, "script");
+  });
+});
+
+describe("lastingPath", () => {
   /** A file at `path`, with its directory. */
   const touch = async (path: string) => {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, "");
   };
 
-  it("goes through mise's shortest version link, for Node and a CLI installed under it", async () => {
+  it("goes through mise's shortest version link", async () => {
     const dir = realpathSync(await tempDir("rotta-mise-"));
     const installed = join(dir, "installs", "node", "24.23.0");
     await touch(join(installed, "bin", "node"));
-    await touch(join(installed, "lib", "node_modules", "rotta", "main.js"));
     await symlink("./24.23.0", join(dir, "installs", "node", "24.23"));
     await symlink("./24.23.0", join(dir, "installs", "node", "24"));
     await touch(join(dir, "installs", "node", "24.2.0", "bin", "node"));
-    const link = join(dir, "installs", "node", "24");
-    assert.deepStrictEqual(
-      lastingPaths({
-        node: join(installed, "bin", "node"),
-        cli: join(installed, "lib", "node_modules", "rotta", "main.js"),
-      }),
-      {
-        node: join(link, "bin", "node"),
-        cli: join(link, "lib", "node_modules", "rotta", "main.js"),
-      },
+    assert.strictEqual(
+      lastingPath(join(installed, "bin", "node")),
+      join(dir, "installs", "node", "24", "bin", "node"),
     );
   });
 
-  it("goes through Homebrew's opt link, and leaves a CLI elsewhere as it is", async () => {
+  it("goes through Homebrew's opt link", async () => {
     const dir = realpathSync(await tempDir("rotta-brew-"));
     const installed = join(dir, "Cellar", "node", "24.1.0");
     await touch(join(installed, "bin", "node"));
     await mkdir(join(dir, "opt"));
     await symlink("../Cellar/node/24.1.0", join(dir, "opt", "node"));
-    const cli = join(dir, "elsewhere", "main.js");
-    await touch(cli);
-    assert.deepStrictEqual(lastingPaths({ node: join(installed, "bin", "node"), cli }), {
-      node: join(dir, "opt", "node", "bin", "node"),
-      cli,
-    });
+    assert.strictEqual(
+      lastingPath(join(installed, "bin", "node")),
+      join(dir, "opt", "node", "bin", "node"),
+    );
   });
 
-  it("keeps the paths when there's no link to the version", async () => {
+  it("keeps the path when there's no link to the version", async () => {
     const dir = realpathSync(await tempDir("rotta-plain-"));
     const node = join(dir, "node", "24.23.0", "bin", "node");
     await touch(node);
-    const paths = { node, cli: join(dir, "main.js") };
-    assert.deepStrictEqual(lastingPaths(paths), paths);
+    assert.strictEqual(lastingPath(node), node);
   });
 });
 
@@ -438,7 +568,8 @@ describe("rotta setup, as a process", () => {
     assert.strictEqual(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.deepStrictEqual(report.relay, {
-      ...lastingPaths({ node: process.execPath, cli: main }),
+      command: lastingPath(process.execPath),
+      args: [main],
       changed: true,
     });
     assert.strictEqual(report.harnesses[0].name, "generic");
