@@ -192,14 +192,15 @@ describe("push and pull", { timeout: 60_000 }, () => {
     expect(tableRows(database(again, "fixture"))).toEqual(rows);
   });
 
-  // The packed CLI is the one a user installs, with no checkout around it.
+  // The packed CLI is the one a user installs, with no checkout around it:
+  // its bin runs the compiled binary, which needs no Node on PATH.
   test.runIf(exampleHost)(
     "the packed CLI reports its release version and needs --dir",
     async () => {
       const { version } = JSON.parse(
         await readFile(new URL("../../packages/cli/package.json", import.meta.url), "utf8"),
       ) as { version: string };
-      const printedVersion = await run(["--version"]);
+      const printedVersion = await rotta(["--version"], local, { PATH: "/usr/bin:/bin" });
       expect(printedVersion.code, printedVersion.stderr).toBe(0);
       expect(printedVersion.stdout.trim()).toBe(`rotta ${version}`);
 
@@ -212,9 +213,9 @@ describe("push and pull", { timeout: 60_000 }, () => {
     },
   );
 
-  // A server off loopback loads the sign-in module, which the build emits as
-  // its own file. Sign-in reaches the server before opening a browser, so a
-  // host that never resolves stops it there.
+  // A server off loopback loads the sign-in module. Sign-in reaches the
+  // server before opening a browser, so a host that never resolves stops it
+  // there.
   test.runIf(exampleHost)("the packed CLI loads sign-in for a hosted server", async () => {
     const store = await scratchStore();
     const result = await rotta(["pull", "fixture", "https://rotta.invalid", "--dir", store], store);

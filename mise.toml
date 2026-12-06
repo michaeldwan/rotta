@@ -3,6 +3,8 @@ node = "24"
 pnpm = "11.17.0"
 # Compiles the CLI into single-file binaries (cli-build).
 bun = "1.4.5"
+# Lints install.sh and the rotta package's bin (lint).
+shellcheck = "0.12.0"
 
 [settings]
 
@@ -85,9 +87,11 @@ depends = ["web-build"]
 run = "pnpm --filter @michaeldwan/rotta-worker run test"
 
 [tasks."test:mcp:example:cloudflare"]
-description = "Pack the worker and CLI, install the Cloudflare example and the CLI outside the workspace from the tarballs, dry-run the example's deploy, and smoke-test it locally, push and pull through the packed CLI"
-# Packing builds the dashboard and embedded prime. Keep this ahead of any task
-# that generates them in CI, so packing is checked from a fresh checkout.
+description = "Pack the worker and CLI, install the Cloudflare example and the CLI outside the workspace from the tarballs, dry-run the example's deploy, and smoke-test it locally, push and pull through the packed CLI's binary"
+# Packing builds the dashboard, the embedded prime and the CLI's binaries. Keep
+# this ahead of any task that generates them in CI, so packing is checked from
+# a fresh checkout. The CLI is installed with this machine's platform package,
+# so its push and pull run that binary.
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -111,9 +115,12 @@ description = "Typecheck every TS package in the workspace"
 run = "pnpm --recursive run typecheck"
 
 [tasks.lint]
-description = "Lint (oxlint) and typecheck the TS workspace"
+description = "Lint (oxlint) and typecheck the TS workspace, and lint install.sh and the rotta package's bin (shellcheck)"
 depends = ["typecheck"]
-run = "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi"
+run = [
+  "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi",
+  "shellcheck install.sh packages/cli/bin/rotta",
+]
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
@@ -138,17 +145,17 @@ mise run fmt-check
 """
 
 [tasks.cli-build]
-description = "Compile the rotta CLI into single-file Bun binaries named rotta-<os>-<cpu>, for darwin-arm64, darwin-x64, linux-x64 and linux-arm64, with the CLI package's version and the bundled skills built in. Arguments after --: [--host] [<out-dir>]. --host builds only this machine's binary; the default directory is dist/. Prints each binary's path."
+description = "Compile the rotta CLI into single-file Bun binaries named rotta-<os>-<cpu>, for darwin-arm64, darwin-x64, linux-x64 and linux-arm64, with the CLI package's version and the bundled skills built in, and write their SHA256SUMS beside them. Arguments after --: [--host] [--sign] [<out-dir>]. --host builds only this machine's binary; --sign ad-hoc signs the darwin binaries with codesign, on macOS only; the default directory is dist/. Prints each binary's path."
 run = "bun scripts/build-cli.ts"
 
 [tasks.pack]
-description = "Build the published packages and pack each into a tarball, checking its manifest: @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta. Pass an output directory after --; the default is dist/. Prints each tarball's path."
+description = "Build the published packages and pack each into a tarball, checking its manifest: the CLI's platform packages @michaeldwan/rotta-<os>-<cpu> (into platforms/), @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta. Arguments after --: [--binaries <dir>] [<out-dir>]. --binaries packs the binaries cli-build wrote there instead of building them; the default directory is dist/. Prints each tarball's path."
 # Each package's build script runs its own prerequisites, such as the
 # dashboard's build for the Worker.
 run = "node scripts/pack.ts"
 
 [tasks.publish]
-description = "Pack the published packages and publish them to an npm registry, skipping versions it already has; a suffixed version publishes under the dist-tag next, otherwise latest. Arguments after --: --registry <url> [--provenance] [<out-dir>]. --provenance works only in CI; the release workflow passes it."
+description = "Pack the published packages and publish them to an npm registry, each after the packages it depends on, skipping versions it already has; a suffixed version publishes under the dist-tag next, otherwise latest. Arguments after --: --registry <url> [--provenance] [--binaries <dir>] [<out-dir>]. --provenance works only in CI; the release workflow passes it. --binaries goes to pack."
 run = "node scripts/publish.ts"
 
 [tasks.release]

@@ -1,0 +1,70 @@
+#!/bin/sh
+# The published rotta package's `rotta` command. It runs the rotta binary for
+# this machine, which npm and pnpm install with the package as its optional
+# dependency @michaeldwan/rotta-<os>-<cpu> (scripts/pack.ts packs both).
+#
+# npm links its bin directory's `rotta` to this script, and pnpm's bin shim
+# runs it by a path through node_modules symlinks, so it first finds its own
+# package's directory. The binary's package is in that directory's
+# node_modules, as in npm's global layout, or beside it, as in npm's local
+# layout and pnpm's.
+set -eu
+
+releases=https://github.com/michaeldwan/rotta/releases
+
+os=$(uname -s)
+cpu=$(uname -m)
+case $os in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+esac
+case $cpu in
+  arm64 | aarch64) cpu=arm64 ;;
+  x86_64 | amd64) cpu=x64 ;;
+esac
+# A shell under Rosetta reports x86_64 on an Apple silicon Mac.
+if [ "$os" = darwin ] && [ "$(/usr/sbin/sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+  cpu=arm64
+fi
+
+case $os-$cpu in
+  # An x64 Node installs the darwin-x64 binary, which Rosetta runs.
+  darwin-arm64) platforms="darwin-arm64 darwin-x64" ;;
+  darwin-x64 | linux-x64 | linux-arm64) platforms=$os-$cpu ;;
+  *)
+    echo "rotta: rotta is built for darwin-arm64, darwin-x64, linux-x64 and linux-arm64, not $os-$cpu" >&2
+    exit 1
+    ;;
+esac
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+package=$(cd "$(dirname "$self")/.." && pwd -P)
+
+for platform in $platforms; do
+  for modules in "$package/node_modules" "$package/.."; do
+    binary=$modules/@michaeldwan/rotta-$platform/bin/rotta
+    if [ -x "$binary" ]; then
+      exec "$binary" "$@"
+    fi
+  done
+done
+
+cat >&2 <<EOF
+rotta: the rotta binary for $os-$cpu isn't installed. npm and pnpm install it
+with the rotta package as the optional dependency @michaeldwan/rotta-$os-$cpu,
+unless optional dependencies are left out (--omit=optional, --no-optional).
+Install rotta again with them, or install it another way:
+
+  curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
+  mise use -g github:michaeldwan/rotta
+
+or download rotta-$os-$cpu from $releases/latest.
+EOF
+exit 1

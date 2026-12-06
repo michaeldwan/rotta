@@ -4,12 +4,13 @@
 // installs the skills it was built with; setup copies it to the fixed path
 // and records it there; it pushes and pulls on the SQLite Bun uses on this
 // platform; and it ignores the .env and bunfig.toml of the directory it runs
-// in.
+// in. The build writes its checksum beside it.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, assert, beforeAll, describe, it } from "vitest";
 import cli from "../package.json" with { type: "json" };
@@ -39,6 +40,14 @@ const run = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
   runProgram(binary, args, options);
 
 describe("the compiled CLI", () => {
+  it("has its checksum in the SHA256SUMS beside it", () => {
+    const sum = createHash("sha256").update(readFileSync(binary)).digest("hex");
+    assert.strictEqual(
+      readFileSync(join(out, "SHA256SUMS"), "utf8"),
+      `${sum}  ${basename(binary)}\n`,
+    );
+  });
+
   it("prints the CLI package's version", async () => {
     const result = await run(["--version"]);
     assert.strictEqual(result.code, 0, result.stderr);

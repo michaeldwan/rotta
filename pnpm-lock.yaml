@@ -28,7 +28,7 @@ catalogs:
       specifier: 5.1.2
       version: 5.1.2
 
-pnpmfileChecksum: sha256-RtH99JuZPT2kU17XX7zBcJLfP7r07+SpfZ2OuAjJXw0=
+pnpmfileChecksum: sha256-Fn6Dlf+h95+HuIyGIgiNlGtuZR65K/pZAGV91TZGmXo=
 
 importers:
 
@@ -60,26 +60,19 @@ importers:
         version: 7.1.0-beta.tsrs9
 
   packages/cli:
-    dependencies:
+    devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(redis@6.2.1(@opentelemetry/api@1.9.0))
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.1
-        version: 1.32.1(supports-color@10.2.2)(zod@4.6.6)
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.6
-      mustache:
-        specifier: 4.2.0
-        version: 4.2.0
-    devDependencies:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(vitest@5.1.2(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.1
+        version: 1.32.1(supports-color@10.2.2)(zod@4.6.6)
       '@rotta/core':
         specifier: workspace:*
         version: link:../core
@@ -89,9 +82,9 @@ importers:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
-      tsdown:
-        specifier: 0.23.7
-        version: 0.23.7(tsrs@7.1.0-beta.tsrs9)(typescript@7.0.2)
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.6
       tsrs:
         specifier: 'catalog:'
         version: 7.1.0-beta.tsrs9

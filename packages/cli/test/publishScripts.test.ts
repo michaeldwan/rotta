@@ -1,13 +1,21 @@
 // The checks scripts/pack.ts and scripts/publish.ts make before publishing:
-// which packed manifests can be published, the dist-tag a version goes under,
-// the registry npm is sent to, and the npm version provenance needs.
+// which packed manifests can be published, the order they publish in, the
+// dist-tag a version goes under, the registry npm is sent to, and the npm
+// version provenance needs.
 import { readFileSync } from "node:fs";
 import { assert, describe, it } from "vitest";
-import { manifestProblems, packages } from "../../../scripts/pack.ts";
-import { atLeast, distTag, registryArgs } from "../../../scripts/publish.ts";
+import cli from "../package.json" with { type: "json" };
+import {
+  manifestProblems,
+  packages,
+  platformDependencies,
+  platformManifest,
+} from "../../../scripts/pack.ts";
+import { packagedBinary, platformPackage, platforms } from "../../../scripts/platforms.ts";
+import { atLeast, distTag, publishOrder, registryArgs } from "../../../scripts/publish.ts";
 
 const fit = {
-  name: "rotta",
+  name: "example",
   version: "2026.12.1",
   bin: { rotta: "./dist/main.js" },
   exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } },
@@ -51,6 +59,89 @@ describe("manifestProblems", () => {
         files.filter((file) => file !== "README.md"),
       ),
       1,
+    );
+  });
+});
+
+describe("manifestProblems for the CLI's packages", () => {
+  const version = "2026.12.1";
+  const rotta = {
+    name: "rotta",
+    version,
+    bin: { rotta: "./bin/rotta" },
+    optionalDependencies: platformDependencies(version),
+  };
+  const rottaFiles = ["bin/rotta", "package.json", "README.md"];
+
+  it("passes rotta with every platform package as an optional dependency at its version", () => {
+    assert.deepStrictEqual(manifestProblems(rotta, rottaFiles), []);
+  });
+
+  it("refuses rotta missing a platform package, or with one at another version", () => {
+    const [first, ...rest] = Object.keys(rotta.optionalDependencies);
+    const missing = Object.fromEntries(rest.map((name) => [name, version]));
+    assert.lengthOf(manifestProblems({ ...rotta, optionalDependencies: missing }, rottaFiles), 1);
+    const older = { ...rotta.optionalDependencies, [first!]: "2026.11.1" };
+    assert.lengthOf(manifestProblems({ ...rotta, optionalDependencies: older }, rottaFiles), 1);
+  });
+
+  it("passes each platform package as pack writes it, holding its binary", () => {
+    for (const platform of platforms) {
+      const manifest = platformManifest(platform, cli);
+      assert.strictEqual(manifest["name"], platformPackage(platform));
+      assert.strictEqual(manifest["version"], cli.version);
+      const files = [packagedBinary, "package.json", "README.md", "LICENSE"];
+      assert.deepStrictEqual(manifestProblems(manifest, files), [], platform);
+    }
+  });
+
+  it("refuses a platform package without its binary, or limited to another platform", () => {
+    const manifest = platformManifest("linux-x64", cli);
+    assert.lengthOf(manifestProblems(manifest, ["package.json", "README.md"]), 1);
+    const files = [packagedBinary, "package.json", "README.md"];
+    assert.lengthOf(manifestProblems({ ...manifest, cpu: ["arm64"] }, files), 1);
+  });
+
+  // .pnpmfile.mjs keeps its own list of the platforms, which must be these.
+  it("gets its optional dependencies from .pnpmfile.mjs's beforePacking", async () => {
+    const pnpmfile = new URL("../../../.pnpmfile.mjs", import.meta.url).href;
+    const { hooks } = (await import(pnpmfile)) as {
+      hooks: { beforePacking: (manifest: Record<string, unknown>) => Record<string, unknown> };
+    };
+    const packed = hooks.beforePacking({ name: "rotta", version, devDependencies: {} });
+    assert.deepStrictEqual(packed["optionalDependencies"], platformDependencies(version));
+    assert.notProperty(hooks.beforePacking({ name: "other", version }), "optionalDependencies");
+  });
+});
+
+describe("publishOrder", () => {
+  const packed = (name: string, optionalDependencies: Record<string, string> = {}) => ({
+    manifest: { name, version: "1.0.0", optionalDependencies },
+  });
+  const names = (list: ReadonlyArray<{ manifest: Record<string, unknown> }>) =>
+    list.map(({ manifest }) => manifest["name"]);
+
+  it("publishes each package after those it depends on, and otherwise in pack's order", () => {
+    const ordered = publishOrder([
+      packed("@michaeldwan/rotta-worker"),
+      packed("rotta", { a: "1.0.0", b: "1.0.0" }),
+      packed("a"),
+      packed("@michaeldwan/pi-rotta"),
+      packed("b"),
+    ]);
+    assert.deepStrictEqual(names(ordered), [
+      "@michaeldwan/rotta-worker",
+      "a",
+      "@michaeldwan/pi-rotta",
+      "b",
+      "rotta",
+    ]);
+  });
+
+  it("refuses packages that depend on each other", () => {
+    assert.throws(
+      () => publishOrder([packed("a", { b: "1.0.0" }), packed("b", { a: "1.0.0" })]),
+      /depend on each other/,
     );
   });
 });

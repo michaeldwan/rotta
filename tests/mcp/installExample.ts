@@ -14,29 +14,49 @@ interface Manifest {
   version: string;
   bin?: Record<string, string>;
   dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
 }
 
-/** The worker and CLI tarballs `scripts/pack.ts` wrote to the directory ROTTA_TEST_PACKED names. */
-export async function packedTarballs(): Promise<{ worker: string; cli: string }> {
+/** The packed tarballs, by package name. */
+export interface Tarballs {
+  readonly worker: string;
+  readonly cli: string;
+  /** The CLI's platform packages, which hold its binaries. */
+  readonly platforms: Record<string, string>;
+}
+
+/** Each tarball in `dir`, by the name of the package it packs. */
+async function tarballsIn(dir: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const name of await readdir(dir)) {
+    if (!name.endsWith(".tgz")) continue;
+    const tarball = join(dir, name);
+    const { stdout } = await exec("tar", ["-xOzf", tarball, "package/package.json"]);
+    found.set((JSON.parse(stdout) as Manifest).name, tarball);
+  }
+  return found;
+}
+
+/**
+ * The tarballs `scripts/pack.ts` wrote to the directory ROTTA_TEST_PACKED
+ * names: the worker's and the CLI's, and in its platforms/ the CLI's
+ * platform packages.
+ */
+export async function packedTarballs(): Promise<Tarballs> {
   const packed = process.env["ROTTA_TEST_PACKED"];
   if (packed === undefined) {
     throw new Error(
       "ROTTA_TEST_PACKED must name a directory of packed tarballs; run `mise run test:mcp:example:cloudflare`",
     );
   }
-  const found = new Map<string, string>();
-  for (const name of await readdir(packed)) {
-    if (!name.endsWith(".tgz")) continue;
-    const tarball = join(packed, name);
-    const { stdout } = await exec("tar", ["-xOzf", tarball, "package/package.json"]);
-    found.set((JSON.parse(stdout) as Manifest).name, tarball);
-  }
+  const found = await tarballsIn(packed);
   const worker = found.get(workerPackage);
   const cli = found.get(cliPackage);
   if (worker === undefined || cli === undefined) {
     throw new Error(`${packed} lacks the packed ${workerPackage} or ${cliPackage}`);
   }
-  return { worker, cli };
+  const platforms = Object.fromEntries(await tarballsIn(join(packed, "platforms")));
+  return { worker, cli, platforms };
 }
 
 async function pnpmInstall(dir: string, env: NodeJS.ProcessEnv, what: string): Promise<void> {
@@ -99,17 +119,31 @@ export async function installExample(
 
 /**
  * Installs the packed CLI in `dir`, returning the `rotta` command pnpm
- * linked into node_modules/.bin, which runs the bin through its shebang.
+ * linked into node_modules/.bin. Its bin runs the binary of the platform
+ * package pnpm installs for this machine. Overrides send each of the CLI's
+ * optional dependencies on a platform package to its packed tarball, since
+ * the registry needn't have this version.
  */
 export async function installCli(
   dir: string,
   env: NodeJS.ProcessEnv,
-  cliTarball: string,
+  tarballs: Tarballs,
 ): Promise<string> {
+  const { optionalDependencies = {} } = JSON.parse(
+    (await exec("tar", ["-xOzf", tarballs.cli, "package/package.json"])).stdout,
+  ) as Manifest;
+  const overrides: Record<string, string> = {};
+  for (const name of Object.keys(optionalDependencies)) {
+    const tarball = tarballs.platforms[name];
+    if (tarball === undefined) throw new Error(`No packed tarball for ${name}`);
+    overrides[name] = `file:${tarball}`;
+  }
   await writeFile(
     join(dir, "package.json"),
-    JSON.stringify({ private: true, dependencies: { [cliPackage]: `file:${cliTarball}` } }),
+    JSON.stringify({ private: true, dependencies: { [cliPackage]: `file:${tarballs.cli}` } }),
   );
+  // JSON is YAML.
+  await writeFile(join(dir, "pnpm-workspace.yaml"), JSON.stringify({ overrides }));
   await pnpmInstall(dir, env, "the packed CLI");
   const installed = join(dir, "node_modules", cliPackage);
   const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8")) as Manifest;
