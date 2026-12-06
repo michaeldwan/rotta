@@ -91,10 +91,14 @@ if [ -z "$relay_command" ]; then
   fi
   stand_in "$file doesn't name the command to run. To fix it, $setup."
 fi
+case $relay_command in
+  /*) ;;
+  *) stand_in "$file names $relay_command as the command to run, which isn't an absolute path. To fix it, $setup." ;;
+esac
 
 # The recorded command, or the first argument naming a file, that isn't there.
 gone=
-if [ ! -x "$relay_command" ]; then
+if [ ! -f "$relay_command" ] || [ ! -x "$relay_command" ]; then
   gone=$relay_command
 else
   for arg in "$@"; do

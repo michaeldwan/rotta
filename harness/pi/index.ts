@@ -35,7 +35,7 @@
  * nothing.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +85,15 @@ const install =
 const runSetup =
   "Run `rotta setup` in a terminal, then start a new session or run /reload. " +
   `Install or upgrade the rotta CLI first if needed: ${install}.`;
+
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The record in the plain `relay` file setup writes beside the config file,
@@ -162,6 +171,11 @@ export function recordedRelay(
   if (gone !== undefined) {
     return {
       problem: `${gone}, which ${file} records to start the rotta relay, isn't there any more (moved or upgraded?). ${runSetup}`,
+    };
+  }
+  if (!isExecutableFile(command)) {
+    return {
+      problem: `${command}, which ${file} records to start the rotta relay, isn't a program this user can run. ${runSetup}`,
     };
   }
   return { command, ...(args === undefined ? {} : { args }) };

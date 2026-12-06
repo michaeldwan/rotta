@@ -326,6 +326,11 @@ describe("the Claude Code plugin's launcher", () => {
     assert.strictEqual(none.code, 1);
     assert.include(none.stderr, "doesn't name the command to run");
     assert.include(none.stderr, "`rotta setup`");
+    // A command that isn't absolute, which `exec` would look for on PATH.
+    await writeFile(file, "command=rotta\n");
+    const relative = await runLauncher(s, s.home);
+    assert.strictEqual(relative.code, 1);
+    assert.include(relative.stderr, "isn't an absolute path");
     // The record setup wrote before it recorded a command, which runs nothing even with a rotta on PATH.
     const bin = await s.directory("bin");
     await writeFile(join(bin, "rotta"), '#!/bin/sh\necho "rotta $*"\n');

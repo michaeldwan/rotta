@@ -175,6 +175,14 @@ describe("the pi extension", () => {
     await s.writeConfig({ relay: { command: gone } });
     assert.include(problem(recordedRelay(s.env)), `${gone}, which`);
     assert.match(problem(recordedRelay(s.env)), /`rotta setup`/);
+    // A command that's there but can't run: a directory, or a file that isn't executable.
+    const plain = join(s.home, "plain");
+    await writeFile(plain, "");
+    for (const command of [s.home, plain]) {
+      await s.writeConfig({ relay: { command } });
+      assert.include(problem(recordedRelay(s.env)), `${command}, which`);
+      assert.match(problem(recordedRelay(s.env)), /isn't a program this user can run/);
+    }
     // A checkout's script, recorded for Node, that's moved.
     const script = join(s.home, "checkout", "main.ts");
     await s.writeConfig({ relay: { command: process.execPath, args: [script] } });
