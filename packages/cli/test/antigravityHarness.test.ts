@@ -21,9 +21,11 @@ import {
   publishedPluginUrl,
 } from "../src/harnesses/antigravity.ts";
 import { runSetup } from "../src/setup.ts";
+import { readSkills, skillsPath } from "../src/skills.ts";
 import { scratchHome } from "./home.ts";
 import { tempDir } from "./processes.ts";
 
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 const relay: RelayCommand = {
@@ -360,5 +362,12 @@ exit 0
       "plugin list --json",
       `plugin install ${publishedPluginUrl}`,
     ]);
+  });
+
+  it("keeps harness/antigravity/skills identical to the canonical prefixed skills in harness/pi/skills", () => {
+    assert.deepStrictEqual(
+      readSkills(join(checkout, "harness", "antigravity", "skills")),
+      readSkills(join(checkout, ...skillsPath)),
+    );
   });
 });

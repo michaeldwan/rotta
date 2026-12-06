@@ -46,7 +46,10 @@ done < <(git tag --list "v$year.$month.*")
 version="$year.$month.$((last + 1))"
 tag="v$version"
 
-files=(packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/antigravity/plugin.json)
+files=()
+while IFS= read -r file; do
+  [[ -n "$file" ]] && files+=("$file")
+done <"$root/scripts/release-manifests"
 example=examples/cloudflare/package.json
 # Rewrites only each file's top-level "version" line, and the example's
 # dependency line, keeping their formatting.

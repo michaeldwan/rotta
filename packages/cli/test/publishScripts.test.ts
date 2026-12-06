@@ -87,7 +87,15 @@ describe("registryArgs", () => {
 describe("packages", () => {
   // A published package the release didn't version would publish at a
   // version the tag doesn't name.
-  it("are each versioned by scripts/release and checked by scripts/check-release-tag", () => {
+  it("are each listed in scripts/release-manifests and used by scripts/release and scripts/check-release-tag", () => {
+    const manifests = readFileSync(
+      new URL("../../../scripts/release-manifests", import.meta.url),
+      "utf8",
+    )
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    for (const dir of packages) assert.include(manifests, `${dir}/package.json`);
     for (const script of ["release", "check-release-tag"]) {
       const text = readFileSync(new URL(`../../../scripts/${script}`, import.meta.url), "utf8");
       // The scripts' code, without the comments that also name the files.
@@ -95,7 +103,7 @@ describe("packages", () => {
         .split("\n")
         .filter((line) => !line.trimStart().startsWith("#"))
         .join("\n");
-      for (const dir of packages) assert.include(code, `${dir}/package.json`, script);
+      assert.include(code, "scripts/release-manifests", script);
     }
   });
 });

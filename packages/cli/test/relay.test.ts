@@ -586,11 +586,12 @@ describe("rotta mcp", () => {
     assert.strictEqual(request.headers.get("x-rotta-model"), "anthropic/claude-x");
   });
 
-  it("resolves the project from MCP roots when the client advertises roots and updates on roots/list_changed", async () => {
+  it("resolves Antigravity's active root without inheriting an earlier workspace, and keeps non-Antigravity clients on cwd", async () => {
     const s = await scratchHome();
     const startup = await s.directory("startup");
     const repoA = await s.directory("work", "alpha");
     const repoB = await s.directory("work", "beta");
+    const unconfigured = await s.directory("work", "plain");
     await s.writeConfig({
       url,
       paths: {
@@ -619,19 +620,196 @@ describe("rotta mcp", () => {
       roots: currentRoots.map((dir) => ({ uri: pathToFileURL(dir).href })),
     }));
     await client.connect(clientSide);
+    // Instructions note that calls without `project` follow the active workspace root.
+    assert.include(client.getInstructions() ?? "", "active workspace root");
 
     const call = async (name: string) => {
       const result = (await client.callTool({ name, arguments: {} })) as {
+        isError?: boolean;
         content: Array<{ text: string }>;
       };
-      return JSON.parse(result.content[0]!.text) as Record<string, string>;
+      return {
+        isError: result.isError === true,
+        body: JSON.parse(result.content[0]!.text) as Record<string, string | null>,
+      };
     };
 
-    assert.strictEqual((await call("list"))["project"], "alpha");
+    assert.strictEqual((await call("list")).body["project"], "alpha");
 
     // When a new session opens in another workspace, ACP appends it to roots.
     currentRoots = [startup, repoA, repoB];
     await client.sendRootsListChanged();
-    assert.strictEqual((await call("list"))["project"], "beta");
+    assert.strictEqual((await call("list")).body["project"], "beta");
+
+    // An unconfigured active workspace must not inherit an earlier workspace's project.
+    currentRoots = [repoA, unconfigured];
+    await client.sendRootsListChanged();
+    assert.strictEqual((await call("list")).body["project"], null);
+
+    // Non-Antigravity clients advertising roots keep their launch directory.
+    const otherRelay = await makeRelay({
+      harness: "claude-code",
+      cwd: repoA,
+      env: s.env,
+      fetchFn: fake.fetchFn,
+    });
+    const [otherClientSide, otherServerSide] = InMemoryTransport.createLinkedPair();
+    await otherRelay.connect(otherServerSide);
+    const otherClient = new Client(
+      { name: "claude-code", version: "1.0.0" },
+      { capabilities: { roots: { listChanged: true } } },
+    );
+    otherClient.setRequestHandler(ListRootsRequestSchema, async () => ({
+      roots: [repoA, repoB].map((dir) => ({ uri: pathToFileURL(dir).href })),
+    }));
+    await otherClient.connect(otherClientSide);
+    const otherResult = (await otherClient.callTool({ name: "list", arguments: {} })) as {
+      content: Array<{ text: string }>;
+    };
+    assert.strictEqual(JSON.parse(otherResult.content[0]!.text)["project"], "alpha");
+  });
+
+  it("ignores out-of-order roots replies, invalidates lists on server switch, and refuses stale workspaces", async () => {
+    const s = await scratchHome();
+    const repoA = await s.directory("work", "alpha");
+    const repoB = await s.directory("work", "beta");
+    const secondServer = "https://other.test";
+    const secondUrl = `${secondServer}/mcp`;
+    await s.writeConfig({
+      url,
+      paths: {
+        [repoA]: { project: "alpha" },
+        [repoB]: { project: "beta", url: secondUrl },
+      },
+    });
+    await signIn(s, "good");
+    await saveSignIn(
+      secondUrl,
+      {
+        tokens: {
+          access_token: "good",
+          token_type: "Bearer",
+          expires_in: 300,
+          refresh_token: "r0",
+        },
+        clientId: "rotta-cli",
+        issuer,
+        metadata: {
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          response_types_supported: ["code"],
+        },
+        resource: `${secondServer}/`,
+      },
+      s.env,
+    );
+    const fake = standIn();
+    const relay = await makeRelay({
+      harness: "antigravity",
+      cwd: repoA,
+      env: s.env,
+      fetchFn: fake.fetchFn,
+      listTimeoutMs: 150,
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await relay.connect(serverSide);
+
+    let listChangedCount = 0;
+    let mode: "alpha" | "slow-alpha" | "beta" | "fail" = "alpha";
+    let releaseSlowAlpha: (() => void) | undefined;
+    const client = new Client(
+      { name: "antigravity-client", version: "1.0.0" },
+      { capabilities: { roots: { listChanged: true } } },
+    );
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      listChangedCount++;
+    });
+    client.setRequestHandler(ListRootsRequestSchema, async () => {
+      if (mode === "fail") throw new Error("roots unavailable");
+      if (mode === "slow-alpha") {
+        await new Promise<void>((resolve) => {
+          releaseSlowAlpha = resolve;
+        });
+        return { roots: [{ uri: pathToFileURL(repoA).href }] };
+      }
+      const dir = mode === "beta" ? repoB : repoA;
+      return { roots: [{ uri: pathToFileURL(dir).href }] };
+    });
+    await client.connect(clientSide);
+
+    // Seed the tool list from alpha's server.
+    await client.listTools();
+
+    // Start a slow read for alpha, then supersede it with beta before alpha answers.
+    mode = "slow-alpha";
+    await client.sendRootsListChanged();
+    mode = "beta";
+    await client.sendRootsListChanged();
+    const betaRes = (await client.callTool({ name: "list", arguments: {} })) as {
+      content: Array<{ text: string }>;
+    };
+    assert.strictEqual(JSON.parse(betaRes.content[0]!.text)["project"], "beta");
+    // Switching to beta's different server URL invalidates the cached tool list.
+    assert.isAtLeast(listChangedCount, 1);
+
+    // Now let the older alpha reply finish: it must not overwrite beta.
+    releaseSlowAlpha?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const stillBeta = (await client.callTool({ name: "list", arguments: {} })) as {
+      content: Array<{ text: string }>;
+    };
+    assert.strictEqual(JSON.parse(stillBeta.content[0]!.text)["project"], "beta");
+
+    // If a roots refresh fails, calls are refused instead of silently targeting beta.
+    mode = "fail";
+    await client.sendRootsListChanged();
+    const staleRes = (await client.callTool({ name: "list", arguments: {} })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    assert.isTrue(staleRes.isError);
+    assert.strictEqual(JSON.parse(staleRes.content[0]!.text)["code"], "workspace_unavailable");
+
+    // A subsequent retry recovers once roots/list succeeds again.
+    mode = "alpha";
+    await client.sendRootsListChanged();
+    const recovered = (await client.callTool({ name: "list", arguments: {} })) as {
+      content: Array<{ text: string }>;
+    };
+    assert.strictEqual(JSON.parse(recovered.content[0]!.text)["project"], "alpha");
+  });
+
+  it("bounds roots wait and server listing together inside listTimeoutMs", async () => {
+    const s = await scratchHome();
+    const repoA = await s.directory("work", "alpha");
+    await s.writeConfig({ url, paths: { [repoA]: { project: "alpha" } } });
+    await signIn(s, "good");
+    const fake = standIn({ down: true });
+    const relay = await makeRelay({
+      harness: "antigravity",
+      cwd: repoA,
+      env: s.env,
+      fetchFn: fake.fetchFn,
+      listTimeoutMs: 120,
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await relay.connect(serverSide);
+
+    const client = new Client(
+      { name: "antigravity-client", version: "1.0.0" },
+      { capabilities: { roots: { listChanged: true } } },
+    );
+    client.setRequestHandler(
+      ListRootsRequestSchema,
+      () => new Promise(() => {}), // never answers
+    );
+    await client.connect(clientSide);
+
+    const start = Date.now();
+    const { tools } = await client.listTools();
+    const elapsed = Date.now() - start;
+    assert.deepStrictEqual(toolNames(tools), bundledNames);
+    assert.isBelow(elapsed, 220);
   });
 });

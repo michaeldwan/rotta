@@ -277,6 +277,58 @@ export const sameEnv = (
   return JSON.stringify(left) === JSON.stringify(right);
 };
 
+/** A harness's existing `rotta` MCP server entry, normalized for comparison. */
+export interface RegisteredServer {
+  readonly enabled: boolean;
+  readonly stdio: boolean;
+  readonly command?: string | undefined;
+  readonly args?: ReadonlyArray<string> | null | undefined;
+  readonly env?: Readonly<Record<string, string>> | null | undefined;
+  readonly url?: string | undefined;
+}
+
+const matchesRelay = (entry: RegisteredServer, relay: RelayCommand): boolean =>
+  entry.stdio &&
+  entry.url === undefined &&
+  entry.command === relay.command &&
+  JSON.stringify(entry.args ?? []) === JSON.stringify(relay.args) &&
+  sameEnv(entry.env, relay.env);
+
+const describeRegistered = (entry: RegisteredServer): string => {
+  if (entry.url !== undefined) return `the server at ${entry.url}`;
+  if (entry.command !== undefined) {
+    return `\`${[entry.command, ...(entry.args ?? [])].join(" ")}\``;
+  }
+  return "another server";
+};
+
+/**
+ * Registers the relay when the harness's existing `rotta` server is missing,
+ * disabled, or runs something else, classifying the change consistently across
+ * harnesses that write a user-level MCP server entry.
+ */
+export const registerRelayServer = (options: {
+  readonly title: string;
+  readonly existing: RegisteredServer | undefined;
+  readonly relay: RelayCommand;
+  readonly apply: () => void;
+  readonly reload: string;
+}): StepResult => {
+  const { title, existing, relay, apply, reload } = options;
+  const command = [relay.command, ...relay.args].join(" ");
+  if (existing !== undefined && existing.enabled && matchesRelay(existing, relay)) {
+    return { status: "unchanged", detail: `${title}'s rotta server runs \`${command}\`` };
+  }
+  apply();
+  const was =
+    existing === undefined
+      ? `registered ${title}'s rotta server:`
+      : matchesRelay(existing, relay)
+        ? `enabled ${title}'s rotta server:`
+        : `replaced ${title}'s rotta server, ${describeRegistered(existing)}, with`;
+  return { status: "changed", detail: `${was} \`${command}\`; ${reload}` };
+};
+
 /**
  * A digest of every file under `root`: its path, mode and content, or "" when
  * there's no file. Comparing it before and after a harness installs a plugin

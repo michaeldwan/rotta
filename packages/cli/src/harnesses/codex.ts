@@ -23,9 +23,10 @@ import {
   marketplace,
   marketplaceSource,
   plugin,
+  type RegisteredServer,
+  registerRelayServer,
   type RelayCommand,
   runOrThrow,
-  sameEnv,
   type StepResult,
 } from "./adapter.ts";
 
@@ -57,22 +58,14 @@ const rottaServer = (context: AdapterContext): McpServer | undefined =>
     (entry) => entry.name === server,
   );
 
-/** Whether the listed server, enabled, runs the relay as `relay` says. */
-const runsRelay = (entry: McpServer, relay: RelayCommand): boolean =>
-  entry.enabled !== false &&
-  entry.transport?.type === "stdio" &&
-  entry.transport.command === relay.command &&
-  JSON.stringify(entry.transport.args ?? []) === JSON.stringify(relay.args) &&
-  sameEnv(entry.transport.env, relay.env);
-
-const describeServer = (entry: McpServer): string => {
-  const transport = entry.transport;
-  if (transport?.url !== undefined) return `the server at ${transport.url}`;
-  if (transport?.command !== undefined) {
-    return `\`${[transport.command, ...(transport.args ?? [])].join(" ")}\``;
-  }
-  return "another server";
-};
+const normalizeServer = (entry: McpServer): RegisteredServer => ({
+  enabled: entry.enabled !== false,
+  stdio: entry.transport?.type === "stdio",
+  command: entry.transport?.command,
+  args: entry.transport?.args,
+  env: entry.transport?.env,
+  url: entry.transport?.url,
+});
 
 /** `codex mcp add`'s arguments for the relay: each variable, then the command. */
 export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
@@ -88,20 +81,15 @@ export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
 const register = async (context: AdapterContext): Promise<StepResult> => {
   const relay = context.relay(name);
   const existing = rottaServer(context);
-  const command = [relay.command, ...relay.args].join(" ");
-  if (existing !== undefined && runsRelay(existing, relay)) {
-    return { status: "unchanged", detail: `Codex's rotta server runs \`${command}\`` };
-  }
-  // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
-  // older entry's url, headers helper or env goes with it.
-  codex(context, mcpAddArguments(relay));
-  const was =
-    existing === undefined
-      ? "registered Codex's rotta server:"
-      : runsRelay({ ...existing, enabled: true }, relay)
-        ? "enabled Codex's rotta server:"
-        : `replaced Codex's rotta server, ${describeServer(existing)}, with`;
-  return { status: "changed", detail: `${was} \`${command}\`; new Codex threads start it` };
+  return registerRelayServer({
+    title: "Codex",
+    existing: existing === undefined ? undefined : normalizeServer(existing),
+    relay,
+    // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
+    // older entry's url, headers helper or env goes with it.
+    apply: () => void codex(context, mcpAddArguments(relay)),
+    reload: "new Codex threads start it",
+  });
 };
 
 // ---------------------------------------------------------------------------

@@ -21,9 +21,10 @@ import {
   type IntegrationSource,
   jsonListing,
   publishedRepository,
+  type RegisteredServer,
+  registerRelayServer,
   type RelayCommand,
   runOrThrow,
-  sameEnv,
   type StepResult,
 } from "./adapter.ts";
 
@@ -73,23 +74,14 @@ const rottaServer = (context: AdapterContext): McpServer | undefined => {
   return isObject(entry) ? (entry as McpServer) : undefined;
 };
 
-/** Whether the configured server, enabled, runs the relay as `relay` says. */
-const runsRelay = (entry: McpServer, relay: RelayCommand): boolean =>
-  entry.disabled !== true &&
-  entry.url === undefined &&
-  entry.serverUrl === undefined &&
-  entry.command === relay.command &&
-  JSON.stringify(entry.args ?? []) === JSON.stringify(relay.args) &&
-  sameEnv(entry.env, relay.env);
-
-const describeServer = (entry: McpServer): string => {
-  const url = entry.url ?? entry.serverUrl;
-  if (url !== undefined) return `the server at ${url}`;
-  if (entry.command !== undefined) {
-    return `\`${[entry.command, ...(entry.args ?? [])].join(" ")}\``;
-  }
-  return "another server";
-};
+const normalizeServer = (entry: McpServer): RegisteredServer => ({
+  enabled: entry.disabled !== true,
+  stdio: entry.url === undefined && entry.serverUrl === undefined,
+  command: entry.command,
+  args: entry.args,
+  env: entry.env,
+  url: entry.url ?? entry.serverUrl,
+});
 
 /**
  * `agy mcp add`'s arguments for the relay: flags must come before `<name>`,
@@ -108,18 +100,13 @@ export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
 const register = async (context: AdapterContext): Promise<StepResult> => {
   const relay = context.relay(name);
   const existing = rottaServer(context);
-  const command = [relay.command, ...relay.args].join(" ");
-  if (existing !== undefined && runsRelay(existing, relay)) {
-    return { status: "unchanged", detail: `Antigravity's rotta server runs \`${command}\`` };
-  }
-  agy(context, mcpAddArguments(relay));
-  const was =
-    existing === undefined
-      ? "registered Antigravity's rotta server:"
-      : runsRelay({ ...existing, disabled: false }, relay)
-        ? "enabled Antigravity's rotta server:"
-        : `replaced Antigravity's rotta server, ${describeServer(existing)}, with`;
-  return { status: "changed", detail: `${was} \`${command}\`; start a new Antigravity session` };
+  return registerRelayServer({
+    title: "Antigravity",
+    existing: existing === undefined ? undefined : normalizeServer(existing),
+    relay,
+    apply: () => void agy(context, mcpAddArguments(relay)),
+    reload: "start a new Antigravity session",
+  });
 };
 
 // ---------------------------------------------------------------------------
