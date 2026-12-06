@@ -1,6 +1,6 @@
 {
   "name": "@michaeldwan/pi-rotta",
-  "version": "2026.12.2",
+  "version": "2026.12.3",
   "description": "A pi extension that connects pi to rotta through the rotta CLI's relay, and adds the rotta procedures (skills and /rotta-* commands).",
   "keywords": [
     "agent",
