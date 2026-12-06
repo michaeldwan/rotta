@@ -243,7 +243,7 @@ const procedurePrompts: ReadonlyArray<ProcedurePrompt> = [
 const executePrompt = {
   name: "execute",
   description:
-    "Drive filed plans or tasks to done: claim ready work in dependency order, have each task built, close and commit it, then verify goals. Given plans stay open for your review.",
+    "Drive filed plans or tasks to done: claim ready work in dependency order, have each task built, close and commit it, then verify goals. A given plan closes once you accept the result.",
   idsDescription: "The plan or task ids to execute. Separate several with commas.",
 } as const;
 

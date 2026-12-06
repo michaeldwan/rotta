@@ -29,8 +29,10 @@ the same group. Keep separate decisions in separate groups.
 
 ## Walk the queue
 
-Present one group per turn. Name every thing by id and title with a line on what it is,
-recommend what to do, explain why, and show the writes you would make. Then wait.
+Present a few numbered groups per turn, as many as the human can answer in one reply, and
+one at a time when a group needs discussion. For each group, name every thing by id and
+title with a line on what it is, recommend what to do, explain why, and show the writes you
+would make. Then wait.
 
 Apply what the human accepts, as they adjusted it. A group they skip stays unchanged.
 

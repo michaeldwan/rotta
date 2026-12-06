@@ -6,8 +6,9 @@ commit and merge its work, verify goals, and close it.
 
 Three rules hold for the whole run:
 
-- The human closes a given plan, after their delivery review. You close everything under
-  it, and a given task after the end pass.
+- You close everything: work under a given plan as it merges, a given task after the end
+  pass, and a given plan once the human accepts the result. The human's part is to
+  accept; getting the plan closed is yours.
 - The human owns the goals. You change tasks freely. A goal or check that is wrong or
   unreachable goes back to the human as written, with the exact conflict.
 - One claim token covers the run. Leave `token` out until your first `claim` returns one,
@@ -108,9 +109,23 @@ that adds tasks. Close a nested plan an earlier run left `reviewable`, as in ste
 re-run `ready`. Once every task and plan under the targets is terminal, continue to the
 end pass; deferred notes can stay open.
 
-If a target isn't finished and nothing can be worked, stop. `release` with your token the
-claims on work nobody is building, and report the blocked ids, their `frontier_reasons`,
-and what you'd do next.
+## Stopping
+
+Keep going while there is work you can do. A failed check, a regression, a missing file, or
+an unclear result is work: investigate it, fix what the run caused, and file what belongs
+elsewhere as a note. Stop only when the next step needs a decision that belongs to the
+human: what a goal means, a change to the agreed scope, or an action outside the run's
+access. Stop too when a target isn't finished and nothing can be worked.
+
+When you stop, `release` with your token the claims on work nobody is building, put the
+supporting detail in a comment on the thing, and write four short parts, about 150 words
+in all:
+
+1. What stopped: the thing's id and title.
+2. What you found: the fact or conflict, with the exact text, numbers, or
+   `frontier_reasons`.
+3. What it means: what the run can still do, and what waits on this.
+4. What you recommend: one action, written so the human can approve it with one word.
 
 ## End pass
 
@@ -146,8 +161,27 @@ to the recheck; review the fixes and their affected flow. Repeat the full review
 the changes invalidate its broader coverage. For other hooks, rerun them when fixes affect
 what they establish. Continue until `after_run` has nothing left to address.
 
-{{/afterRun}}Stop and report if the requested outcome can't be reached without changing a goal.
+{{/afterRun}}### Report
 
 Record the checks and goal results on each target with `add_comment`. Close a given task.
-Leave a given plan open for the human's delivery review. Release the given plans' claims,
-then report what changed and why each remaining note was deferred.
+Release the given plans' claims.
+
+Then write the report for a human who was away for the run and hasn't read the things. Keep
+it to one screen, about 250 words; the comment on each target holds the detail.
+
+1. Result: what the human can do now that they couldn't before, and where the work is
+   (branch and commit).
+2. Deferred notes: the id, the title, and what you recommend for each: move it out as
+   separate work, or drop it, with a one-line reason.
+3. Checks: one line for the project checks and one for the goals. Say which of them didn't
+   run on the final commit.
+4. What you need: the human's acceptance, and any choice that must be made before the
+   work can land, with your recommendation. A choice you can make inside the plan is
+   yours: make it and record it in the comment.
+
+### Close
+
+The run ends when the given plan is closed. When the human accepts the result, or says the
+work has merged or shipped, follow the `delivery-review` procedure in this session: settle
+every note as they answered, move out the ones they didn't rule on, and close the plan.
+Do this on their acceptance, without waiting to be asked.

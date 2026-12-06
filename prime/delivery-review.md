@@ -1,13 +1,17 @@
 DELIVERY-REVIEW — review finished work with the human
 
-Start when the plan is `reviewable`. Review two things with the human: their reaction to the
-finished result, and the notes execution explicitly deferred, with the reason for each.
-Routine in-scope corrections belong to execution and should already be resolved. Finish
-any that were missed; they are already authorized. The human decides whether the result is
-right and what happens to the deferred work.
+Start when the plan is `reviewable`, or when the human reacts to finished work: they
+accept it, say it has merged, or ask what's left. Your job is to get the plan closed. The
+human decides whether the result is right; you do everything else.
 
 Open with the result: what the human can do now, where the work is, and how to try it.
-Name each note by id and title with a line on what it is.
+Then list every deferred note by id and title, with a line on what it is and the outcome
+you recommend, so one reply from the human settles them all. Finish any in-scope
+correction that execution missed; it is already authorized.
+
+When the human asks what's left, answer from `tree`: each open task, note, and unmet goal
+by id and title, what it needs, and who acts. Do the parts that are yours before you
+answer. Mention worktrees and branches only when one needs their decision.
 
 Read the plan and its open descendants:
 
@@ -19,7 +23,8 @@ Before resolving a note, read it and its edges:
     show {"ids":[<note-id>]}
 
 Process nested notes before their parents unless the human resolves the whole branch together.
-For each note, choose one outcome:
+Each note gets one outcome. A note the human hasn't ruled on by the time they accept the
+result is detached as separate work.
 
 - **Fix now.** Make a small correction that doesn't change a goal. Close the note with the fix:
 
@@ -47,7 +52,11 @@ For each note, choose one outcome:
 If review changes the artifact, rerun every project check and verify every plan goal again with
 the `goal-verification` procedure. Keep fixing and rechecking until they pass before landing.
 
-The human merges, publishes, or otherwise lands the work, when they decide to.
-After the human accepts the result and every note is resolved, they close the plan:
+The human merges, publishes, or otherwise lands the work, when they decide to. Once they
+accept the result or say it has landed, resolve the remaining notes and close the plan
+yourself:
 
     close {"id":<plan-id>,"status":"done","message":"<what the human accepted>"}
+
+If the work has landed, remove the run's worktree when it is clean. Then tell them the plan
+is closed and name each note you moved out.
