@@ -13,8 +13,10 @@ goals to verify and stop.
    tests that don't establish it isn't enough. Pass or fail is about the result the
    verification shows, not the implementation route taken.
 
-3. Mark each goal with what you checked and saw. Mark it unmet when its verification fails
-   or can't be checked, including when it doesn't name an actionable check.
+3. Mark each goal with what you checked and saw. When a step of a verification can't run
+   as written, run the nearest check that shows the same outcome and say so in the
+   evidence. Mark a goal unmet when its outcome isn't shown: the check fails, or no check
+   you can run shows it.
 
        mark_goal_achieved {"id":<id>,"goal":<goal id>,"evidence":"<what you checked and saw>"}
        mark_goal_unmet {"id":<id>,"goal":<goal id>,"evidence":"<what failed or could not be checked>"}

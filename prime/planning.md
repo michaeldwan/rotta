@@ -48,16 +48,23 @@ Write the plan so an agent who missed this conversation can execute it:
   is complete. For internal work, follow the helper to the operation that uses it and
   state that operation's effect. Helpers, files, secrets, and setup steps go in tasks.
   Start with one goal for the requested capability, and add another only for a separate
-  result that matters on its own. A limit on what the plan may do, such as where it may
+  result that matters on its own. An outcome makes one claim. Use "unchanged", "every",
+  "never", "exactly", or a number only when the human said it. A limit on what the plan may do, such as where it may
   deploy, goes in the body. Together, the goals deliver the agreed result.
-- Give each goal a verification the executor can perform on the finished work: the real
-  operation to run or inspect, in a system that exists today, and what they will see when
-  the outcome holds. Name an environment, command, or route only when the agreed outcome
-  requires it. For "a user can restore a deleted project", a good check restores one and
-  lists its things; a weak check calls the restore helper and sees no error.
-- Check that the executor will have the access, environments, and deployment rights the
-  verification needs once the plan's work is done, and that its prerequisites and side
-  effects agree with each other.
+- Give each goal a verification of one or two sentences that the executor can perform
+  alone on the finished work: use the result the way the requester would, in a system
+  that exists today, and say what they will see when the outcome holds. The steps that
+  get there belong in tasks. Write it to pass for every implementation that delivers the
+  outcome. A file, line, package version, count, command, or tool goes in a verification
+  only when the human asked for exactly that. For "a user can restore a deleted
+  project", a good check restores one and lists its things. Weak checks call the restore
+  helper and see no error, or confirm that a named package version is installed.
+- Build each verification from what the executor will have once the work is done: its
+  access, environments, and deployment rights, and people, accounts, devices, and data
+  that exist. When the best check needs something only the human can supply, such as a
+  second user, ask whether they have it before you file. If they don't, choose the
+  nearest check the executor can run alone, in the real system when there is one. Check
+  that its prerequisites and side effects agree.
 - Describe each child by its purpose, useful reading, and concrete deliverables. Leave the
   list of files and symbols to the implementer, who may find a better route or another
   affected site.
@@ -107,10 +114,13 @@ The top plan's goals stay under the human's approval. Use one checklist:
 - Do the bodies and edges agree about parentage and order?
 - Do the goals together deliver the request described in the body? Could every check pass
   while the human still couldn't do what they asked for?
-- Can each verification be performed against the finished work with the available access,
-  environments, and deployment path? Does it invent an interface just for the check or
-  require a method or negative condition that isn't part of the agreed outcome?
-- Is any verification coupled to an implementation choice owned by another child?
+- Can the executor perform each verification alone against the finished work, with the
+  available access, environments, and deployment path? Does any need a person, account,
+  device, or data that nobody has confirmed exists?
+- Is each verification one short observation of its outcome? Would it still pass if the
+  work were built another way and delivered the same outcome? Remove any file, version,
+  count, exact wording, method, negative condition, or check-only interface that the
+  agreed outcome doesn't require, and move setup steps to tasks.
 - Are factual claims current, user-visible choices settled, and internal implementation left
   open rather than prescribed by file or symbol inventories?
 - Do each thing's title, body, type, deliverables, and goals still agree?
