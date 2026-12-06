@@ -90,6 +90,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # aqua, mise's source for pnpm, has no pnpm 11 build for Intel macOS.
+      - name: Install pnpm from npm on Intel macOS
+        if: matrix.platform == 'darwin-x64'
+        run: echo "MISE_BACKENDS_PNPM=npm:pnpm" >> "$GITHUB_ENV"
+
       - name: Set up mise toolchains
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
