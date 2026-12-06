@@ -246,6 +246,18 @@ importers:
         specifier: 4.171.0
         version: 4.171.0(@cloudflare/workers-types@5.20261202.1)(@types/node@26.6.3)(vitest@5.1.2(@opentelemetry/api@1.9.0)(@types/node@26.6.3)(jsdom@30.0.0)(vite@8.4.0(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.0)))
 
+  scripts:
+    devDependencies:
+      '@types/bun':
+        specifier: 1.4.5
+        version: 1.4.5
+      '@types/node':
+        specifier: ^26.6.3
+        version: 26.6.3
+      tsrs:
+        specifier: 'catalog:'
+        version: 7.1.0-beta.tsrs9
+
   tests/mcp:
     devDependencies:
       '@cloudflare/test-server':
@@ -1533,6 +1545,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@types/bun@1.4.5':
+    resolution: {integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==}
+
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
@@ -1803,6 +1818,9 @@ packages:
 
   buffer-equal-constant-time@1.0.1:
     resolution: {integrity: sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA==}
+
+  bun-types@1.4.5:
+    resolution: {integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==}
 
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
@@ -4158,6 +4176,10 @@ snapshots:
   '@tsrs/win32-x64@7.1.0-beta.tsrs9':
     optional: true
 
+  '@types/bun@1.4.5':
+    dependencies:
+      bun-types: 1.4.5
+
   '@types/chai@5.2.3':
     dependencies:
       '@types/deep-eql': 4.0.2
@@ -4366,6 +4388,11 @@ snapshots:
       balanced-match: 4.0.4
 
   buffer-equal-constant-time@1.0.1: {}
+
+  bun-types@1.4.5:
+    dependencies:
+      '@types/node': 26.6.3
+      undici-types: 8.9.0
 
   bytes@3.1.2: {}
 

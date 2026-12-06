@@ -33,6 +33,7 @@ sources = [
   "packages/cli/package.json",
   "packages/dashboard/package.json",
   "packages/worker/package.json",
+  "scripts/package.json",
 ]
 outputs = [
   "node_modules/",
@@ -44,6 +45,7 @@ outputs = [
   "packages/cli/node_modules/",
   "packages/dashboard/node_modules/",
   "packages/worker/node_modules/",
+  "scripts/node_modules/",
 ]
 run = "pnpm install"
 auto = true
@@ -118,17 +120,17 @@ run = "pnpm --recursive run typecheck"
 description = "Lint (oxlint) and typecheck the TS workspace, and lint the shell scripts (shellcheck): install.sh, the rotta package's bin, the Claude Code plugin's relay and the release scripts"
 depends = ["typecheck"]
 run = [
-  "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi",
+  "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi scripts .pnpmfile.mjs",
   "shellcheck install.sh packages/cli/bin/rotta harness/claude-code/scripts/relay scripts/release scripts/check-release-tag",
 ]
 
 [tasks.fmt]
 description = "Format the TS workspace (oxfmt)"
-run = "pnpm exec oxfmt examples packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt examples packages tests/mcp tests/workerd harness/pi scripts .pnpmfile.mjs"
 
 [tasks.fmt-check]
 description = "Check the TS workspace's formatting (oxfmt) without writing changes"
-run = "pnpm exec oxfmt --check examples packages tests/mcp tests/workerd harness/pi"
+run = "pnpm exec oxfmt --check examples packages tests/mcp tests/workerd harness/pi scripts .pnpmfile.mjs"
 
 [tasks.ci]
 description = "Run the same validation sequence as CI"

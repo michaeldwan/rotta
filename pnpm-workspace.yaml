@@ -9,6 +9,7 @@ packages:
   - packages/cli
   - packages/dashboard
   - packages/worker
+  - scripts
 # Effect packages must all be on the same exact version; packages depend on
 # them as "catalog:" so the version is set only here.
 catalog:

@@ -89,7 +89,7 @@ const nodePackages = /^@effect\/(sql-sqlite-node|platform-node)(\/|$)/;
  * any x64 CPU if a later Bun builds the two apart again. The CLI waits on the
  * network and SQLite, so it gains nothing from a runtime tuned for newer CPUs.
  */
-const bunTarget = (platform: Platform): string =>
+const bunTarget = (platform: Platform): Bun.Build.CompileTarget =>
   platform.endsWith("-x64") ? `bun-${platform}-baseline` : `bun-${platform}`;
 
 /** `file`'s line in SHA256SUMS, in `sha256sum`'s format. */
