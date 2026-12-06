@@ -172,7 +172,7 @@ const identifyCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    'Print, as JSON, which rotta server and project a directory uses, who is calling, and which hooks apply. Reads only local files, git, the environment and the process table; never the network. url: ROTTA_MCP_URL, else the longest matching `paths` rule with a url, else the config file\'s url. project: ROTTA_PROJECT, else the longest matching `paths` rule with a project, else `git config rotta.project`, else the `origin` remote\'s repository name. host: ROTTA_HOST, else the hostname up to its first dot. harness: --harness, else the nearest Claude Code, Codex or pi among the parent processes, with its session and model where it sets them. hooks: the config file\'s hooks, then the harness\'s (harness.<name>.hooks), then each matching `paths` rule\'s from the broadest, each replacing only the hooks it names. The config file is $XDG_CONFIG_HOME/rotta/config.json, else ~/.config/rotta/config.json: {"url": ..., "hooks": {"after_task": ..., "after_run": ...}, "harness": {"codex": {"hooks": ...}}, "paths": {"~/src/acme": {"url": ..., "project": ..., "hooks": ...}}}. A value not found carries `missing`, what\'s missing, and `fix`, how to supply it; `ready` is true when both url and project were found. Exits 0 either way.',
+    'Print, as JSON, which rotta server and project a directory uses, who is calling, and which hooks apply. Reads only local files, git, the environment and the process table; never the network. url: ROTTA_MCP_URL, else the longest matching `paths` rule with a url, else the config file\'s url. project: ROTTA_PROJECT, else the longest matching `paths` rule with a project, else `git config rotta.project`, else the `origin` remote\'s repository name. host: ROTTA_HOST, else the hostname up to its first dot. harness: --harness, else the nearest Claude Code, Codex, pi or Antigravity among the parent processes, with its session and model where it sets them. hooks: the config file\'s hooks, then the harness\'s (harness.<name>.hooks), then each matching `paths` rule\'s from the broadest, each replacing only the hooks it names. The config file is $XDG_CONFIG_HOME/rotta/config.json, else ~/.config/rotta/config.json: {"url": ..., "hooks": {"after_task": ..., "after_run": ...}, "harness": {"codex": {"hooks": ...}}, "paths": {"~/src/acme": {"url": ..., "project": ..., "hooks": ...}}}. A value not found carries `missing`, what\'s missing, and `fix`, how to supply it; `ready` is true when both url and project were found. Exits 0 either way.',
   ),
 );
 
@@ -181,7 +181,7 @@ const pathFlag = (description: string) =>
 
 const harnessFlag = Flag.String("harness").pipe(
   Flag.withDescription(
-    "Set it for one harness, by the name `rotta identify` reports, such as claude-code, codex or pi.",
+    "Set it for one harness, by the name `rotta identify` reports, such as claude-code, codex, pi or antigravity.",
   ),
   Flag.optional,
 );
@@ -376,7 +376,7 @@ const mcpCommand = Command.make(
   {
     harness: Flag.String("harness").pipe(
       Flag.withDescription(
-        "The harness that starts the relay, such as claude-code, codex or pi, instead of detecting it. Its session and model come from that harness's variables.",
+        "The harness that starts the relay, such as claude-code, codex, pi or antigravity, instead of detecting it. Its session and model come from that harness's variables.",
       ),
       Flag.optional,
     ),
@@ -399,7 +399,7 @@ const setupCommand = Command.make(
     ),
     from: Flag.String("from").pipe(
       Flag.withDescription(
-        "Install the integrations from this rotta checkout instead of the published ones (the GitHub marketplace for Claude Code and Codex, npm for pi), such as to try a branch's integrations in a scratch home.",
+        "Install the integrations from this rotta checkout instead of the published ones (GitHub for Claude Code, Codex and Antigravity, npm for pi), such as to try a branch's integrations in a scratch home.",
       ),
       Flag.optional,
     ),
@@ -417,7 +417,7 @@ const setupCommand = Command.make(
     ),
     harnesses: Argument.String("harness").pipe(
       Argument.withDescription(
-        "The harnesses to set up: claude-code, codex, pi, or generic for any other agent. Default: every one installed, except generic.",
+        "The harnesses to set up: claude-code, codex, pi, antigravity, or generic for any other agent. Default: every one installed, except generic.",
       ),
       Argument.variadic(),
     ),

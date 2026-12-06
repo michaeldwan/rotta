@@ -9,7 +9,8 @@
 // harness's session and model variables and its process detection, which the
 // relay reads.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isObject } from "@rotta/core";
 import type { RelayPaths } from "../config.ts";
@@ -264,6 +265,49 @@ export const jsonListing = <T>(
     );
   }
   return items as ReadonlyArray<T>;
+};
+
+/** Whether two sets of environment variables are the same, in any order. */
+export const sameEnv = (
+  a: Readonly<Record<string, string>> | null | undefined,
+  b: Readonly<Record<string, string>>,
+): boolean => {
+  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
+  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
+  return JSON.stringify(left) === JSON.stringify(right);
+};
+
+/**
+ * A digest of every file under `root`: its path, mode and content, or "" when
+ * there's no file. Comparing it before and after a harness installs a plugin
+ * tells whether the install changed the installed copy.
+ */
+export const directoryDigest = (root: string): string => {
+  const hash = createHash("sha256");
+  let files = 0;
+  const walk = (dir: string, relative: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(dir, entry.name);
+      const at = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        hash.update(`d ${at}\n`);
+        walk(path, at);
+      } else if (entry.isFile()) {
+        files++;
+        hash.update(`f ${at} ${statSync(path).mode.toString(8)}\n`);
+        hash.update(readFileSync(path));
+        hash.update("\n");
+      }
+    }
+  };
+  walk(root, "");
+  return files === 0 ? "" : hash.digest("hex");
 };
 
 /** The `name` in the package.json at `dir`, or undefined. */

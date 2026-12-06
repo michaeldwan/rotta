@@ -21,6 +21,7 @@ const versioned = [
   "harness/pi/package.json",
   "harness/claude-code/.claude-plugin/plugin.json",
   "harness/codex/.codex-plugin/plugin.json",
+  "harness/antigravity/plugin.json",
 ];
 
 /** The example deployment, whose dependency on the worker a release sets. */

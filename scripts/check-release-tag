@@ -9,8 +9,9 @@
 # a leading zero. Its
 # version must be the one packages/cli/package.json,
 # packages/worker/package.json, harness/pi/package.json,
-# harness/claude-code/.claude-plugin/plugin.json and
-# harness/codex/.codex-plugin/plugin.json set at the checked-out commit, and
+# harness/claude-code/.claude-plugin/plugin.json,
+# harness/codex/.codex-plugin/plugin.json and
+# harness/antigravity/plugin.json set at the checked-out commit, and
 # the version examples/cloudflare depends on @michaeldwan/rotta-worker at.
 # That commit must be on origin/main, where
 # scripts/release cuts releases, so a tag pushed from another branch publishes
@@ -41,7 +42,7 @@ if ! git -C "$root" merge-base --is-ancestor HEAD origin/main; then
   exit 1
 fi
 
-for file in packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json; do
+for file in packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/antigravity/plugin.json; do
   declared="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$root/$file")"
   if [[ "$declared" != "$version" ]]; then
     echo "check-release-tag: $tag is version $version, but $file sets $declared" >&2

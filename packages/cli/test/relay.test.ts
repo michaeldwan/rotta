@@ -3,9 +3,13 @@
 // server, given to the relay as its `fetch`. Every case runs in a scratch
 // home (home.ts), so the config file and sign-ins it reads and writes are its
 // own. tests/mcp/relay.test.ts runs it as a process against a real server.
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ListRootsRequestSchema,
+  ToolListChangedNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { listTools, promptList, RottaToolkit } from "@rotta/server";
 import { assert, describe, it } from "vitest";
 import { saveSignIn, storedSignIn } from "../src/credentials.ts";
@@ -580,5 +584,54 @@ describe("rotta mcp", () => {
     const request = fake.seen.at(-1)!;
     assert.strictEqual(request.headers.get("x-rotta-session"), "pi-session");
     assert.strictEqual(request.headers.get("x-rotta-model"), "anthropic/claude-x");
+  });
+
+  it("resolves the project from MCP roots when the client advertises roots and updates on roots/list_changed", async () => {
+    const s = await scratchHome();
+    const startup = await s.directory("startup");
+    const repoA = await s.directory("work", "alpha");
+    const repoB = await s.directory("work", "beta");
+    await s.writeConfig({
+      url,
+      paths: {
+        [repoA]: { project: "alpha" },
+        [repoB]: { project: "beta" },
+      },
+    });
+    await signIn(s, "good");
+    const fake = standIn();
+
+    const relay = await makeRelay({
+      harness: "antigravity",
+      cwd: startup,
+      env: s.env,
+      fetchFn: fake.fetchFn,
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await relay.connect(serverSide);
+
+    let currentRoots = [startup, repoA];
+    const client = new Client(
+      { name: "antigravity-client", version: "1.0.0" },
+      { capabilities: { roots: { listChanged: true } } },
+    );
+    client.setRequestHandler(ListRootsRequestSchema, async () => ({
+      roots: currentRoots.map((dir) => ({ uri: pathToFileURL(dir).href })),
+    }));
+    await client.connect(clientSide);
+
+    const call = async (name: string) => {
+      const result = (await client.callTool({ name, arguments: {} })) as {
+        content: Array<{ text: string }>;
+      };
+      return JSON.parse(result.content[0]!.text) as Record<string, string>;
+    };
+
+    assert.strictEqual((await call("list"))["project"], "alpha");
+
+    // When a new session opens in another workspace, ACP appends it to roots.
+    currentRoots = [startup, repoA, repoB];
+    await client.sendRootsListChanged();
+    assert.strictEqual((await call("list"))["project"], "beta");
   });
 });

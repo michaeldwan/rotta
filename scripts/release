@@ -7,8 +7,9 @@
 # highest release tag vYYYY.M.N, or 1 for its first. Suffixed tags, the
 # prereleases, don't count. It sets that version in packages/cli/package.json,
 # packages/worker/package.json, harness/pi/package.json,
-# harness/claude-code/.claude-plugin/plugin.json and
-# harness/codex/.codex-plugin/plugin.json, and as examples/cloudflare's
+# harness/claude-code/.claude-plugin/plugin.json,
+# harness/codex/.codex-plugin/plugin.json and
+# harness/antigravity/plugin.json, and as examples/cloudflare's
 # dependency on @michaeldwan/rotta-worker. It commits them, tags the commit
 # v<version> and pushes the commit and the tag to origin together. The tag
 # starts .github/workflows/release.yml, which tests the release, publishes its
@@ -45,7 +46,7 @@ done < <(git tag --list "v$year.$month.*")
 version="$year.$month.$((last + 1))"
 tag="v$version"
 
-files=(packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json)
+files=(packages/cli/package.json packages/worker/package.json harness/pi/package.json harness/claude-code/.claude-plugin/plugin.json harness/codex/.codex-plugin/plugin.json harness/antigravity/plugin.json)
 example=examples/cloudflare/package.json
 # Rewrites only each file's top-level "version" line, and the example's
 # dependency line, keeping their formatting.

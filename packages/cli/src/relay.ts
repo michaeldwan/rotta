@@ -37,6 +37,10 @@
 //   a provider prefix is recorded as `<provider>/<model>`). pi gives an MCP
 //   server none of them, so the pi extension sets them in the relay's
 //   environment when it registers it.
+// - antigravity: none in the MCP server's environment. Antigravity connects as
+//   `antigravity-client` (recorded as `antigravity`) and advertises MCP
+//   `roots`, which `resolve` in `makeRelay` reads for each session's directory.
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -47,6 +51,7 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
   McpError,
+  RootsListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
@@ -238,7 +243,45 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   // at all when the harness is given.
   const table =
     options.harness === undefined ? (options.processes ?? readProcessTable)() : undefined;
-  const resolve = () => identify({ cwd, env, harness: options.harness, processes: () => table });
+  // The client's MCP roots, as directories, when it advertises them. Read on
+  // `initialized` and on `notifications/roots/list_changed`; requests wait for
+  // the latest read.
+  let rootDirs: ReadonlyArray<string> = [];
+  let rootsRead: Promise<void> = Promise.resolve();
+  const identifyAt = (dir: string) =>
+    identify({ cwd: dir, env, harness: options.harness, processes: () => table });
+  /**
+   * Resolves for the session's directory: the newest root that resolves a
+   * project (ACP appends the session's directory after the process's startup
+   * directory), else the newest root, else the process's own directory.
+   */
+  const resolve = (): Identity => {
+    let newest: Identity | undefined;
+    for (const dir of [...rootDirs].reverse()) {
+      const candidate = identifyAt(dir);
+      if (candidate.project.value !== undefined) return candidate;
+      newest ??= candidate;
+    }
+    return newest ?? identifyAt(cwd);
+  };
+  const readRoots = () => {
+    rootsRead = within(
+      (async () => {
+        if (!server?.getClientCapabilities()?.roots) return;
+        const { roots } = await server.listRoots();
+        // fileURLToPath throws for a URI that isn't a local file.
+        rootDirs = roots.flatMap((root) => {
+          try {
+            return [fileURLToPath(root.uri)];
+          } catch {
+            return [];
+          }
+        });
+      })().catch(() => {}),
+      listTimeoutMs,
+      () => {},
+    );
+  };
 
   let bundledTools: ReadonlyArray<Record<string, unknown>> | undefined;
   const bundled = () => (bundledTools ??= listTools(RottaToolkit));
@@ -301,6 +344,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     params: Record<string, unknown>,
     fallback: () => unknown,
   ): Promise<Record<string, unknown>> => {
+    await rootsRead;
     const identity = resolve();
     const answer = await within(
       forward(identity, `${kind}/list`, params, { timeoutMs: listTimeoutMs }).catch(
@@ -454,6 +498,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     probe = undefined;
   };
 
+  server.oninitialized = readRoots;
+  server.setNotificationHandler(RootsListChangedNotificationSchema, readRoots);
+
   server.setRequestHandler(
     ListToolsRequestSchema,
     async (request) => (await list("tools", paramsOf(request.params), bundled)) as never,
@@ -465,6 +512,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   );
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    await rootsRead;
     const identity = resolve();
     const args = request.params.arguments ?? {};
     const named = args["project"];
@@ -486,6 +534,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   });
 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    await rootsRead;
     const identity = resolve();
     const forwarded = await forward(identity, "prompts/get", paramsOf(request.params), {
       meta: metaOf(request.params),

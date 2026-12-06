@@ -20,7 +20,8 @@ export const scratchHome = async () => {
   );
   const inherited = Object.entries(process.env).filter(
     (entry): entry is [string, string] =>
-      entry[1] !== undefined && !/^(ROTTA_|GIT_|CLAUDE|CODEX_|PI_|XDG_)/.test(entry[0]),
+      entry[1] !== undefined &&
+      !/^(ROTTA_|GIT_|CLAUDE|CODEX_|PI_|ANTIGRAVITY_|AGY_|GEMINI_|XDG_)/.test(entry[0]),
   );
   const env: Record<string, string> = {
     ...Object.fromEntries(inherited),

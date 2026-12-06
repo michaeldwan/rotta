@@ -10,13 +10,12 @@
 // `rotta` marketplace on GitHub, or from a checkout added as a local
 // marketplace. Codex installs a plugin by copying it into its cache, so the
 // plugin is added again on every run to pick up changes.
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
+  directoryDigest,
   type HarnessAdapter,
   type IntegrationSource,
   isPublishedRepositoryUrl,
@@ -26,6 +25,7 @@ import {
   plugin,
   type RelayCommand,
   runOrThrow,
+  sameEnv,
   type StepResult,
 } from "./adapter.ts";
 
@@ -56,15 +56,6 @@ const rottaServer = (context: AdapterContext): McpServer | undefined =>
   jsonListing<McpServer>(context, "codex", ["mcp", "list", "--json"], "name").find(
     (entry) => entry.name === server,
   );
-
-const sameEnv = (
-  a: Readonly<Record<string, string>> | null | undefined,
-  b: Readonly<Record<string, string>>,
-): boolean => {
-  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
-  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
-  return JSON.stringify(left) === JSON.stringify(right);
-};
 
 /** Whether the listed server, enabled, runs the relay as `relay` says. */
 const runsRelay = (entry: McpServer, relay: RelayCommand): boolean =>
@@ -182,32 +173,7 @@ const codexHome = (env: NodeJS.ProcessEnv): string | undefined => {
 export const installedDigest = (env: NodeJS.ProcessEnv): string => {
   const home = codexHome(env);
   if (home === undefined) return "";
-  const root = join(home, "plugins", "cache", marketplace, "rotta");
-  const hash = createHash("sha256");
-  let files = 0;
-  const walk = (dir: string, relative: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const path = join(dir, entry.name);
-      const at = `${relative}/${entry.name}`;
-      if (entry.isDirectory()) {
-        hash.update(`d ${at}\n`);
-        walk(path, at);
-      } else if (entry.isFile()) {
-        files++;
-        hash.update(`f ${at} ${statSync(path).mode.toString(8)}\n`);
-        hash.update(readFileSync(path));
-        hash.update("\n");
-      }
-    }
-  };
-  walk(root, "");
-  return files === 0 ? "" : hash.digest("hex");
+  return directoryDigest(join(home, "plugins", "cache", marketplace, "rotta"));
 };
 
 const restart = "start a new Codex thread to load it";
