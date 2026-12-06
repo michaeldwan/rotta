@@ -348,8 +348,8 @@ export const validateRestoreSnapshot = (snapshot: Snapshot, current: Snapshot) =
  * it, `replace` is the state (`snapshotState`) of the rows to replace, and the
  * load is refused when the database's rows aren't in that state (`changed`):
  * a write since that state was read isn't lost. No write lands between the
- * check and the replace. On node:sqlite the transaction takes
- * the write lock when it begins. A Durable Object's client
+ * check and the replace. On the CLI's clients (node:sqlite, bun:sqlite) the
+ * transaction takes the write lock when it begins. A Durable Object's client
  * (`@effect/sql-sqlite-do`) has one connection, which the transaction holds
  * until it has committed: a statement from another request on that client
  * waits for it.

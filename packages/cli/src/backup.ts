@@ -1,10 +1,11 @@
 // Backups of one project's database: a directory of self-contained snapshots
 // named `things-<UTC time>-<reason>.db`.
 import { Data, Effect, Result } from "effect";
+import { SqlClient } from "effect/sql/SqlClient";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describeCause } from "./describeCause.ts";
+import { layerSqlite } from "./sqlite.ts";
 
 /**
  * Why a backup was taken: `manual` by `rotta push` for the rows it sends,
@@ -35,10 +36,7 @@ export class BackupError extends Data.TaggedError("BackupError")<{
 }> {}
 
 const failure = (message: string) => (cause: unknown) =>
-  new BackupError({
-    message: `${message}: ${cause instanceof Error ? cause.message : String(cause)}`,
-    cause,
-  });
+  new BackupError({ message: `${message}: ${describeCause(cause)}`, cause });
 
 const truncateToSecond = (time: number) => Math.floor(time / 1000) * 1000;
 
@@ -161,21 +159,17 @@ export const create = (
 ): Effect.Effect<BackupFile, BackupError> =>
   Effect.gen(function* () {
     const wrap = failure(`backup: create in ${backups}`);
-    const source = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          if (!existsSync(database)) throw new Error(`no database at ${database}`);
-          return new DatabaseSync(database, { timeout: 5000 });
-        },
-        catch: wrap,
-      }),
-      (source) => Effect.sync(() => source.close()),
+    // Opening would create a missing file.
+    if (!existsSync(database)) return yield* wrap(new Error(`no database at ${database}`));
+    const { path, time } = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      return yield* writeStamped(backups, reason, now, (path) => sql`VACUUM INTO ${path}`);
+    }).pipe(
+      Effect.provide(layerSqlite(database, { busyTimeout: 5000 })),
+      Effect.mapError((cause) => (cause instanceof BackupError ? cause : wrap(cause))),
     );
-    const { path, time } = yield* writeStamped(backups, reason, now, (path) =>
-      Effect.try({ try: () => source.prepare("VACUUM INTO ?").run(path), catch: (cause) => cause }),
-    ).pipe(Effect.mapError((cause) => (cause instanceof BackupError ? cause : wrap(cause))));
     return { path, reason, created_at: formatTime(time), size: statSync(path).size };
-  }).pipe(Effect.scoped);
+  });
 
 /**
  * Applies retention and returns what it deleted, oldest first. It keeps every

@@ -1,9 +1,9 @@
-import { SqliteClient } from "@effect/sql-sqlite-node";
 import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@rotta/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
 import * as Backup from "./backup.ts";
+import { layerSqlite } from "./sqlite.ts";
 
 /**
  * The oldest SQLite the schema, views and core queries work on: the JSON
@@ -32,12 +32,11 @@ const olderThan = (found: string, minimum: string) => {
 };
 
 /**
- * A node:sqlite client on `filename`. Its own WAL switch is off: `layerClient`
- * sets WAL and checks it took. A file that can't be opened is a defect, as it
- * was before the client typed it as a `SqlError`.
+ * The CLI's client on `filename` (`layerSqlite`). A file that can't be opened
+ * is a defect, as it was before the client typed it as a `SqlError`.
  */
-export const layerSqlite = (filename: string, readonly = false, busyTimeout?: number) =>
-  Layer.orDie(SqliteClient.layer({ filename, readonly, disableWAL: true, busyTimeout }));
+const layerOpen = (filename: string, readonly = false) =>
+  Layer.orDie(layerSqlite(filename, { readonly }));
 
 /**
  * A read-only client on a database file as it is: nothing is migrated or set,
@@ -47,7 +46,7 @@ export const layerSqlite = (filename: string, readonly = false, busyTimeout?: nu
  * database is once a command has opened it (`layerClient`),
  * SQLite makes `-wal` and `-shm` files to read it and leaves them.
  */
-export const layerReadOnlyDatabase = (filename: string) => layerSqlite(filename, true);
+export const layerReadOnlyDatabase = (filename: string) => layerOpen(filename, true);
 
 /**
  * A client on `filename` with the settings the schema relies on: foreign keys
@@ -86,7 +85,7 @@ const layerClient = (filename: string, minimum = minimumSqliteVersion) =>
       // Replaces the busy timeout the client sets when it opens.
       yield* sql`PRAGMA busy_timeout = 5000`;
     }),
-  ).pipe(Layer.provideMerge(layerSqlite(filename)));
+  ).pipe(Layer.provideMerge(layerOpen(filename)));
 
 /**
  * One project's database file, opened with `layerClient`'s settings and

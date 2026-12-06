@@ -26,11 +26,10 @@
 //   (src/environment.ts).
 // - src/bundledSkills.ts gets the checkout's skills, which `rotta setup
 //   generic` installs.
-// - @effect/sql-sqlite-node opens each database with extension loading
-//   allowed, then turns it off. On macOS, Bun's node:sqlite runs on the
-//   system's SQLite, which is built without extension loading and refuses
-//   that option. The CLI loads no extensions, so the build opens databases
-//   without it.
+// - src/sqlite.ts becomes src/sqliteBun.ts, so the binary opens its
+//   databases with @effect/sql-sqlite-bun on bun:sqlite. The build fails if
+//   anything still imports @effect/sql-sqlite-node, which on Bun would run on
+//   its node:sqlite compatibility layer.
 //
 // A compiled Bun binary otherwise loads .env and bunfig.toml from the
 // directory it runs in, setting variables and running bunfig's preload
@@ -73,18 +72,10 @@ const changes = (): ReadonlyArray<Change> => [
     join(source, "bundledSkills.ts"),
     `export const bundledSkills = () => ${JSON.stringify(readSkills(join(root, ...skillsPath)))};\n`,
   ),
-  {
-    name: "@effect/sql-sqlite-node's SqliteClient.js",
-    filter: /[\\/]@effect[\\/]sql-sqlite-node[\\/]dist[\\/]SqliteClient\.js$/,
-    contents: (path) => {
-      const text = readFileSync(path, "utf8");
-      const option = "allowExtension: true";
-      if (text.split(option).length !== 2) {
-        throw new Error(`${path} doesn't open databases with \`${option}\` once`);
-      }
-      return text.replace(option, "allowExtension: false");
-    },
-  },
+  replaceModule(
+    join(source, "sqlite.ts"),
+    `export * from ${JSON.stringify(join(source, "sqliteBun.ts"))};\n`,
+  ),
 ];
 
 /**
@@ -133,6 +124,7 @@ const build = async (
   const binaries: Array<string> = [];
   for (const platform of targets) {
     const changed = new Set<string>();
+    const nodeClientImporters = new Set<string>();
     const outfile = join(out, binaryName(platform));
     const result = await Bun.build({
       entrypoints: [join(source, "main.ts")],
@@ -146,6 +138,10 @@ const build = async (
         {
           name: "rotta-cli-changes",
           setup(builder) {
+            builder.onResolve({ filter: /^@effect\/sql-sqlite-node(\/|$)/ }, ({ importer }) => {
+              nodeClientImporters.add(importer);
+              return undefined;
+            });
             for (const change of modules) {
               builder.onLoad({ filter: change.filter }, ({ path }) => {
                 changed.add(change.name);
@@ -163,6 +159,11 @@ const build = async (
     if (!result.success) {
       throw new Error(
         `building ${binaryName(platform)} failed:\n${result.logs.map(String).join("\n")}`,
+      );
+    }
+    if (nodeClientImporters.size > 0) {
+      throw new Error(
+        `building ${binaryName(platform)}: ${[...nodeClientImporters].join(", ")} import @effect/sql-sqlite-node; the binary opens databases through src/sqlite.ts, which it builds as src/sqliteBun.ts`,
       );
     }
     // A module that moved would go into the binary unchanged.

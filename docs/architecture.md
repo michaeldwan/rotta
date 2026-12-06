@@ -49,8 +49,10 @@ graph LR
 
 `core` and `server` import no `node:` modules and nothing Cloudflare-specific.
 They run on any SQLite `SqlClient` -- the Worker gives them Durable Object
-SQLite through `@effect/sql-sqlite-do`, and the CLI and the core's own tests
-give them `node:sqlite` through `@effect/sql-sqlite-node`. A host provides
+SQLite through `@effect/sql-sqlite-do`, the CLI's binary gives them
+`bun:sqlite` through `@effect/sql-sqlite-bun`, and the CLI run under Node and
+the core's own tests give them `node:sqlite` through
+`@effect/sql-sqlite-node`. A host provides
 what the core needs as services: `SqlClient`, `IdCounter`
 (`packages/core/src/IdCounter.ts`), `Caller` (who is making the request,
 `Caller.ts`), and optionally a `SummaryGenerator` and a `CommitListener`.
@@ -553,8 +555,10 @@ for `/_/me`, `/_/export` and `/_/import`.
 copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
-A local store is a directory of SQLite files, opened with `node:sqlite`
-(Node's, or Bun's in the binary): `directory.db`, `projects/<project>.db`
+A local store is a directory of SQLite files, opened through
+`packages/cli/src/sqlite.ts`: `@effect/sql-sqlite-node` under Node, and
+`@effect/sql-sqlite-bun` in the binary. On macOS, Bun's SQLite is the
+system's. A store holds `directory.db`, `projects/<project>.db`
 with each `/` in the name written as `+`, and backups under `backups/`.
 Without `--dir`, the store is the checkout's `storage/dev`
 (`packages/cli/src/environment.ts`); the binary has no default and refuses.
@@ -716,8 +720,9 @@ with macOS's `codesign`. The build changes three modules as it bundles them:
 - `src/packed.ts` gets the CLI package's version, which `rotta --version`
   prints and which makes `--dir` required.
 - `src/bundledSkills.ts` gets the skills `rotta setup generic` installs.
-- `@effect/sql-sqlite-node` opens databases without `allowExtension`, which
-  the macOS system SQLite under Bun's `node:sqlite` refuses.
+- `src/sqlite.ts` becomes `src/sqliteBun.ts`, which opens databases with
+  `@effect/sql-sqlite-bun`. The build fails if anything else imports
+  `@effect/sql-sqlite-node`.
 
 The binaries don't load `.env` or `bunfig.toml` from the directory they run
 in, since the relay runs in every project a harness opens. The x64 binaries

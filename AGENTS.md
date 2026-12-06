@@ -235,7 +235,8 @@ loads the rotta extension from the scratch home and reaches the dev server.
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
-  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. `rotta
+  they use. It opens SQLite through `src/sqlite.ts`: `@effect/sql-sqlite-node`
+  under Node, and `@effect/sql-sqlite-bun` in the compiled binary. `rotta
   identify` (`src/identify.ts`) resolves a directory's server URL, project,
   host, harness and hooks from the environment, git, the process table and
   the config file (`src/config.ts`), which `rotta config set` and `unset`
