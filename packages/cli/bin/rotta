@@ -5,9 +5,11 @@
 #
 # npm links its bin directory's `rotta` to this script, and pnpm's bin shim
 # runs it by a path through node_modules symlinks, so it first finds its own
-# package's directory. The binary's package is in that directory's
-# node_modules, as in npm's global layout, or beside it, as in npm's local
-# layout and pnpm's.
+# package's directory. It looks for the binary's package where Node would
+# resolve it from there: in that directory's node_modules, as in npm's global
+# layout, then in each node_modules above it, the nearest first. That finds
+# it beside the package, as in npm's local layout and pnpm's, and where npm
+# hoists it above a rotta nested under another package.
 set -eu
 
 releases=https://github.com/michaeldwan/rotta/releases
@@ -48,11 +50,18 @@ done
 package=$(cd "$(dirname "$self")/.." && pwd -P)
 
 for platform in $platforms; do
-  for modules in "$package/node_modules" "$package/.."; do
+  dir=$package
+  while :; do
+    case $dir in
+      */node_modules) modules=$dir ;;
+      *) modules=$dir/node_modules ;;
+    esac
     binary=$modules/@michaeldwan/rotta-$platform/bin/rotta
     if [ -x "$binary" ]; then
       exec "$binary" "$@"
     fi
+    [ "$dir" != / ] || break
+    dir=$(dirname "$dir")
   done
 done
 

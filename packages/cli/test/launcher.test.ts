@@ -65,10 +65,23 @@ describe.runIf(host)("the rotta package's bin", () => {
     assert.strictEqual(result.stdout, `${host}\nx\n`);
   });
 
+  it("runs the binary npm hoisted above a rotta nested under another package", async () => {
+    const project = await tempDir("rotta-nested-");
+    const modules = join(project, "node_modules");
+    // The project's own rotta, an earlier one with no platform package.
+    await installLauncher(join(modules, "rotta"));
+    const nested = join(modules, "tool", "node_modules", "rotta");
+    await installLauncher(nested);
+    await installPlatform(modules, host!);
+    const result = await runProgram(join(nested, "bin", "rotta"), ["y"], { env });
+    assert.strictEqual(result.code, 3, result.stderr);
+    assert.strictEqual(result.stdout, `${host}\ny\n`);
+  });
+
   it.runIf(host === "darwin-arm64")(
     "runs the darwin-x64 binary on Apple silicon when that's the one installed",
     async () => {
-      const modules = await tempDir("rotta-x64-");
+      const modules = join(await tempDir("rotta-x64-"), "node_modules");
       await installLauncher(join(modules, "rotta"));
       await installPlatform(modules, "darwin-x64");
       const result = await runProgram(join(modules, "rotta", "bin", "rotta"), [], { env });
@@ -78,7 +91,7 @@ describe.runIf(host)("the rotta package's bin", () => {
   );
 
   it("names the other ways to install rotta when no binary is installed", async () => {
-    const modules = await tempDir("rotta-missing-");
+    const modules = join(await tempDir("rotta-missing-"), "node_modules");
     await installLauncher(join(modules, "rotta"));
     // Another platform's binary doesn't count.
     await installPlatform(modules, host === "linux-arm64" ? "linux-x64" : "linux-arm64");
