@@ -36,10 +36,11 @@ and links `~/.local/bin/rotta` to it. When `~/.local/bin` isn't on your
 `PATH`, it says so and prints the line to add to your shell's profile. It
 doesn't run setup. Two variables change what it downloads:
 
-- `ROTTA_VERSION` installs that release instead of the latest:
+- `ROTTA_VERSION` installs that release, such as `2026.12.3`, instead of the
+  latest:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | ROTTA_VERSION=2026.12.2 sh
+  curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | ROTTA_VERSION=<version> sh
   ```
 
 - `ROTTA_RELEASES_URL` downloads from a mirror instead of
@@ -437,7 +438,9 @@ Problems that keep the relay from starting show up in the agent instead:
 How you update the CLI depends on how you installed it:
 
 - **The install script:** run it again. It replaces the binary agents run,
-  so new sessions run the new one, with no setup.
+  so new sessions run the new one, with no setup. When agents still run a
+  CLI an earlier setup recorded, such as one on Node, it says to run
+  `rotta setup`.
 - **npm, pnpm, mise or a download:** upgrade it the same way, such as with
   `npm install -g rotta@latest`, then run `rotta setup`. Setup copies the new
   binary over the one agents run. Until then, they keep running the old one.

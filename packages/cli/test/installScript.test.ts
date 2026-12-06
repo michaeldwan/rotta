@@ -1,7 +1,7 @@
-// install.sh, run with sh in a scratch home with only /usr/bin and /bin on
-// PATH, against releases served from a local HTTP server through
-// ROTTA_RELEASES_URL. Each release holds a stand-in binary for every platform,
-// which prints the release's version, and their SHA256SUMS.
+// install.sh, piped to sh as its usage line shows, in a scratch home with
+// only /usr/bin and /bin on PATH, against releases served from a local HTTP
+// server through ROTTA_RELEASES_URL. Each release holds a stand-in binary for
+// every platform, which prints the release's version, and their SHA256SUMS.
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
 import { binaryName, platforms } from "../../../scripts/platforms.ts";
+import { installedBinary } from "../src/setup.ts";
 import { scratchHome } from "./home.ts";
 import { onCleanup, runProgram, tempDir } from "./processes.ts";
 
@@ -67,10 +68,12 @@ const setUp = async () => {
   const releases = await tempDir("rotta-releases-");
   const url = await serve(releases);
   const data = join(s.home, "data");
-  const target = join(data, "rotta", "bin", "rotta");
+  // Where `rotta setup` puts and records the binary.
+  const target = installedBinary({ ...s.env, XDG_DATA_HOME: data });
+  assert.strictEqual(target, join(data, "rotta", "bin", "rotta"));
   const link = join(s.home, ".local", "bin", "rotta");
   const install = (env: Record<string, string> = {}) =>
-    runProgram("/bin/sh", [script], {
+    runProgram("/bin/sh", ["-c", 'cat "$0" | /bin/sh', script], {
       cwd: s.home,
       env: {
         ...s.env,
@@ -93,9 +96,37 @@ describe("install.sh", () => {
     assert.strictEqual(result.code, 0, result.stderr);
     assert.strictEqual(await readlink(link), target);
     assert.strictEqual(await installed(), "rotta 2026.12.1\n");
-    assert.include(result.stdout, "rotta setup --url <server>");
-    // /usr/bin:/bin doesn't hold ~/.local/bin.
+    // /usr/bin:/bin doesn't hold ~/.local/bin, so setup is named by its path.
     assert.include(result.stderr, "isn't on your PATH");
+    assert.include(result.stdout, `${target} setup --url <server>`);
+  });
+
+  it("says whether setup needs running again, from the relay setup recorded", async () => {
+    const { s, releases, target, install } = await setUp();
+    await release(releases, "2026.12.1", { latest: true });
+    const bin = join(s.home, ".local", "bin");
+    const env = { PATH: `${bin}:/usr/bin:/bin` };
+    const relay = join(s.env["XDG_CONFIG_HOME"]!, "rotta", "relay");
+    await mkdir(join(relay, ".."), { recursive: true });
+    // An earlier setup's record, of the Node and script it ran on.
+    await writeFile(relay, "node=/usr/local/bin/node\ncli=/somewhere/dist/main.js\n");
+    const earlier = await install(env);
+    assert.strictEqual(earlier.code, 0, earlier.stderr);
+    assert.include(earlier.stdout, "Switch them to this one:\n\n  rotta setup\n");
+    await writeFile(relay, `command=${target}\n`);
+    const recorded = await install(env);
+    assert.include(recorded.stdout, "so they run this binary now");
+    assert.notInclude(recorded.stdout, "rotta setup\n");
+  });
+
+  it("refuses a directory where the binary goes", async () => {
+    const { releases, target, install } = await setUp();
+    await release(releases, "2026.12.1", { latest: true });
+    await mkdir(target, { recursive: true });
+    const result = await install();
+    assert.strictEqual(result.code, 1);
+    assert.include(result.stderr, `${target} is a directory`);
+    assert.deepStrictEqual(await readdir(target), []);
   });
 
   it("installs a pinned release over the installed binary in place", async () => {
@@ -161,6 +192,15 @@ describe("install.sh", () => {
     assert.strictEqual(await readlink(link), target);
     assert.include(relinked.stdout, `replacing its link to ${elsewhere}`);
 
+    // A link to a directory is replaced, not followed.
+    const directory = await s.directory("directory");
+    await rm(link);
+    await symlink(directory, link);
+    const fromDirectory = await install();
+    assert.strictEqual(fromDirectory.code, 0, fromDirectory.stderr);
+    assert.strictEqual(await readlink(link), target);
+    assert.deepStrictEqual(await readdir(directory), []);
+
     await rm(link);
     await writeFile(link, "a file of the user's\n");
     const kept = await install();
@@ -174,9 +214,8 @@ describe("install.sh", () => {
     await release(releases, "2026.12.1", { latest: true });
     const result = await install({ XDG_DATA_HOME: "relative" });
     assert.strictEqual(result.code, 0, result.stderr);
-    assert.strictEqual(
-      await readlink(link),
-      join(s.home, ".local", "share", "rotta", "bin", "rotta"),
-    );
+    const fixed = join(s.home, ".local", "share", "rotta", "bin", "rotta");
+    assert.strictEqual(installedBinary({ ...s.env, XDG_DATA_HOME: "relative" }), fixed);
+    assert.strictEqual(await readlink(link), fixed);
   });
 });

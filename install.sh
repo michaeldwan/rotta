@@ -10,7 +10,8 @@
 # It doesn't run setup.
 #
 # Running it again installs the release over the binary in place. Agents
-# connected by `rotta setup` run the new one from then on, with no setup.
+# that `rotta setup` connected to that path run the new one from then on,
+# with no setup.
 #
 # Environment:
 #
@@ -81,6 +82,7 @@ dir=$data/rotta/bin
 target=$dir/rotta
 bin=$HOME/.local/bin
 link=$bin/rotta
+[ ! -d "$target" ] || fail "$target is a directory, where the rotta binary goes. Remove it and run this again."
 
 # Downloads go beside the binary, so the finished one is renamed into place:
 # a relay still running the old binary keeps it.
@@ -111,7 +113,8 @@ if [ "$current" != "$target" ]; then
   if [ -e "$link" ] && [ ! -L "$link" ]; then
     echo "Note: $link exists and isn't a link, so it's left as it is. Remove it and run this again to link it to $target." >&2
   else
-    ln -sf "$target" "$link"
+    # -n replaces a link to a directory rather than linking inside it.
+    ln -sfn "$target" "$link"
     if [ -n "$current" ]; then
       echo "Linked $link to it, replacing its link to $current"
     else
@@ -120,10 +123,14 @@ if [ "$current" != "$target" ]; then
   fi
 fi
 
+# How to run the installed binary by name, else by its path.
+rotta=$target
 case :$PATH: in
   *:"$bin":* | *:"$bin/":*)
     found=$(command -v rotta || true)
-    if [ "$found" != "$link" ] && [ "$(readlink "$found" 2>/dev/null || true)" != "$target" ]; then
+    if [ "$found" = "$link" ] || [ "$(readlink "$found" 2>/dev/null || true)" = "$target" ]; then
+      rotta=rotta
+    else
       echo "Note: $found comes before $link on your PATH, so \`rotta\` runs it." >&2
     fi
     ;;
@@ -133,11 +140,27 @@ case :$PATH: in
     ;;
 esac
 
-cat <<EOF
+# The relay file `rotta setup` writes beside its config file (config.ts).
+case ${XDG_CONFIG_HOME:-} in
+  /*) relay=$XDG_CONFIG_HOME/rotta/relay ;;
+  *) relay=$HOME/.config/rotta/relay ;;
+esac
+if [ -f "$relay" ] && grep -qxF "command=$target" "$relay"; then
+  echo
+  echo "rotta setup connected your agents to $target, so they run this binary now."
+elif [ -f "$relay" ]; then
+  # An earlier setup recorded another command, such as an earlier CLI's Node and script.
+  cat <<EOF
+
+Your agents still run the CLI an earlier rotta setup recorded. Switch them to this one:
+
+  $rotta setup
+EOF
+else
+  cat <<EOF
 
 Next, connect your agents to your rotta server:
 
-  rotta setup --url <server>
-
-If you've run it before, there's nothing more to do: your agents run the new binary.
+  $rotta setup --url <server>
 EOF
+fi
