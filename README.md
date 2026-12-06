@@ -162,8 +162,9 @@ rotta runs on your own Cloudflare account for free. Setup is two steps: deploy
 the Worker from `@michaeldwan/rotta-worker`, and connect your agents. Neither
 needs a clone of this repo.
 
-You need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io), git, a
-Cloudflare account, and one of Claude Code, pi, or Codex.
+To deploy, you need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io),
+git and a Cloudflare account. To connect, you need one of Claude Code, pi, or
+Codex on macOS or Linux. The `rotta` CLI that connects them doesn't need Node.
 
 <details>
 <summary><strong>Fastest path: paste this into your agent</strong></summary>
@@ -224,9 +225,15 @@ Install the `rotta` CLI and run setup once on each machine, with your
 server's hostname:
 
 ```sh
-npm install -g rotta
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
 rotta setup --url https://rotta.example.com
 ```
+
+The CLI is a single binary. The install script downloads it from the latest
+GitHub release, checks its checksum, and links `~/.local/bin/rotta` to it. You
+can also install it with `npm install -g rotta`,
+`mise use -g github:michaeldwan/rotta`, or a download from the
+[latest release](https://github.com/michaeldwan/rotta/releases/latest).
 
 Setup saves the server's URL, signs you in through Cloudflare Access in your
 browser with an email your Access policy allows, and connects each of Claude
@@ -236,8 +243,9 @@ directory, reaches your server.
 Start your agent in a repo and run `/rotta:plan` (`$rotta:plan` in Codex,
 `/rotta-plan` in pi). A repo's project is named after its `origin` unless you
 pick another name, and the agent creates the project with `create_project`
-when you ask it to. See [Connect agents](docs/connect-agents.md) for choosing
-projects, the config file, hooks, checking the connection, and updates.
+when you ask it to. See [Connect agents](docs/connect-agents.md) for each way
+to install the CLI, choosing projects, the config file, hooks, checking the
+connection, and updates.
 
 ## Docs
 

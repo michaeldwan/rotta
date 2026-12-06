@@ -1,0 +1,13 @@
+{
+  "name": "@rotta/scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsrs --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/node": "^26.6.3",
+    "tsrs": "catalog:"
+  }
+}

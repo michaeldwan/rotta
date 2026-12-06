@@ -18,7 +18,7 @@ const devProject = fileURLToPath(
 declare module "vitest" {
   interface ProvidedContext {
     workerBuild: string;
-    /** The packed CLI's bin, installed outside the workspace, when testing the example. */
+    /** The packed CLI's bin, installed outside the workspace with its binary, when testing the example. */
     installedCli: string;
   }
 }
@@ -44,7 +44,7 @@ export default async function buildFixture(project: TestProject) {
       const tarballs = await packedTarballs();
       const [, cli] = await Promise.all([
         installExample(dir, env, tarballs.worker),
-        installCli(cliDir, env, tarballs.cli),
+        installCli(cliDir, env, tarballs),
       ]);
       project.provide("installedCli", cli);
     } else {

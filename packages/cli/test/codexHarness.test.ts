@@ -174,7 +174,6 @@ const context = (
 ): AdapterContext => ({
   env: codex ? { CODEX_HOME: codex.codexHome } : {},
   source,
-  paths: { node: relay.command, cli: relay.args[0]! },
   relay: (harness) => {
     assert.strictEqual(harness, "codex");
     return relay;
@@ -362,11 +361,11 @@ describe("the codex adapter", () => {
     assert.deepStrictEqual(installedDigest({}), "");
   });
 
-  it("runs from rotta setup against a codex on PATH, registering XDG_CONFIG_HOME", async () => {
+  /** A fake codex on PATH in a scratch home: records its arguments, lists nothing, and succeeds. */
+  const codexOnPath = async () => {
     const s = await scratchHome();
     const bin = await s.directory("bin");
     const log = join(s.home, "codex-calls");
-    // A fake codex: records its arguments, lists nothing, and succeeds.
     await writeFile(
       join(bin, "codex"),
       `#!/bin/sh
@@ -380,18 +379,24 @@ exit 0
 `,
     );
     await chmod(join(bin, "codex"), 0o755);
+    const env = { ...s.env, PATH: `${bin}:/usr/bin:/bin`, CODEX_HOME: join(s.home, ".codex") };
+    return { s, env, calls: async () => (await readFile(log, "utf8")).trim().split("\n") };
+  };
+
+  it("runs from rotta setup against a codex on PATH, registering XDG_CONFIG_HOME", async () => {
+    const { s, env, calls } = await codexOnPath();
     const report = await runSetup({
-      env: { ...s.env, PATH: `${bin}:/usr/bin:/bin`, CODEX_HOME: join(s.home, ".codex") },
+      env,
       cwd: s.home,
       url: "http://127.0.0.1:8787",
-      paths: { node: process.execPath, cli: main },
+      cli: { kind: "script", runtime: process.execPath, script: main },
       adapters: [codexAdapter],
       log: () => {},
     });
     assert.strictEqual(report.ok, true);
     assert.strictEqual(report.harnesses[0]?.steps?.["register"]?.status, "changed");
     assert.strictEqual(report.harnesses[0]?.steps?.["skills"]?.status, "changed");
-    assert.deepStrictEqual((await readFile(log, "utf8")).trim().split("\n"), [
+    assert.deepStrictEqual(await calls(), [
       "mcp list --json",
       `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${process.execPath} ${main} mcp --harness codex`,
       "plugin marketplace list --json",
@@ -399,5 +404,26 @@ exit 0
       "plugin list --json",
       "plugin add rotta@rotta",
     ]);
+  });
+
+  it("registers the binary setup copied into place, with no arguments before mcp", async () => {
+    const { s, env, calls } = await codexOnPath();
+    const binary = join(await s.directory("downloads"), "rotta-linux-x64");
+    await writeFile(binary, "a binary");
+    const report = await runSetup({
+      env,
+      cwd: s.home,
+      url: "http://127.0.0.1:8787",
+      cli: { kind: "binary", path: binary },
+      adapters: [codexAdapter],
+      log: () => {},
+    });
+    assert.strictEqual(report.ok, true);
+    const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
+    assert.strictEqual(report.relay?.command, fixed);
+    assert.include(
+      await calls(),
+      `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${fixed} mcp --harness codex`,
+    );
   });
 });

@@ -6,12 +6,11 @@
  * session's directory. The relay finds the session's server, project and
  * sign-in itself, from the rotta config file `rotta setup` wrote, so a session
  * in any directory gets the tools, and a call it can't place says what's
- * missing and how to fix it. The command is the absolute Node and CLI paths
- * `rotta setup` recorded as the config file's `relay`, since the CLI may not
- * be on pi's PATH. When the recorded Node is gone, as after an upgrade, it
- * runs the CLI on the Node running pi, or when pi isn't running on Node, the
- * `node` on PATH. Without a CLI, the extension registers
- * no server and says once to run `rotta setup`.
+ * missing and how to fix it. The command is the one `rotta setup` recorded
+ * as the config file's `relay`, an absolute path since the CLI may not be on
+ * pi's PATH, with its arguments, then `mcp --harness pi`. Without one it can
+ * run, the extension registers no server and says once what's wrong, to run
+ * `rotta setup`, and how to install the CLI.
  *
  * pi gives a stdio server its own environment, which holds no session or
  * model, so the extension adds them: `PI_SESSION_ID`, pi's session id, and
@@ -36,9 +35,9 @@
  * nothing.
  */
 
-import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ExtensionAPI,
@@ -71,97 +70,115 @@ export function configFile(env: NodeJS.ProcessEnv = process.env): string {
   return join(base, "rotta", "config.json");
 }
 
-/** Whether this process is Node, rather than Bun or a binary built with it. */
-const runsOnNode = (): boolean =>
-  process.versions.bun === undefined && /^node(\.exe)?$/.test(basename(process.execPath));
-
-/** The first executable `node` on `PATH`, or undefined. */
-const nodeOnPath = (env: NodeJS.ProcessEnv): string | undefined => {
-  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
-    const candidate = join(dir, "node");
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Not here.
-    }
-  }
-  return undefined;
-};
-
-/** The Node and CLI paths that start the relay. */
-export interface RelayPaths {
-  readonly node: string;
-  readonly cli: string;
+/** The command that starts the relay, as `rotta setup` recorded it, before `mcp --harness pi`. */
+export interface RelayRecord {
+  readonly command: string;
+  readonly args?: ReadonlyArray<string>;
 }
 
-const runSetup = "Run `rotta setup` (install the CLI first with `npm install -g rotta`)";
+/** The ways to install the CLI, as the rotta package's launcher names them (packages/cli/bin/rotta). */
+const install =
+  "`curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh`, " +
+  "`npm install -g rotta`, `mise use -g github:michaeldwan/rotta`, " +
+  "or a download from https://github.com/michaeldwan/rotta/releases/latest";
 
-/**
- * The Node and CLI paths in the plain `relay` file setup writes beside the
- * config file, as `node=<path>` and `cli=<path>` lines, or undefined.
- */
-function relayFilePaths(
-  file: string,
-): { node?: string | undefined; cli?: string | undefined } | undefined {
-  let text: string;
+const runSetup =
+  "Run `rotta setup` in a terminal, then start a new session or run /reload. " +
+  `Install or upgrade the rotta CLI first if needed: ${install}.`;
+
+function isExecutableFile(path: string): boolean {
   try {
-    text = readFileSync(join(dirname(file), "relay"), "utf8");
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
   } catch {
-    return undefined;
+    return false;
   }
-  const value = (key: string) =>
-    text
-      .split("\n")
-      .find((line) => line.startsWith(`${key}=`))
-      ?.slice(key.length + 1);
-  return { node: value("node"), cli: value("cli") };
 }
 
 /**
- * The relay's command as `rotta setup` recorded it in the config file's
- * `relay`, or why there's none to run: no config file, no record, or a
- * recorded path that's gone, as after Node is upgraded. When the config file
- * isn't valid JSON, the same paths come from the `relay` file setup writes
- * beside it, so the relay still starts and reports the invalid file itself.
+ * The record in the plain `relay` file setup writes beside the config file,
+ * as a `command=<path>` line and one `arg=<value>` line per argument, or
+ * undefined when there's no file or it names no command.
  */
-export function relayPaths(
-  env: NodeJS.ProcessEnv = process.env,
-  onNode: boolean = runsOnNode(),
-): RelayPaths | { readonly problem: string } {
-  const file = configFile(env);
+function relayFileRecord(file: string): RelayRecord | undefined {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
   } catch {
-    return { problem: `rotta isn't set up on this machine: ${file} doesn't exist. ${runSetup}` };
+    return undefined;
   }
+  const lines = text.split("\n");
+  const command = lines.find((line) => line.startsWith("command="))?.slice("command=".length);
+  if (!command) return undefined;
+  const args = lines
+    .filter((line) => line.startsWith("arg="))
+    .map((line) => line.slice("arg=".length));
+  return { command, args };
+}
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/**
+ * The relay's command as `rotta setup` recorded it in the config file's
+ * `relay`, or what's wrong and how to fix it: no config file, no record, the
+ * `{node, cli}` record an older rotta's setup wrote, or a recorded command,
+ * or an argument naming a file (a checkout's script run under Node), that's
+ * gone. When the config file isn't valid JSON, the same command comes from
+ * the `relay` file setup writes beside it, so the relay still starts and
+ * reports the invalid file itself.
+ */
+export function recordedRelay(
+  env: NodeJS.ProcessEnv = process.env,
+): RelayRecord | { readonly problem: string } {
+  const config = configFile(env);
+  let text: string;
+  try {
+    text = readFileSync(config, "utf8");
+  } catch {
+    return { problem: `rotta isn't set up on this machine: ${config} doesn't exist. ${runSetup}` };
+  }
+  // The file the record comes from.
+  let file = config;
   let relay: unknown;
   try {
     relay = (JSON.parse(text) as { relay?: unknown } | null)?.relay;
   } catch {
-    relay = relayFilePaths(file);
+    file = join(dirname(config), "relay");
+    relay = relayFileRecord(file);
     if (relay === undefined) {
-      return { problem: `${file} isn't valid JSON. Fix it, then run \`rotta setup\`` };
+      return {
+        problem: `${config} isn't valid JSON. Fix it, then run \`rotta setup\` in a terminal and start a new session or run /reload.`,
+      };
     }
   }
-  const { node, cli } = (relay ?? {}) as { node?: unknown; cli?: unknown };
-  if (typeof node !== "string" || typeof cli !== "string") {
-    return { problem: `${file} doesn't say where the rotta CLI is. ${runSetup}` };
-  }
-  const there = (path: string) => isAbsolute(path) && existsSync(path);
-  // After Node is upgraded the recorded one may be gone, while the CLI is
-  // still there: run it on the Node running pi, when pi runs on Node, else
-  // the `node` on PATH.
-  const fallback = there(node) ? undefined : onNode ? process.execPath : nodeOnPath(env);
-  const gone = [fallback ?? node, cli].find((path) => !there(path));
-  if (gone !== undefined) {
+  const { command, args, node, cli } = (relay ?? {}) as Record<string, unknown>;
+  if (command === undefined && (node !== undefined || cli !== undefined)) {
     return {
-      problem: `${gone}, which ${file} names to start rotta, isn't there. Run \`rotta setup\` again`,
+      problem: `${file} holds the relay record of an older rotta CLI, which this extension doesn't run. ${runSetup}`,
     };
   }
-  return { node: fallback ?? node, cli };
+  if (
+    typeof command !== "string" ||
+    !isAbsolute(command) ||
+    (args !== undefined && !isStringList(args))
+  ) {
+    return {
+      problem: `${file} doesn't record the command that starts the rotta relay. ${runSetup}`,
+    };
+  }
+  const gone = [command, ...(args ?? [])].find((path) => isAbsolute(path) && !existsSync(path));
+  if (gone !== undefined) {
+    return {
+      problem: `${gone}, which ${file} records to start the rotta relay, isn't there any more (moved or upgraded?). ${runSetup}`,
+    };
+  }
+  if (!isExecutableFile(command)) {
+    return {
+      problem: `${command}, which ${file} records to start the rotta relay, isn't a program this user can run. ${runSetup}`,
+    };
+  }
+  return { command, ...(args === undefined ? {} : { args }) };
 }
 
 /**
@@ -183,14 +200,14 @@ export type ModelRef = { readonly provider: string; readonly id: string } | unde
  * shell doesn't pass on the outer session's.
  */
 export function relayServer(
-  paths: RelayPaths,
+  relay: RelayRecord,
   session: string | undefined,
   model: ModelRef,
 ): McpServerConfig {
   return {
     type: "stdio",
-    command: paths.node,
-    args: [paths.cli, "mcp", "--harness", "pi"],
+    command: relay.command,
+    args: [...(relay.args ?? []), "mcp", "--harness", "pi"],
     env: {
       PI_SESSION_ID: literal(session ?? ""),
       PI_PROVIDER: literal(model?.provider ?? ""),
@@ -219,18 +236,18 @@ export default function (pi: ExtensionAPI) {
   let registered: string | undefined;
   let warned = false;
   const register = (ctx: ExtensionContext, model: ModelRef) => {
-    const paths = relayPaths();
-    if ("problem" in paths) {
+    const relay = recordedRelay();
+    if ("problem" in relay) {
       if (!warned) {
         warned = true;
-        const message = `rotta: ${paths.problem}, and start a new session or run /reload. Until then this session has no rotta tools.`;
+        const message = `rotta: this session has no rotta tools. ${relay.problem}`;
         // Print and JSON modes have no UI to notify, and their stdout is the answer.
         if (ctx.hasUI) ctx.ui.notify(message, "warning");
         else process.stderr.write(`${message}\n`);
       }
       return;
     }
-    const config = relayServer(paths, ctx.sessionManager.getSessionId(), model);
+    const config = relayServer(relay, ctx.sessionManager.getSessionId(), model);
     const key = JSON.stringify(config);
     if (key === registered) return;
     registered = key;

@@ -1,7 +1,7 @@
 // The `codex` adapter. Codex can't start the relay from a plugin: a plugin's
 // `.mcp.json` expands no plugin-root variable, so it can't name a launcher
 // inside the plugin. So the relay is a server in Codex's user config, written
-// with `codex mcp add` and the absolute Node and CLI paths setup recorded.
+// with `codex mcp add` and the command and arguments setup recorded.
 // Codex starts it in each thread's directory with only a few variables
 // (HOME, PATH, SHELL, USER and the like), so XDG_CONFIG_HOME is registered
 // with it, and it sends each call's session and model in `_meta`, which the

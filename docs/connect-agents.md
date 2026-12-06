@@ -18,19 +18,81 @@ None of this needs a clone of this repo.
 
 ## Install the CLI
 
-The CLI needs [Node](https://nodejs.org) 24.
+The CLI is one binary, built for macOS and Linux on arm64 and x64:
+`darwin-arm64`, `darwin-x64`, `linux-x64` and `linux-arm64`. It doesn't need
+Node. There's no build for Windows, or for Linux with musl, such as Alpine.
+Install it in any of these ways.
+
+**The install script:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
+```
+
+It downloads this machine's binary from the latest GitHub release and checks
+it against the release's `SHA256SUMS`, refusing one that doesn't match. It
+installs the binary at the [path agents run it from](#where-agents-run-it-from)
+and links `~/.local/bin/rotta` to it. When `~/.local/bin` isn't on your
+`PATH`, it says so and prints the line to add to your shell's profile. It
+doesn't run setup. Two variables change what it downloads:
+
+- `ROTTA_VERSION` installs that release, such as `2026.12.3`, instead of the
+  latest:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | ROTTA_VERSION=<version> sh
+  ```
+
+- `ROTTA_RELEASES_URL` downloads from a mirror instead of
+  `https://github.com/michaeldwan/rotta/releases`. The mirror must serve
+  files at the same paths GitHub does: `latest/download/<file>` and
+  `download/v<version>/<file>`.
+
+**npm or pnpm:**
 
 ```sh
 npm install -g rotta
+pnpm add -g rotta
 ```
 
-Agents start MCP servers with a minimal `PATH`, so setup records the absolute
-paths of this Node and the CLI, and every integration runs those. When Node
-comes from mise or Homebrew, setup records them through the link that follows
-upgrades, such as mise's `installs/node/24`, so a minor or patch upgrade
-keeps working. Run `rotta setup` again after a major upgrade or a move. Install the CLI rather
-than running setup through `npx`: setup warns that a package runner's cache
-can be cleared, and the recorded CLI with it.
+The CLI doesn't run on Node, even when npm or pnpm installs it. The `rotta`
+package's command is a shell script. It runs the binary from the platform
+package that npm or pnpm installs with it as an optional dependency,
+`@michaeldwan/rotta-<os>-<cpu>`. An install that leaves out optional
+dependencies, such as with `--omit=optional`, has no binary to run.
+
+**mise:**
+
+```sh
+mise use -g github:michaeldwan/rotta
+```
+
+mise downloads the binary for your machine from the latest GitHub release.
+
+**A download:** get `rotta-<os>-<cpu>` for your machine from the
+[latest release](https://github.com/michaeldwan/rotta/releases/latest). The
+release's `SHA256SUMS` lists each binary's SHA-256 checksum. Make it
+executable and run setup with it:
+
+```sh
+chmod +x rotta-darwin-arm64
+./rotta-darwin-arm64 setup --url https://rotta.example.com
+```
+
+The macOS binaries are signed ad hoc, not notarized by Apple, so Gatekeeper
+can refuse to run one that a browser downloaded. Remove the browser's
+quarantine mark with `xattr -d com.apple.quarantine rotta-darwin-arm64`, or
+download with `curl`, which doesn't add one.
+
+### Where agents run it from
+
+Agents start MCP servers with a minimal `PATH`, which may not reach the
+`rotta` on yours. So `rotta setup` copies the binary it runs from to
+`~/.local/share/rotta/bin/rotta`, or `$XDG_DATA_HOME/rotta/bin/rotta` when
+`XDG_DATA_HOME` is set, and records that path. Every integration runs that
+copy. The install script installs to the same path. So upgrading or
+uninstalling the copy that npm, pnpm or mise installed leaves your agents
+working.
 
 ## Run setup
 
@@ -46,8 +108,12 @@ Setup:
 2. Signs you in through Cloudflare Access in your browser, unless a stored
    sign-in still works or the server is on loopback. Sign in with an email
    your Access policy allows.
-3. Records the Node and CLI paths, as `relay` in the config file and in a
-   `relay` file beside it.
+3. Copies the binary it runs from to the
+   [path agents run it from](#where-agents-run-it-from), unless it's already
+   running from there or the copy there is the same, and records that path as
+   `relay` in the config file and in a `relay` file beside it. Run from a
+   rotta checkout, it records Node and the checkout's script instead
+   ([The relay record](#the-relay-record)).
 4. Sets up each agent it finds on your `PATH`:
    - **Claude Code:** installs the `rotta@rotta` plugin from the `rotta`
      marketplace on GitHub (`michaeldwan/rotta`). The plugin's MCP server
@@ -60,7 +126,8 @@ Setup:
      the `/rotta-*` commands and skills.
 
 It prints a JSON report: the config file, the URL, the sign-in, the recorded
-paths, and for each agent whether it was found and what each step did
+relay command and the binary it copied, and for each agent whether it was
+found and what each step did
 (`changed`, `unchanged`, `manual`, `skipped` or `failed`, with a detail). It
 exits 1 when the sign-in or a step failed, or when an agent you named isn't
 installed.
@@ -91,7 +158,7 @@ rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<
   Claude Code and pi load the checkout in place. Codex copies the plugin, so
   run setup again after changing it.
 - **`--remove`:** take the agents' rotta registrations and integrations out
-  instead. The config file and your sign-in stay.
+  instead. The config file, your sign-in and the copied binary stay.
 - **`--skills-dir <dir>`:** for `generic`, where to install the skills.
 
 ## Sign in
@@ -178,10 +245,7 @@ creates it. For example:
       "hooks": { "after_task": "" }
     }
   },
-  "relay": {
-    "node": "/usr/local/bin/node",
-    "cli": "/usr/local/lib/node_modules/rotta/dist/main.js"
-  }
+  "relay": { "command": "/Users/alice/.local/share/rotta/bin/rotta" }
 }
 ```
 
@@ -195,7 +259,8 @@ creates it. For example:
 - **`harness.<name>.hooks`:** hooks for one agent: `claude-code`, `codex`,
   `pi`, or the name an [other agent's](#other-agents) relay is registered
   with.
-- **`relay`:** the Node and CLI paths, written by setup.
+- **`relay`:** the command that starts the relay, written by setup. See
+  [The relay record](#the-relay-record).
 
 `ROTTA_MCP_URL` in the relay's environment beats every `url` in the file, and
 `ROTTA_PROJECT` beats every `project`. `ROTTA_HOST` sets the machine name
@@ -259,6 +324,33 @@ rotta config set hook after_task "Run the code-review skill on the task's diff" 
 rotta config set hook after_task "" --path ~/src/acme
 ```
 
+### The relay record
+
+`rotta setup` records the command every integration starts the relay with,
+as `relay` in the config file. It has `command`, an absolute path, and
+`args`, the arguments that come before `mcp`, when there are any. An
+integration runs the command, then the arguments, then
+`mcp --harness <name>`.
+
+- Run from an installed CLI, setup records the
+  [copied binary](#where-agents-run-it-from) alone:
+  `{"command": "/Users/alice/.local/share/rotta/bin/rotta"}`.
+- Run from a rotta checkout under Node, such as with `bin/rotta-dev setup`,
+  setup copies nothing. It records that Node as the command, and the
+  checkout's `packages/cli/src/main.ts` as the one argument. When the Node
+  comes from mise or Homebrew, setup records it through the link that
+  follows its upgrades, such as mise's `installs/node/24`.
+
+Setup writes the same record to a `relay` file beside the config file, for
+the Claude Code plugin's script, which can't read JSON: a `command=<path>`
+line, then one `arg=<value>` line per argument, in order.
+
+Neither the Claude Code plugin nor the pi extension runs a `relay` of another
+form, such as the `{"node": ..., "cli": ...}` that older releases of setup
+wrote. `rotta setup` replaces it, setting up every harness at once: the
+older integrations read only that form, so naming some harnesses is refused
+until then.
+
 ## See what a session uses
 
 ```sh
@@ -317,30 +409,44 @@ restarting.
 
 Problems that keep the relay from starting show up in the agent instead:
 
-- **Claude Code:** when the Node or CLI setup recorded is gone, the plugin
-  runs the `node` or `rotta` on Claude Code's `PATH`, if there is one. When
-  setup hasn't run, or neither works, the plugin's `rotta` server connects
-  with no tools, and its instructions tell the agent what's wrong and to run
-  `rotta setup`. The same reason is in Claude Code's MCP log for the server
+- **Claude Code:** the plugin's script runs the command in the `relay` file.
+  When that command is gone, or an argument that's an absolute path is (such
+  as a checkout's `main.ts` that moved), it runs the `rotta` on Claude Code's
+  `PATH` instead, if there is one, and notes that in the server's MCP log.
+  When setup hasn't run, the file names no command, it holds an older
+  release's record, or the command is gone and there's no `rotta` on `PATH`,
+  the plugin's `rotta` server connects with no tools. Its instructions tell
+  the agent what's wrong, to run `rotta setup`, and how to install the CLI.
+  The same reason is in Claude Code's MCP log for the server
   (`mcp-logs-plugin-rotta-rotta`). Run `rotta setup`, then run `/mcp` to
   reconnect or restart Claude Code.
-- **pi:** when the Node setup recorded is gone, the extension runs the CLI on
-  the Node running pi, or on the `node` on pi's `PATH` when pi isn't running
-  on Node. When it can't find the CLI, it adds no server and warns
-  at the start of the session, naming `rotta setup`.
-  Run `rotta setup`, then `/reload`.
-- **Codex:** `codex mcp list` shows the `rotta` server's command. If it names
-  a Node or CLI that's gone, run `rotta setup`, then start a new thread.
+- **pi:** the extension runs the command in the config file's `relay`, or in
+  the `relay` file when the config file isn't valid JSON. It has no fallback.
+  When setup hasn't run, there's no record or an older release's, or the
+  command or an argument that's an absolute path is gone, it adds no server.
+  It warns once, at the start of the session, with what's wrong, to run
+  `rotta setup`, and how to install the CLI. Run `rotta setup`, then
+  `/reload`.
+- **Codex:** setup registers the relay as Codex's `rotta` server, with
+  `codex mcp add rotta [--env XDG_CONFIG_HOME=<dir>] -- <command> [<args>...] mcp --harness codex`.
+  The `--env` is there when `XDG_CONFIG_HOME` is set. Codex runs the server
+  as registered, with no fallback. `codex mcp list` shows its command. If
+  that names a file that's gone, run `rotta setup`, then start a new thread.
 
 ## Update
 
-To update the CLI, install the new version and run setup again, so the
-agents run the new one:
+How you update the CLI depends on how you installed it:
 
-```sh
-npm install -g rotta@latest
-rotta setup
-```
+- **The install script:** run it again. It replaces the binary agents run,
+  so new sessions run the new one, with no setup. When agents still run a
+  CLI an earlier setup recorded, such as one on Node, it says to run
+  `rotta setup`.
+- **npm, pnpm, mise or a download:** upgrade it the same way, such as with
+  `npm install -g rotta@latest`, then run `rotta setup`. Setup copies the new
+  binary over the one agents run. Until then, they keep running the old one.
+
+Either way, the new binary goes to a temporary file that's renamed over the
+old one, so sessions already running keep theirs.
 
 `rotta setup` on its own also updates the integrations: the Claude Code and
 Codex plugins and the pi extension. Start new sessions afterwards.
@@ -404,9 +510,11 @@ rotta setup generic --skills-dir ~/.my-agent/skills
 ```
 
 The entry is the `generic` harness's `steps.register.entry` in the report: a
-stdio server named `rotta` whose command is the recorded Node, with the
-arguments `<cli> mcp --harness generic`, and `XDG_CONFIG_HOME` in its
-environment when that's set. The agent has to start it in the session's
+stdio server named `rotta` that runs the [recorded command](#the-relay-record)
+and arguments, then `mcp --harness generic`, such as
+`/Users/alice/.local/share/rotta/bin/rotta mcp --harness generic`. It has
+`XDG_CONFIG_HOME` in its environment when that's set. The agent has to start
+it in the session's
 directory, since that's where the relay finds the project. Replace `generic`
 with the agent's name to give it hooks of its own under
 `harness.<name>.hooks`.

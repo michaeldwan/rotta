@@ -3,8 +3,8 @@
 // setting Claude Code up means installing that plugin: from the `rotta`
 // marketplace on GitHub, or from a checkout added as a local marketplace,
 // which Claude Code loads in place. Nothing per machine goes into Claude
-// Code's MCP settings: the plugin's launcher (`scripts/relay`) starts the Node
-// and CLI that setup recorded in the config directory (config.ts's
+// Code's MCP settings: the plugin's launcher (`scripts/relay`) runs the
+// command that setup recorded in the config directory (config.ts's
 // `relayFile`).
 import { isObject } from "@rotta/core";
 import { real } from "../config.ts";

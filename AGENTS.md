@@ -9,34 +9,51 @@ implementation.
 
 ## Tooling and checks
 
-mise manages Node 24, pnpm and the task runner (`mise.toml`). Dependencies
-install through mise's `deps.js` provider with the frozen pnpm lockfile.
+mise manages Node 24, pnpm, Bun, shellcheck and the task runner
+(`mise.toml`). Dependencies install through mise's `deps.js` provider with
+the frozen pnpm lockfile.
 
-- `mise run lint` typechecks the workspace with tsrs and runs oxlint.
+- `mise run lint` typechecks the workspace with tsrs, runs oxlint, and runs
+  shellcheck on `install.sh`, `packages/cli/bin/rotta`,
+  `harness/claude-code/scripts/relay`, `scripts/release` and
+  `scripts/check-release-tag`.
 - `mise run test` runs package, workerd, Worker and dashboard tests, and the
   black-box MCP suite against one Worker build in the Cloudflare test server (`test:mcp`).
 - `mise run fmt` formats with oxfmt; `mise run fmt-check` checks without writing.
 - `mise run ci` runs `test:mcp:example:cloudflare`, then lint, test and
   fmt-check, covering the same checks as CI's parallel jobs. The smoke test
-  packs the worker and CLI, installs the
-  Cloudflare example and the CLI from the tarballs outside the workspace in
-  temporary directories, dry-runs the example's deploy, and runs the
-  deployment smoke test and the push and pull tests against it through the
-  packed CLI. It runs first so packing builds the dashboard and embedded
+  packs the worker, the CLI and its platform packages, building the CLI's
+  four binaries. It installs the Cloudflare example and the CLI from the
+  tarballs outside the workspace in temporary directories, dry-runs the
+  example's deploy, and runs the deployment smoke test and the push and pull
+  tests against it through the packed CLI, which runs this machine's
+  binary. It runs first so packing builds the dashboard and embedded
   prime from a fresh checkout. The regular test step reuses those dashboard
   assets. Workspace lint typechecks the dashboard and MCP suite once.
   The example depends on the worker at its
   release version; the task fails when the two differ.
 - `mise run check` runs lint and test.
+- `mise run cli-build` compiles the CLI with Bun into single-file binaries,
+  `rotta-<os>-<cpu>` for darwin-arm64, darwin-x64, linux-x64 and
+  linux-arm64, with `SHA256SUMS` beside them, in `dist/` by default. After
+  `--`, `--host` builds only this machine's and `--sign` ad-hoc signs the
+  darwin ones (macOS only).
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
   `packages/cli/package.json`, `packages/worker/package.json`,
   `harness/pi/package.json`, both plugin manifests and the Cloudflare example's
-  worker dependency, commits, tags `v<version>` and pushes both. The tag starts
-  `.github/workflows/release.yml`, which runs the CI checks, publishes the
-  three packages to npm with `mise run publish` and then the GitHub release
-  with the tarballs; a suffixed tag publishes under npm's `next` and as a
-  prerelease. Run `mise run publish` yourself only against a local registry.
+  worker dependency, commits, tags `v<version>` and pushes both. The CLI's
+  platform packages take the CLI's version when they're packed. The tag starts
+  `.github/workflows/release.yml`, which runs the CI checks. Those build the
+  four binaries on a macOS runner, ad-hoc sign the darwin ones, and run each
+  binary's tests on a runner of its own platform. The release publishes those
+  binaries to npm with `mise run publish`: the four platform packages
+  `@michaeldwan/rotta-<os>-<cpu>` first, then `@michaeldwan/rotta-worker`,
+  `rotta` and `@michaeldwan/pi-rotta`. Then it publishes
+  the GitHub release with the binaries, `SHA256SUMS` and the worker's,
+  rotta's and pi-rotta's tarballs. A suffixed tag publishes under npm's
+  `next` and as a prerelease. Run `mise run publish` yourself only against a
+  local registry.
 
 Put multi-step scripts in `scripts/`. `effect` and every `@effect/*` package
 share one exact version, set in the `pnpm-workspace.yaml` catalog; packages
@@ -63,14 +80,14 @@ backups are in `backups/@directory/`. `backups/@hosted/<project>/` holds the
 hosted rows a `rotta push --replace` replaced.
 
 Without `--dir`, the store is the checkout's `storage/dev`
-(`packages/cli/src/environment.ts`); under vitest, and in the published
-`rotta` package, there is none. Opening an
+(`packages/cli/src/environment.ts`); under vitest, and in the compiled
+binary the `rotta` package runs, there is none. Opening an
 existing database can migrate it or replace its derived views, so pass `--dir`
 only on a scratch or dev store.
 
 **No branch installs over the live integrations.** `mise run dogfood` refuses
 outside `main`. It runs `rotta setup --from` the checkout, which rewrites the
-rotta integrations of Claude Code, Codex and pi on PATH and the relay paths
+rotta integrations of Claude Code, Codex and pi on PATH and the relay record
 in `~/.config/rotta`. Don't use it, or `rotta setup` outside a scratch home,
 to test a branch; "MCP and harnesses" below has the scratch-home setup. A
 bounded task can forbid these actions on `main` too -- follow its boundaries.
@@ -219,7 +236,10 @@ loads the rotta extension from the scratch home and reaches the dev server.
   dashboard API and Mustache prime rendering.
 - `packages/cli/` -- the push and pull CLI (`src/transfer.ts`, with browser
   sign-in in `src/signIn.ts`), and the local store directories and backups
-  they use, on `node:sqlite` through `@effect/sql-sqlite-node`. `rotta
+  they use. It takes its SQLite client and Effect platform services from
+  `src/platform.ts`: `@effect/sql-sqlite-node` and `@effect/platform-node`
+  under Node, and `@effect/sql-sqlite-bun` and `@effect/platform-bun` in the
+  compiled binary. `rotta
   identify` (`src/identify.ts`) resolves a directory's server URL, project,
   host, harness and hooks from the environment, git, the process table and
   the config file (`src/config.ts`), which `rotta config set` and `unset`
@@ -228,8 +248,17 @@ loads the rotta extension from the scratch home and reaches the dev server.
   stdio relay every harness runs, and `rotta setup` (`src/setup.ts`)
   connects a machine's harnesses through one adapter each in
   `src/harnesses/`. Tests of these run in a scratch home (`test/home.ts`).
-  It publishes as `rotta`: its build (`tsdown.config.ts`) bundles core and
-  server into a JS `rotta` bin that prints the package's version.
+  `scripts/build-cli.ts` (`mise run cli-build`) compiles it with Bun into
+  one binary per platform, with the package's version (`src/packed.ts`) and
+  the bundled skills (`src/bundledSkills.ts`) built in. It publishes as
+  `rotta`, whose `bin/rotta` shell script runs the binary from the platform
+  package npm or pnpm installed with it, `@michaeldwan/rotta-<os>-<cpu>`.
+  `scripts/pack.ts` writes those packages at pack time. `install.sh`, at the
+  repo root, installs a release's binary. Run from the binary, `rotta setup`
+  copies it to `$XDG_DATA_HOME/rotta/bin/rotta`, else
+  `~/.local/share/rotta/bin/rotta`, and records that path as the relay
+  command. Run from a checkout under Node, it records Node with
+  `packages/cli/src/main.ts` and copies nothing.
 - `packages/dashboard/` (`@rotta/dashboard`) -- the dashboard, on Effect UI.
   Its build writes `dist/assets.js`, the `@rotta/dashboard/assets` module of
   the built files, which the Worker bundles. Its README describes the app and its tests, and how the

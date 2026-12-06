@@ -10,8 +10,9 @@ how the pieces fit together, see [Architecture](docs/architecture.md).
 
 ## Set up
 
-You'll need [mise](https://mise.jdx.dev). It installs Node 24 and pnpm, runs
-the tasks, and installs dependencies before each task runs. That last part is
+You'll need [mise](https://mise.jdx.dev). It installs Node 24, pnpm, Bun and
+shellcheck, runs the tasks, and installs dependencies before each task runs.
+That last part is
 an experimental mise feature, so turn experimental features on first, or every
 task stops with `deps is experimental`:
 
@@ -151,34 +152,37 @@ session would run that branch's code.
 It uses the server URL already in your rotta config file. The first time,
 pass it: `mise run dogfood -- --url https://rotta.example.com`. Arguments
 after `--` go to `rotta setup`, such as harness names to set up only those.
-Setup records mise's Node by its versioned path, so run dogfood again after
-mise upgrades Node.
+Setup records mise's Node through the link for its major version, such as
+`installs/node/24`, so run dogfood again after a major Node upgrade.
 
 ## Checks and tests
 
 ```sh
-mise run lint       # typecheck every package, then oxlint
+mise run lint       # typecheck every package, then oxlint and shellcheck
 mise run test       # every suite below
 mise run fmt        # format with oxfmt
 mise run ci         # what CI runs
+mise run cli-build  # compile the CLI's binaries into dist/
 ```
 
-CI runs on every pull request. First it packs the worker and the CLI as
-they'd be published, installs `examples/cloudflare` and the CLI from those
-tarballs outside the workspace, typechecks the example and dry-runs its
-deploy. Against a build of the example, it runs the deployment smoke test and
-the push and pull tests, through the packed CLI. Then `lint`,
-`test` one suite at a time, and `fmt-check`. `mise run ci` runs the same
-sequence. `examples/cloudflare` depends on the worker at its release version,
-and the example job fails when the two differ.
+CI runs on every pull request. First it packs the worker, the CLI and the
+CLI's platform packages as they'd be published, which builds the CLI's
+binaries. It installs `examples/cloudflare` and the CLI from those tarballs
+outside the workspace, typechecks the example and dry-runs its deploy.
+Against a build of the example, it runs the deployment smoke test and the
+push and pull tests, through the packed CLI, which runs the binary for the
+machine CI runs on. Then `lint`, `test` one suite at a time, and
+`fmt-check`. `mise run ci` runs the same sequence. `examples/cloudflare`
+depends on the worker at its release version, and the example job fails when
+the two differ.
 
-| Task            | Runs                                | Covers                                                                      |
-| --------------- | ----------------------------------- | --------------------------------------------------------------------------- |
-| `test:packages` | `packages/core`, `server` and `cli` | The core on Node SQLite, MCP registration, prime rendering, push and pull   |
-| `test:workerd`  | `tests/workerd`                     | The core on Durable Object SQLite                                           |
-| `test:worker`   | `packages/worker`                   | The Worker in workerd: authentication, authorization, projects, storage     |
-| `web-test`      | `packages/dashboard`                | The dashboard's Stories, Scenes and Plays, in Node with no DOM              |
-| `test:mcp`      | `tests/mcp`                         | The MCP tools end to end, against the Worker under `cf dev`, fresh per file |
+| Task            | Runs                                | Covers                                                                                                  |
+| --------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `test:packages` | `packages/core`, `server` and `cli` | The core on Node SQLite, MCP registration, prime rendering, push and pull, the CLI's binary, install.sh |
+| `test:workerd`  | `tests/workerd`                     | The core on Durable Object SQLite                                                                       |
+| `test:worker`   | `packages/worker`                   | The Worker in workerd: authentication, authorization, projects, storage                                 |
+| `web-test`      | `packages/dashboard`                | The dashboard's Stories, Scenes and Plays, in Node with no DOM                                          |
+| `test:mcp`      | `tests/mcp`                         | The MCP tools end to end, against the Worker under `cf dev`, fresh per file                             |
 
 To run one file, pass its path to vitest in that package:
 
@@ -268,21 +272,38 @@ version, set in the `pnpm-workspace.yaml` catalog, so depend on them as
 ## Release
 
 Maintainers cut releases from a clean, up-to-date `main` with `mise run release`.
-It bumps the shared `YYYY.M.N` version across the three published npm packages
-(`@michaeldwan/rotta-worker`, `rotta`, `@michaeldwan/pi-rotta`), both plugin manifests, and
-`examples/cloudflare`, then commits, tags `v<version>`, and pushes.
+It bumps the shared `YYYY.M.N` version in `@michaeldwan/rotta-worker`, `rotta`,
+`@michaeldwan/pi-rotta`, both plugin manifests, and `examples/cloudflare`,
+then commits, tags `v<version>`, and pushes. The CLI's four platform packages,
+`@michaeldwan/rotta-<os>-<cpu>`, have no files to bump: packing writes them
+at the CLI's version.
 
-The tag triggers `.github/workflows/release.yml`, which runs CI, publishes the
-packages to npm with provenance (`next` for suffixed tags like `-rc.1`,
-`latest` otherwise), and attaches the tarballs to a GitHub release. The
-publish job runs in the `npm` environment, which waits for a maintainer to
-approve it. Already published versions are skipped so re-runs are safe.
+The tag triggers `.github/workflows/release.yml`, which runs CI. CI builds
+the CLI's binaries on a macOS runner, ad-hoc signs the darwin ones, and runs
+each binary's tests on a runner of its own platform, Intel macOS and arm64
+Linux included. The release publishes those binaries in the platform
+packages, then the other three packages, to npm with
+provenance (`next` for suffixed tags like `-rc.1`, `latest` otherwise). Last,
+it creates a GitHub release with the binaries, their `SHA256SUMS`, and the
+worker's, rotta's and pi-rotta's tarballs. `install.sh` and
+`mise use -g github:michaeldwan/rotta` install from that release. The publish
+job runs in the `npm` environment, which waits for a maintainer to approve
+it. Already published versions are skipped so re-runs are safe.
+
+Each package publishes through npm trusted publishing, which npm sets up
+only for a package it already has. Before the first release that publishes
+a new package, such as a platform package for a new platform, a maintainer
+signed in to npm runs `mise run npm-trust`. It publishes a placeholder,
+version 0.0.0, of each package npm lacks, then makes `release.yml` the
+trusted publisher of each package without one. A new trusted publisher
+expires unless a publish uses it within 2 days, so cut the release soon
+after. `mise run release` refuses while npm lacks a platform package.
 
 To test packing and publishing locally against a registry such as
 [verdaccio](https://verdaccio.org):
 
 ```sh
-mise run pack                                        # tarballs in dist/
+mise run pack                                        # tarballs in dist/, the platform packages' in dist/platforms/
 mise run publish -- --registry http://127.0.0.1:4873 # pack and publish
 ```
 

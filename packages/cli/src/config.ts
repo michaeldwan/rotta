@@ -10,10 +10,10 @@
 //     "paths": {
 //       "~/src/acme": { "url": "...", "project": "acme/web", "hooks": { ... } }
 //     },
-//     "relay": { "node": "/abs/bin/node", "cli": "/abs/rotta/dist/main.js" }
+//     "relay": { "command": "/abs/.local/share/rotta/bin/rotta" }
 //   }
 //
-// `rotta setup` writes `relay`, and the same paths in the `relay` file
+// `rotta setup` writes `relay`, and the same command in the `relay` file
 // beside this one (`relayFile`), for launchers that can't read JSON.
 //
 // A `paths` rule applies to its directory and everything under it, compared
@@ -54,14 +54,17 @@ export interface PathRule {
 }
 
 /**
- * The command that runs the relay, as `rotta setup` recorded it: absolute
- * paths, since a harness starts its MCP servers with a minimal PATH.
+ * The command that starts the relay, as `rotta setup` recorded it. A
+ * launcher runs `command`, then `args`, then `mcp --harness <name>`.
  */
-export interface RelayPaths {
-  /** The Node executable. */
-  readonly node: string;
-  /** The CLI's entry script, run by `node`. */
-  readonly cli: string;
+export interface RelayRecord {
+  /**
+   * The program, absolute, since a harness starts its MCP servers with a
+   * minimal PATH: the CLI's binary, or the runtime that runs its script.
+   */
+  readonly command: string;
+  /** What comes before `mcp`, such as the CLI's script for the runtime. Absent when there's nothing. */
+  readonly args?: ReadonlyArray<string>;
 }
 
 /** What one harness uses, wherever it runs. */
@@ -76,8 +79,12 @@ export interface Config {
   readonly harness?: Readonly<Record<string, HarnessSettings>>;
   /** Rules by directory: an absolute path, or one starting with `~/`. */
   readonly paths?: Readonly<Record<string, PathRule>>;
-  /** Written by `rotta setup`. */
-  readonly relay?: RelayPaths;
+  /**
+   * Written by `rotta setup`, and read by the harness launchers, not by the
+   * CLI: a `RelayRecord` when this setup wrote it, else anything, such as the
+   * `{node, cli}` form earlier versions wrote.
+   */
+  readonly relay?: unknown;
 }
 
 /** The config file as read: an empty config when missing, or when invalid, with why. */
@@ -99,6 +106,8 @@ export const configFile = (env: NodeJS.ProcessEnv = process.env): string => {
 /**
  * Reads the config file. A missing file is an empty config; one that isn't
  * JSON of the expected shape is an empty config with the reason in `error`.
+ * `relay` isn't checked: `rotta setup` replaces it, and a record an older or
+ * newer CLI wrote doesn't stop this one from reading the rest.
  */
 export const readConfig = (file: string): ReadConfig => {
   let text: string;
@@ -131,7 +140,23 @@ const hooksError = (value: unknown, at: string): string | undefined => {
   return undefined;
 };
 
-/** Why `value` isn't a config, or undefined when it is. Keys it doesn't know are allowed. */
+/** Why `relay` isn't a record this `rotta setup` writes, or undefined when it is. */
+export const relayError = (relay: unknown): string | undefined => {
+  if (!isObject(relay)) return "`relay` isn't an object";
+  const { command, args } = relay;
+  if (typeof command !== "string" || !isAbsolute(command)) {
+    return "`relay.command` isn't an absolute path";
+  }
+  if (
+    args !== undefined &&
+    !(Array.isArray(args) && args.every((arg) => typeof arg === "string"))
+  ) {
+    return "`relay.args` isn't a list of strings";
+  }
+  return undefined;
+};
+
+/** Why `value` isn't a config, or undefined when it is. Keys it doesn't know, and `relay`, are allowed. */
 const configShapeError = (value: unknown): string | undefined => {
   if (!isObject(value)) return "isn't a JSON object";
   if (value["url"] !== undefined && typeof value["url"] !== "string") return "`url` isn't a string";
@@ -145,16 +170,6 @@ const configShapeError = (value: unknown): string | undefined => {
       if (!isObject(settings)) return `${at} isn't an object`;
       const error = hooksError(settings["hooks"], `${at}.hooks`);
       if (error) return error;
-    }
-  }
-  const relay = value["relay"];
-  if (relay !== undefined) {
-    if (!isObject(relay)) return "`relay` isn't an object";
-    for (const key of ["node", "cli"]) {
-      const path = relay[key];
-      if (typeof path !== "string" || !isAbsolute(path)) {
-        return `\`relay.${key}\` isn't an absolute path`;
-      }
     }
   }
   const paths = value["paths"];
@@ -456,41 +471,52 @@ const writeConfigFile = (file: string, config: Json): void =>
   writeFileAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
 
 /**
- * `relay` next to the config file: the recorded Node and CLI paths again, as
- * `node=<path>` and `cli=<path>` lines, for a launcher that has no Node to
- * read JSON with until it knows Node's path, such as the Claude Code
- * plugin's (`harness/claude-code/scripts/relay`). It reads the lines and
- * doesn't run the file. `recordRelay` writes both, so they agree.
+ * `relay` next to the config file: the recorded command again, as a
+ * `command=<path>` line and one `arg=<value>` line per argument, in order,
+ * for a launcher that can't read JSON, such as the Claude Code plugin's
+ * (`harness/claude-code/scripts/relay`). It reads the lines and doesn't run
+ * the file. `recordRelay` writes both, so they agree.
  */
 export const relayFile = (env: NodeJS.ProcessEnv = process.env): string =>
   join(dirname(configFile(env)), "relay");
 
 /** The text of `relayFile` for `relay`. */
-export const relayFileText = (relay: RelayPaths): string =>
-  "# Written by `rotta setup`, which also records these in config.json's relay. A harness\n" +
-  "# launcher runs `<node> <cli> mcp`. Run `rotta setup` again to change them.\n" +
-  `node=${relay.node}\ncli=${relay.cli}\n`;
+export const relayFileText = (relay: RelayRecord): string =>
+  "# Written by `rotta setup`, which also records this in config.json's relay. A harness\n" +
+  "# launcher runs the command, then each arg in order, then `mcp --harness <name>`.\n" +
+  "# Run `rotta setup` again to change it.\n" +
+  `command=${relay.command}\n` +
+  (relay.args ?? []).map((arg) => `arg=${arg}\n`).join("");
+
+/** `relay` as the config file holds it: `args` only when there are some. */
+const relayJson = (relay: RelayRecord): Json => ({
+  command: relay.command,
+  ...(relay.args !== undefined && relay.args.length > 0 ? { args: [...relay.args] } : {}),
+});
 
 /**
  * Records the command that runs the relay as the config file's `relay`,
  * keeping the rest of the file, and in `relayFile`, and returns the file and
- * whether either changed. Refuses a file that isn't a valid config, rather
- * than overwrite it, and a path a line can't hold.
+ * whether either changed. It replaces a `relay` that isn't a record. Refuses
+ * a file that isn't otherwise a valid config, rather than overwrite it, a
+ * command that isn't absolute, and a value a line can't hold.
  */
 export const recordRelay = (
-  relay: RelayPaths,
+  relay: RelayRecord,
   env: NodeJS.ProcessEnv = process.env,
 ): { readonly file: string; readonly changed: boolean } => {
-  for (const path of [relay.node, relay.cli]) {
-    if (/[\r\n]/.test(path)) throw new Error(`${JSON.stringify(path)} has a line break`);
+  if (!isAbsolute(relay.command)) {
+    throw new Error(`${JSON.stringify(relay.command)} isn't an absolute path`);
+  }
+  for (const value of [relay.command, ...(relay.args ?? [])]) {
+    if (/[\r\n]/.test(value)) throw new Error(`${JSON.stringify(value)} has a line break`);
   }
   const file = configFile(env);
   const { config, error } = readConfig(file);
   if (error) throw new Error(`${file} ${error}; fix or remove it first`);
-  const inConfig = config.relay?.node === relay.node && config.relay?.cli === relay.cli;
-  if (!inConfig) {
-    writeConfigFile(file, { ...(config as Json), relay: { node: relay.node, cli: relay.cli } });
-  }
+  const record = relayJson(relay);
+  const inConfig = JSON.stringify(config.relay) === JSON.stringify(record);
+  if (!inConfig) writeConfigFile(file, { ...(config as Json), relay: record });
   const launcherFile = relayFile(env);
   const text = relayFileText(relay);
   const current = readOrUndefined(launcherFile);

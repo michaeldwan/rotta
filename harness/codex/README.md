@@ -14,15 +14,23 @@ rotta CLI's relay (`rotta mcp`), and `rotta setup` writes it.
 Install the rotta CLI and run `rotta setup` once on the machine:
 
 ```sh
-npm install -g rotta
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
 rotta setup --url https://rotta.example.com
 ```
 
+The CLI is a single binary that doesn't need Node. `npm install -g rotta`,
+`mise use -g github:michaeldwan/rotta` and a download from the
+[latest release](https://github.com/michaeldwan/rotta/releases/latest) install
+it too.
+
 For Codex, setup:
 
-- registers the relay with `codex mcp add rotta -- <node> <cli> mcp --harness
-  codex`, with the absolute Node and CLI paths it recorded, plus `--env
-  XDG_CONFIG_HOME=<dir>` when that variable is set. This replaces any older
+- registers the relay with `codex mcp add rotta -- <command> [<args>...] mcp
+  --harness codex`, with the command and arguments it recorded (the rotta
+  binary it copied to `~/.local/share/rotta/bin/rotta`, or from a checkout,
+  Node and the CLI's script), plus `--env XDG_CONFIG_HOME=<dir>` when that
+  variable is set. Codex runs that command as registered, with no fallback,
+  so run setup again if it's gone. This replaces any older
   `[mcp_servers.rotta]` table, such as the URL entry with a headers helper
   that earlier versions of rotta had you add. `codex mcp add` rewrites the
   `[mcp_servers]` tables and drops the comments among them.

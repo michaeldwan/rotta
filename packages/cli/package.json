@@ -23,36 +23,30 @@
     "rotta": "./src/main.ts"
   },
   "files": [
-    "dist"
+    "bin"
   ],
   "type": "module",
   "publishConfig": {
     "bin": {
-      "rotta": "./dist/main.js"
+      "rotta": "./bin/rotta"
     }
   },
   "scripts": {
-    "build": "tsdown",
     "typecheck": "tsrs --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
-    "@effect/platform-node": "catalog:",
-    "@effect/sql-sqlite-node": "catalog:",
-    "@modelcontextprotocol/sdk": "1.32.1",
-    "effect": "catalog:",
-    "mustache": "4.2.0"
-  },
   "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "@rotta/core": "workspace:*",
     "@rotta/server": "workspace:*",
     "@types/node": "^26.6.3",
-    "tsdown": "0.23.7",
+    "effect": "catalog:",
     "tsrs": "catalog:",
     "vitest": "catalog:"
-  },
-  "engines": {
-    "node": ">=24"
   }
 }

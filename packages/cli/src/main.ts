@@ -5,15 +5,15 @@
 // with config; signs in to a server for the relay with login and logout; and
 // runs the relay a harness starts in each session with mcp; and connects this
 // machine's harnesses to a server, once, with setup.
-import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
+import { layerServices, runMain } from "./platform.ts";
 import { runRelay } from "./relay.ts";
-import { runningPaths, runSetup } from "./setup.ts";
+import { runningCli, runSetup } from "./setup.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
@@ -411,7 +411,7 @@ const setupCommand = Command.make(
     ),
     remove: Flag.Boolean("remove").pipe(
       Flag.withDescription(
-        "Take the harnesses' rotta registrations and integrations out instead. Leaves the config file and sign-in alone.",
+        "Take the harnesses' rotta registrations and integrations out instead. Leaves the config file, the sign-in and the copied binary alone.",
       ),
       Flag.withDefault(false),
     ),
@@ -431,7 +431,7 @@ const setupCommand = Command.make(
           from: Option.getOrUndefined(from),
           skillsDir: Option.getOrUndefined(skillsDir),
           remove,
-          paths: runningPaths(),
+          cli: runningCli(),
         }),
       catch: cliError,
     }).pipe(
@@ -444,7 +444,7 @@ const setupCommand = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Connect this machine's harnesses to a rotta server, once: save the server URL in the config file, sign in when the server needs it (a loopback server doesn't), record the absolute Node and CLI paths a harness starts the relay (`rotta mcp`) with, and set up each harness: register the relay with it and install its skills or commands. Sets up the harnesses named, else every one installed. The generic adapter prints a stdio MCP entry for any other agent and installs the skills into --skills-dir. Running it again changes only what's out of date; run it again after moving the CLI or a major Node upgrade (a mise or Homebrew Node is recorded through its version link, which minor upgrades keep). Prints, as JSON, what it did: config, url, sign_in, relay (the recorded paths), source, and for each harness whether it was found and each step's status (changed, unchanged, manual, skipped or failed) and detail. Exits 1 when the sign-in or a step failed, or a harness named isn't installed.",
+    "Connect this machine's harnesses to a rotta server, once: save the server URL in the config file, sign in when the server needs it (a loopback server doesn't), record the command a harness starts the relay (`rotta mcp`) with, and set up each harness: register the relay with it and install its skills or commands. The command is this binary, copied to $XDG_DATA_HOME/rotta/bin/rotta, else ~/.local/share/rotta/bin/rotta, so it keeps working when the package manager's copy is upgraded or removed; run from a checkout, it's the Node and script running it. The config file's relay holds it, as {\"command\": <path>, \"args\": [...]}, and so does the relay file beside it, as a command= line and an arg= line per argument. Sets up the harnesses named, else every one installed. The generic adapter prints a stdio MCP entry for any other agent and installs the skills into --skills-dir. Running it again changes only what's out of date; run it after upgrading the CLI to copy the new binary into place. Prints, as JSON, what it did: config, url, sign_in, relay (the recorded command and args, whether they or the copy changed, and copied_from, the binary it copied), source, and for each harness whether it was found and each step's status (changed, unchanged, manual, skipped or failed) and detail. Exits 1 when the sign-in or a step failed, or a harness named isn't installed.",
   ),
 );
 
@@ -492,8 +492,8 @@ Command.run(rotta, { version }).pipe(
       formatVersion: (name, version) => `${name} ${version}`,
     }),
   ),
-  Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain({
+  Effect.provide(layerServices),
+  runMain({
     disableErrorReporting: true,
     // Interrupting a push or pull is a failure (`interruptedExit`).
     teardown: (exit, onExit) => {

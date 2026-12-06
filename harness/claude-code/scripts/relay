@@ -3,19 +3,23 @@
 # session: the plugin's MCP server (../.mcp.json), run in the session's
 # directory.
 #
-# It runs the Node and CLI that `rotta setup` recorded, since Node may not be
-# on the PATH Claude Code gives it. They're in config.json's `relay`, but this
-# script can't parse JSON without Node, so it reads the same paths from the
-# `relay` file setup writes beside config.json: `node=<path>` and
-# `cli=<path>` lines. It reads the file; it never runs it.
+# It runs the command that `rotta setup` recorded, since the CLI may not be
+# on the PATH Claude Code gives it. It's in config.json's `relay`, but this
+# script can't parse JSON, so it reads the same command from the `relay` file
+# setup writes beside config.json: a `command=<path>` line and one
+# `arg=<value>` line per argument, in order. It runs the command, the
+# arguments, then `mcp --harness claude-code`. It reads the file; it never
+# runs it.
 #
-# When the recorded Node is gone, as after Node is upgraded, it runs the
-# `node` on PATH; when the recorded CLI is gone, the `rotta` on PATH. When
-# neither works, or setup hasn't run, it says why on stderr, which Claude
-# Code keeps in the server's MCP log (mcp-logs-plugin-rotta-rotta), and
-# answers as a stand-in MCP server with no tools whose instructions say
-# what's wrong and how to fix it, so the session's model can tell the user.
-# Without that, /mcp shows only that the server failed.
+# When the recorded command is gone, or an argument that's an absolute path
+# is (a checkout's script run under Node), it runs the `rotta` on PATH. When
+# that doesn't work either, when setup hasn't run, or when the file holds no
+# command (as the `node=` and `cli=` lines of an older rotta's setup don't),
+# it says why on stderr, which Claude Code keeps in the server's MCP log
+# (mcp-logs-plugin-rotta-rotta), and answers as a stand-in MCP server with no
+# tools whose instructions say what's wrong and how to fix it, so the
+# session's model can tell the user. Without that, /mcp shows only that the
+# server failed.
 set -eu
 
 note() {
@@ -63,35 +67,59 @@ case "${XDG_CONFIG_HOME:-}" in
     ;;
 esac
 file=$config_home/rotta/relay
-setup="run \`rotta setup\` in a terminal (install the CLI first with \`npm install -g rotta\`), then restart Claude Code or run /mcp to reconnect"
+# The ways to install the CLI, as the rotta package's launcher names them (packages/cli/bin/rotta).
+install="\`curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh\`, \`npm install -g rotta\`, \`mise use -g github:michaeldwan/rotta\`, or a download from https://github.com/michaeldwan/rotta/releases/latest"
+setup="run \`rotta setup\` in a terminal, then restart Claude Code or run /mcp to reconnect. Install or upgrade the rotta CLI first if needed: $install"
 
 [ -f "$file" ] || stand_in "rotta isn't set up on this machine: $file is missing. To connect Claude Code, $setup."
 
-node=
-cli=
+relay_command=
+old_record=
+# The recorded arguments, in order, as the positional parameters.
+set --
 while IFS= read -r line || [ -n "$line" ]; do
   case $line in
-    node=*) node=${line#node=} ;;
-    cli=*) cli=${line#cli=} ;;
+    command=*) relay_command=${line#command=} ;;
+    arg=*) set -- "$@" "${line#arg=}" ;;
+    node=* | cli=*) old_record=1 ;;
   esac
 done <"$file"
 
-[ -n "$node" ] && [ -n "$cli" ] || stand_in "$file doesn't name the Node and CLI to run. To fix it, $setup."
+if [ -z "$relay_command" ]; then
+  if [ -n "$old_record" ]; then
+    stand_in "$file holds the relay record of an older rotta CLI, which this plugin doesn't run. To fix it, $setup."
+  fi
+  stand_in "$file doesn't name the command to run. To fix it, $setup."
+fi
+case $relay_command in
+  /*) ;;
+  *) stand_in "$file names $relay_command as the command to run, which isn't an absolute path. To fix it, $setup." ;;
+esac
 
-if [ ! -f "$cli" ]; then
-  if rotta=$(command -v rotta); then
-    note "the rotta CLI that rotta setup recorded, $cli, isn't there any more; running $rotta. To record it, $setup."
+# The recorded command, or the first argument naming a file, that isn't there.
+gone=
+if [ ! -f "$relay_command" ] || [ ! -x "$relay_command" ]; then
+  gone=$relay_command
+else
+  for arg in "$@"; do
+    case $arg in
+      /*)
+        if [ ! -e "$arg" ]; then
+          gone=$arg
+          break
+        fi
+        ;;
+    esac
+  done
+fi
+
+if [ -n "$gone" ]; then
+  # dash's `command -v` also finds a file that isn't executable.
+  if rotta=$(command -v rotta) && [ -x "$rotta" ]; then
+    note "$gone, which rotta setup recorded to start the relay, isn't there any more; running $rotta instead. To record it, $setup."
     exec "$rotta" mcp --harness claude-code
   fi
-  stand_in "the rotta CLI that rotta setup recorded, $cli, isn't there any more (moved or upgraded?), and there's no rotta on PATH. To fix it, $setup."
-fi
-if [ ! -x "$node" ]; then
-  if found=$(command -v node); then
-    note "the Node that rotta setup recorded, $node, isn't there any more; running $found. To record it, $setup."
-    node=$found
-  else
-    stand_in "the Node that rotta setup recorded, $node, isn't there any more (moved or upgraded?), and there's no node on PATH. To fix it, $setup."
-  fi
+  stand_in "$gone, which rotta setup recorded to start the relay, isn't there any more (moved or upgraded?), and there's no rotta on PATH. To fix it, $setup."
 fi
 
-exec "$node" "$cli" mcp --harness claude-code
+exec "$relay_command" "$@" mcp --harness claude-code

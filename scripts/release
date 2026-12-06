@@ -14,8 +14,10 @@
 # starts .github/workflows/release.yml, which tests the release, publishes its
 # packages to npm and then publishes the GitHub release.
 #
-# Refuses off main, with changes in the tree, or unless main is the same commit
-# as origin's main after fetching it and its tags.
+# Refuses off main, with changes in the tree, unless main is the same commit
+# as origin's main after fetching it and its tags, or while npm lacks one of
+# the CLI's platform packages, which the release couldn't publish: npm takes a
+# trusted publisher only for a package it has (scripts/npm-trust.ts).
 set -euo pipefail
 
 fail() {
@@ -42,6 +44,15 @@ while IFS= read -r tag; do
     last="${BASH_REMATCH[1]}"
   fi
 done < <(git tag --list "v$year.$month.*")
+platform_packages="$(node --input-type=module -e '
+  const { platforms, platformPackage } = await import("./scripts/platforms.ts");
+  console.log(platforms.map(platformPackage).join("\n"));
+')"
+while IFS= read -r package; do
+  npm view "$package" name >/dev/null 2>&1 ||
+    fail "npm has no $package, so the release workflow can't publish it; run mise run npm-trust first"
+done <<<"$platform_packages"
+
 version="$year.$month.$((last + 1))"
 tag="v$version"
 
