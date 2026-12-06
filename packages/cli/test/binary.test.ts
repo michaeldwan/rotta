@@ -1,0 +1,93 @@
+// The CLI compiled into a single-file Bun binary for this machine by
+// scripts/build-cli.ts, run as a process: it reports the CLI package's version
+// and needs --dir for a push or pull, as the published package does; it
+// installs the skills it was built with; it pushes and pulls on the SQLite
+// Bun uses on this platform; and it ignores the .env and bunfig.toml of the
+// directory it runs in.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, assert, beforeAll, describe, it } from "vitest";
+import cli from "../package.json" with { type: "json" };
+import { paths } from "../src/StoreDirectory.ts";
+import { readSkills, skillsPath } from "../src/skills.ts";
+import { startHostedFake } from "./hostedFake.ts";
+import { scratchHome } from "./home.ts";
+import { runProgram, type SpawnOptions } from "./processes.ts";
+import { emptyStore, projectRows, storeWith } from "./stores.ts";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+
+let out: string;
+let binary: string;
+
+beforeAll(() => {
+  out = realpathSync(mkdtempSync(join(tmpdir(), "rotta-binary-")));
+  // `bun` is on PATH where mise runs the tests, which pins it.
+  binary = execFileSync("bun", [join(root, "scripts", "build-cli.ts"), "--host", out], {
+    encoding: "utf8",
+  }).trim();
+}, 120_000);
+
+afterAll(() => rmSync(out, { recursive: true, force: true }));
+
+const run = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
+  runProgram(binary, args, options);
+
+describe("the compiled CLI", () => {
+  it("prints the CLI package's version", async () => {
+    const result = await run(["--version"]);
+    assert.strictEqual(result.code, 0, result.stderr);
+    assert.strictEqual(result.stdout, `rotta ${cli.version}\n`);
+  });
+
+  it("refuses a push or pull without --dir", async () => {
+    for (const command of ["push", "pull"]) {
+      const result = await run([command, "alpha", "http://127.0.0.1:9"]);
+      assert.strictEqual(result.code, 1, command);
+      assert.match(result.stderr, /^rotta: no store directory: pass --dir/, command);
+    }
+  });
+
+  it("installs the skills it was built with", async () => {
+    const s = await scratchHome();
+    const skills = join(s.home, "skills");
+    const result = await run(
+      ["setup", "--url", "http://127.0.0.1:8787", "--skills-dir", skills, "generic"],
+      { cwd: s.home, env: s.env },
+    );
+    assert.strictEqual(result.code, 0, result.stderr);
+    assert.deepStrictEqual(readSkills(skills), readSkills(join(root, ...skillsPath)));
+  });
+
+  it("pushes a project and pulls it back", async () => {
+    const dir = await storeWith("alpha");
+    const fake = await startHostedFake();
+    const pushed = await run(["push", "alpha", fake.origin, "--dir", dir]);
+    assert.strictEqual(pushed.code, 0, pushed.stderr);
+    const local = await projectRows(dir, "alpha");
+    assert.deepStrictEqual(await projectRows(fake.store, "alpha"), local);
+
+    const other = await emptyStore();
+    const pulled = await run(["pull", "alpha", fake.origin, "--dir", other]);
+    assert.strictEqual(pulled.code, 0, pulled.stderr);
+    assert.strictEqual(JSON.parse(pulled.stdout).database, paths(other).database("alpha"));
+    assert.deepStrictEqual(await projectRows(other, "alpha"), local);
+  });
+
+  it("ignores the .env and bunfig.toml of the directory it runs in", async () => {
+    const s = await scratchHome();
+    const dir = await s.directory("project");
+    await writeFile(join(dir, ".env"), "ROTTA_PROJECT=from-dotenv\n");
+    await writeFile(join(dir, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    await writeFile(join(dir, "preload.ts"), 'console.log("preloaded");\n');
+    const result = await run(["identify"], { cwd: dir, env: s.env });
+    assert.strictEqual(result.code, 0, result.stderr);
+    const identity = JSON.parse(result.stdout);
+    assert.isUndefined(identity.project.value);
+    assert.match(identity.project.missing, /ROTTA_PROJECT is unset/);
+  });
+});

@@ -72,19 +72,25 @@ export interface Spawned {
   readonly stderr: () => string;
 }
 
+export interface SpawnOptions {
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+}
+
 /**
- * Runs `node` with `args`, without the test runner's `ROTTA_*` variables,
+ * Runs `program` with `args`, without the test runner's `ROTTA_*` variables,
  * tracked so it ends with the test.
  */
-export const spawnNode = (
+export const spawnProgram = (
+  program: string,
   args: ReadonlyArray<string>,
-  options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
+  options: SpawnOptions = {},
 ): Spawned => {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("ROTTA_")),
   );
   const child = track(
-    spawn(process.execPath, args, {
+    spawn(program, args, {
       cwd: options.cwd,
       env: { ...env, ...options.env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -98,18 +104,25 @@ export const spawnNode = (
   return { child, exited, stdout: () => stdout, stderr: () => stderr };
 };
 
-/** The CLI from source, started with `args`. */
-export const spawnCli = (
-  args: ReadonlyArray<string>,
-  options?: { readonly cwd?: string; readonly env?: Record<string, string> },
-) => spawnNode([main, ...args], options);
+/** Runs `node` with `args`, as `spawnProgram` does. */
+export const spawnNode = (args: ReadonlyArray<string>, options?: SpawnOptions): Spawned =>
+  spawnProgram(process.execPath, args, options);
 
-/** The CLI from source, run with `args` until it exits. */
-export const runCli = async (
+/** Runs `program` with `args` until it exits. */
+export const runProgram = async (
+  program: string,
   args: ReadonlyArray<string>,
-  options?: { readonly cwd?: string; readonly env?: Record<string, string> },
+  options?: SpawnOptions,
 ) => {
-  const run = spawnCli(args, options);
+  const run = spawnProgram(program, args, options);
   const code = await run.exited;
   return { code, stdout: run.stdout(), stderr: run.stderr() };
 };
+
+/** The CLI from source, started with `args`. */
+export const spawnCli = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
+  spawnNode([main, ...args], options);
+
+/** The CLI from source, run with `args` until it exits. */
+export const runCli = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
+  runProgram(process.execPath, [main, ...args], options);
