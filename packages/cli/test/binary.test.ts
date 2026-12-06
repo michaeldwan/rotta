@@ -5,6 +5,9 @@
 // and records it there; it pushes and pulls on the SQLite Bun uses on this
 // platform; and it ignores the .env and bunfig.toml of the directory it runs
 // in. The build writes its checksum beside it.
+//
+// With ROTTA_BINARY set to a binary scripts/build-cli.ts built, the tests run
+// that one instead of building, as CI does on each platform's own runner.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -23,10 +26,16 @@ import { emptyStore, fileRows, projectRows, storeWith } from "./stores.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
+const given = process.env["ROTTA_BINARY"];
 let out: string;
 let binary: string;
 
 beforeAll(() => {
+  if (given) {
+    binary = realpathSync(given);
+    out = dirname(binary);
+    return;
+  }
   out = realpathSync(mkdtempSync(join(tmpdir(), "rotta-binary-")));
   // `bun` is on PATH where mise runs the tests, which pins it.
   binary = execFileSync("bun", [join(root, "scripts", "build-cli.ts"), "--host", out], {
@@ -34,7 +43,9 @@ beforeAll(() => {
   }).trim();
 }, 120_000);
 
-afterAll(() => rmSync(out, { recursive: true, force: true }));
+afterAll(() => {
+  if (!given) rmSync(out, { recursive: true, force: true });
+});
 
 const run = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
   runProgram(binary, args, options);
@@ -42,9 +53,9 @@ const run = (args: ReadonlyArray<string>, options?: SpawnOptions) =>
 describe("the compiled CLI", () => {
   it("has its checksum in the SHA256SUMS beside it", () => {
     const sum = createHash("sha256").update(readFileSync(binary)).digest("hex");
-    assert.strictEqual(
-      readFileSync(join(out, "SHA256SUMS"), "utf8"),
-      `${sum}  ${basename(binary)}\n`,
+    assert.include(
+      readFileSync(join(out, "SHA256SUMS"), "utf8").split("\n"),
+      `${sum}  ${basename(binary)}`,
     );
   });
 

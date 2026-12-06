@@ -769,9 +769,11 @@ packages at its version. `scripts/publish.ts` (`mise run publish`) publishes
 each package after the ones it depends on, so the platform packages go
 before `rotta`.
 
-A release tag runs `.github/workflows/release.yml`. After the CI checks, it
-builds the binaries on a macOS runner with `mise run cli-build -- --sign`,
-publishes the packages, and creates the GitHub release. The release carries
+A release tag runs `.github/workflows/release.yml`. Its CI checks build the
+binaries on a macOS runner with `mise run cli-build -- --sign` and run each
+one's tests (`mise run test:binary`) on a runner of its platform. The release
+publishes those binaries' packages and the others, and creates the GitHub
+release. The release carries
 the four binaries and `SHA256SUMS`, and the worker's, rotta's and pi-rotta's
 tarballs. The darwin binaries are signed ad hoc, not notarized.
 

@@ -1,17 +1,29 @@
 // The checks scripts/pack.ts and scripts/publish.ts make before publishing:
 // which packed manifests can be published, the order they publish in, the
-// dist-tag a version goes under, the registry npm is sent to, and the npm
-// version provenance needs. Then what scripts/npm-trust.ts sets up on npm.
+// dist-tag a version goes under, the registry npm is sent to, the npm
+// version provenance needs, and which built binaries can be packed. Then
+// what scripts/npm-trust.ts sets up on npm.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { assert, describe, it } from "vitest";
 import cli from "../package.json" with { type: "json" };
 import {
+  checkBinaries,
+  listedSums,
   manifestProblems,
   packages,
   platformDependencies,
   platformManifest,
 } from "../../../scripts/pack.ts";
-import { packagedBinary, platformPackage, platforms } from "../../../scripts/platforms.ts";
+import {
+  binaryName,
+  hostPlatform,
+  packagedBinary,
+  platformPackage,
+  platforms,
+} from "../../../scripts/platforms.ts";
 import {
   placeholderManifest,
   publishedNames,
@@ -20,6 +32,7 @@ import {
   workflow,
 } from "../../../scripts/npm-trust.ts";
 import { atLeast, distTag, publishOrder, registryArgs } from "../../../scripts/publish.ts";
+import { tempDir } from "./processes.ts";
 
 const fit = {
   name: "example",
@@ -118,6 +131,59 @@ describe("manifestProblems for the CLI's packages", () => {
     const packed = hooks.beforePacking({ name: "rotta", version, devDependencies: {} });
     assert.deepStrictEqual(packed["optionalDependencies"], platformDependencies(version));
     assert.notProperty(hooks.beforePacking({ name: "other", version }), "optionalDependencies");
+  });
+});
+
+describe("checkBinaries", () => {
+  /** A stand-in binary that prints `version` as the CLI does. */
+  const fake = (version: string) => `#!/bin/sh\necho "rotta ${version}"\n`;
+  const sum = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  /** A directory as scripts/build-cli.ts writes it, for every platform at `version`. */
+  const built = async (version: string) => {
+    const dir = await tempDir("rotta-built-");
+    for (const platform of platforms) {
+      await writeFile(join(dir, binaryName(platform)), fake(version), { mode: 0o755 });
+    }
+    const sums = platforms.map((platform) => `${sum(fake(version))}  ${binaryName(platform)}\n`);
+    await writeFile(join(dir, "SHA256SUMS"), sums.join(""));
+    return dir;
+  };
+
+  it("reads SHA256SUMS lines as sha256sum writes them, in text or binary mode", () => {
+    const hex = "a".repeat(64);
+    assert.deepStrictEqual(
+      listedSums(`${hex}  rotta-linux-x64\n${hex} *rotta-darwin-x64\nnot a line\n`),
+      new Map([
+        ["rotta-linux-x64", hex],
+        ["rotta-darwin-x64", hex],
+      ]),
+    );
+  });
+
+  it("passes the binaries of one build at the CLI's version", async () => {
+    checkBinaries(await built("2026.12.9"), "2026.12.9");
+  });
+
+  it.runIf(hostPlatform())(
+    "refuses binaries left beside a later build of only this machine's",
+    async () => {
+      const dir = await built("2026.12.8");
+      // `build-cli.ts --host` into the same directory: a new host binary and SHA256SUMS listing only it.
+      const host = binaryName(hostPlatform()!);
+      await writeFile(join(dir, host), fake("2026.12.9"), { mode: 0o755 });
+      await writeFile(join(dir, "SHA256SUMS"), `${sum(fake("2026.12.9"))}  ${host}\n`);
+      assert.throws(() => checkBinaries(dir, "2026.12.9"), /doesn't list .*another build/);
+    },
+  );
+
+  it("refuses a binary changed since the build, or a directory without SHA256SUMS", async () => {
+    const dir = await built("2026.12.9");
+    await writeFile(join(dir, binaryName(platforms[0]!)), fake("changed"), { mode: 0o755 });
+    assert.throws(() => checkBinaries(dir, "2026.12.9"), new RegExp(binaryName(platforms[0]!)));
+    const bare = await built("2026.12.9");
+    await writeFile(join(bare, "SHA256SUMS"), "");
+    assert.throws(() => checkBinaries(bare, "2026.12.9"), /doesn't list/);
   });
 });
 

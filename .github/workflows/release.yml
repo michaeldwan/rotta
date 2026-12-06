@@ -1,14 +1,15 @@
 name: Release
 
 # A pushed release tag, vYYYY.M.N or vYYYY.M.N-<suffix>, runs the CI checks,
-# builds the CLI's binaries, publishes the platform packages
-# (@michaeldwan/rotta-<os>-<cpu>), @michaeldwan/rotta-worker, rotta and
-# @michaeldwan/pi-rotta to npm at the tag's version, then publishes a GitHub
-# release named for the tag. The release carries the binaries, rotta-<os>-<cpu>,
-# with their SHA256SUMS, which install.sh downloads, and the worker's, rotta's
-# and pi-rotta's tarballs. A suffixed tag publishes under npm's `next`
-# dist-tag and as a GitHub prerelease. `mise run release` (scripts/release)
-# makes the commit and tag.
+# which build the CLI's binaries and run each on its own platform. Then it
+# publishes the platform packages (@michaeldwan/rotta-<os>-<cpu>), holding
+# those binaries, @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta
+# to npm at the tag's version, and publishes a GitHub release named for the
+# tag. The release carries the binaries, rotta-<os>-<cpu>, with their
+# SHA256SUMS, which install.sh downloads, and the worker's, rotta's and
+# pi-rotta's tarballs. A suffixed tag publishes under npm's `next` dist-tag
+# and as a GitHub prerelease. `mise run release` (scripts/release) makes the
+# commit and tag.
 #
 # npm publishing uses OIDC trusted publishing, configured on npmjs.com for
 # each package, this workflow file and the npm environment, with provenance.
@@ -69,12 +70,10 @@ jobs:
     needs: tag
     uses: ./.github/workflows/checks.yml
 
-  # On macOS, so codesign can sign the darwin binaries (scripts/build-cli.ts
-  # says why).
   publish:
     name: Publish the release
     needs: [tag, checks]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     environment: npm
     permissions:
       contents: write
@@ -91,13 +90,21 @@ jobs:
         with:
           install: true
 
-      # The four binaries and their SHA256SUMS, with the darwin ones signed.
-      - name: Build the CLI's binaries
-        run: mise run cli-build -- --sign dist/bin
+      # The four binaries the checks built and ran, with their SHA256SUMS
+      # and the darwin ones signed.
+      - name: Download the CLI's binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-binaries
+          path: dist/bin
+
+      # An artifact doesn't keep the executable bit.
+      - name: Make the binaries executable
+        run: chmod +x dist/bin/rotta-*
 
       # Publishing through OIDC needs npm 11.5.1 or later; with --provenance,
       # scripts/publish.ts refuses an older npm before packing. The platform
-      # packages hold the binaries just built.
+      # packages hold the binaries the checks built.
       - name: Publish the packages to npm
         run: mise run publish -- --registry https://registry.npmjs.org/ --provenance --binaries dist/bin dist
 

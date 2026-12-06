@@ -14,7 +14,8 @@
 //   `npm pack` packs them into <out-dir>/platforms/. pnpm's pack would drop
 //   the binary's executable bit, which it keeps only for a `bin`. The
 //   binaries are those in --binaries, a directory scripts/build-cli.ts wrote,
-//   such as the release workflow's signed ones, or else a fresh build.
+//   such as the release workflow's signed ones, or else a fresh build. Each
+//   must be the one that build's SHA256SUMS lists.
 // - @michaeldwan/rotta-worker, rotta and @michaeldwan/pi-rotta, from their
 //   directories. A package's own `build` script, if it has one, writes what
 //   its `files` publish, then `pnpm pack` writes the tarball: it resolves
@@ -26,6 +27,7 @@
 // tarball this prints can be installed outside the workspace. scripts/publish.ts
 // packs through `pack` too.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -214,15 +216,44 @@ const packPlatform = (platform: Platform, binary: string, cli: Cli, out: string)
   }
 };
 
+/** The checksums in `SHA256SUMS` text, by file name. */
+export const listedSums = (text: string): Map<string, string> =>
+  new Map(
+    text
+      .split("\n")
+      .map((line) => /^([0-9a-f]{64}) [ *](.+)$/.exec(line))
+      .filter((match) => match !== null)
+      .map((match) => [match[2]!, match[1]!]),
+  );
+
 /**
- * Checks that `binaries` holds a binary for every platform and that this
- * machine's, if there is one, is the CLI package's version, so binaries left
- * from an older build aren't packed.
+ * Checks that `binaries` holds a binary for every platform, each the one the
+ * SHA256SUMS beside them lists, and that this machine's, if there is one, is
+ * the CLI package's version. scripts/build-cli.ts writes SHA256SUMS for the
+ * binaries it built, so binaries left from an older build, beside a newer
+ * build of only some platforms, aren't packed.
  */
-const checkBinaries = (binaries: string, version: string) => {
+export const checkBinaries = (binaries: string, version: string) => {
   const missing = platforms.filter((platform) => !existsSync(join(binaries, binaryName(platform))));
   if (missing.length > 0) {
     throw new Error(`${binaries} has no ${missing.map(binaryName).join(", ")}`);
+  }
+  const sumsFile = join(binaries, "SHA256SUMS");
+  if (!existsSync(sumsFile)) {
+    throw new Error(`${binaries} has no SHA256SUMS; build the binaries with scripts/build-cli.ts`);
+  }
+  const sums = listedSums(readFileSync(sumsFile, "utf8"));
+  const unlisted = platforms.map(binaryName).filter(
+    (name) =>
+      sums.get(name) !==
+      createHash("sha256")
+        .update(readFileSync(join(binaries, name)))
+        .digest("hex"),
+  );
+  if (unlisted.length > 0) {
+    throw new Error(
+      `${sumsFile} doesn't list ${unlisted.join(", ")} as built: they're from another build. Build all four again with scripts/build-cli.ts`,
+    );
   }
   const host = hostPlatform();
   if (host === undefined) return;

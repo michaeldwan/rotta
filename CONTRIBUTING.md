@@ -278,9 +278,11 @@ then commits, tags `v<version>`, and pushes. The CLI's four platform packages,
 `@michaeldwan/rotta-<os>-<cpu>`, have no files to bump: packing writes them
 at the CLI's version.
 
-The tag triggers `.github/workflows/release.yml`, which runs CI. Then, on a
-macOS runner, it builds the CLI's binaries and ad-hoc signs the darwin ones.
-It publishes the platform packages, then the other three, to npm with
+The tag triggers `.github/workflows/release.yml`, which runs CI. CI builds
+the CLI's binaries on a macOS runner, ad-hoc signs the darwin ones, and runs
+each binary's tests on a runner of its own platform, Intel macOS and arm64
+Linux included. The release publishes those binaries in the platform
+packages, then the other three packages, to npm with
 provenance (`next` for suffixed tags like `-rc.1`, `latest` otherwise). Last,
 it creates a GitHub release with the binaries, their `SHA256SUMS`, and the
 worker's, rotta's and pi-rotta's tarballs. `install.sh` and

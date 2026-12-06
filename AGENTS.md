@@ -44,9 +44,10 @@ the frozen pnpm lockfile.
   `harness/pi/package.json`, both plugin manifests and the Cloudflare example's
   worker dependency, commits, tags `v<version>` and pushes both. The CLI's
   platform packages take the CLI's version when they're packed. The tag starts
-  `.github/workflows/release.yml`, which runs the CI checks, then on a macOS
-  runner builds the four binaries and ad-hoc signs the darwin ones. It publishes
-  to npm with `mise run publish`: the four platform packages
+  `.github/workflows/release.yml`, which runs the CI checks. Those build the
+  four binaries on a macOS runner, ad-hoc sign the darwin ones, and run each
+  binary's tests on a runner of its own platform. The release publishes those
+  binaries to npm with `mise run publish`: the four platform packages
   `@michaeldwan/rotta-<os>-<cpu>` first, then `@michaeldwan/rotta-worker`,
   `rotta` and `@michaeldwan/pi-rotta`. Then it publishes
   the GitHub release with the binaries, `SHA256SUMS` and the worker's,

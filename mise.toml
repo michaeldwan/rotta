@@ -79,6 +79,10 @@ run = "pnpm --dir tests/mcp test"
 description = "Run the vitest suites of the TS packages (packages/*), except the dashboard's and the Worker's, which web-test and test:worker run"
 run = "pnpm --filter './packages/*' --filter '!@rotta/dashboard' --filter '!@michaeldwan/rotta-worker' run test"
 
+[tasks."test:binary"]
+description = "Run the compiled CLI's tests on the binary ROTTA_BINARY names, or on a fresh build for this machine"
+run = "pnpm --filter rotta exec vitest run test/binary.test.ts"
+
 [tasks."test:workerd"]
 description = "Run the Durable Object tests in workerd (tests/workerd)"
 run = "pnpm --dir tests/workerd test"
