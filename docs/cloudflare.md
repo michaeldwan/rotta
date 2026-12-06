@@ -288,13 +288,13 @@ Check two status routes:
 On each machine, install the `rotta` CLI and run setup with your hostname:
 
 ```sh
-npm install -g rotta
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
 rotta setup --url https://rotta.example.com
 ```
 
 Setup signs you in through Access in your browser once, and connects Claude
-Code, Codex and pi. See [Connect agents](connect-agents.md) for choosing
-projects, hooks and the config file.
+Code, Codex and pi. See [Connect agents](connect-agents.md) for the other ways
+to install the CLI, choosing projects, hooks and the config file.
 
 ## Configure
 
@@ -503,9 +503,10 @@ storage.
 
 ## Move a project in or out
 
-Use the `rotta` CLI (Node 24) to copy entire projects between a server and a
-local SQLite directory, useful for migrating between deployments or keeping a
-local archive:
+Use the `rotta` CLI to copy entire projects between a server and a local
+SQLite directory, useful for migrating between deployments or keeping a local
+archive. `npx rotta` runs it with no global install; with the CLI installed,
+`rotta` alone does the same:
 
 ```sh
 # Pull from a server into ~/rotta-scratch/projects/acme+web.db

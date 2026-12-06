@@ -27,7 +27,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/server`                                    | `@rotta/server`             | The HTTP app: routing, the MCP server, tool and prompt registration, prime rendering, the dashboard API            |
 | `packages/worker`                                    | `@michaeldwan/rotta-worker` | The Cloudflare host: the Worker, the `Project` and `Directory` Durable Objects, backups, summaries, deploy config  |
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
-| `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta setup`, which connects a machine's agents; `rotta mcp`, the relay they run; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
+| `packages/cli`                                       | `rotta`, `@michaeldwan/rotta-<os>-<cpu>` | The CLI, compiled into one binary per platform: `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta setup`, which connects a machine's agents; `rotta mcp`, the relay they run; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
 | `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: how each agent starts the relay, and the plan, execute and triage entry points                 |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
@@ -547,16 +547,18 @@ for `/_/me`, `/_/export` and `/_/import`.
 
 ## Push and pull
 
-`packages/cli` is the CLI published as `rotta` and run from a checkout as
+`packages/cli` is the CLI, compiled into the `rotta` binary (see
+[Packaging and releases](#packaging-and-releases)) and run from a checkout as
 `bin/rotta-dev`. `push`
 copies a project from a local store to a Worker, and `pull` copies one back. [Cloudflare](cloudflare.md#move-a-project-in-or-out)
 covers using them.
 
-A local store is a directory of SQLite files, opened with `node:sqlite`:
-`directory.db`, `projects/<project>.db` with each `/` in the name written as
-`+`, and backups under `backups/`. Without `--dir`, the store is the
-checkout's `storage/dev` (`packages/cli/src/environment.ts`); the published
-`rotta` package has no default and refuses. Opening an
+A local store is a directory of SQLite files, opened with `node:sqlite`
+(Node's, or Bun's in the binary): `directory.db`, `projects/<project>.db`
+with each `/` in the name written as `+`, and backups under `backups/`.
+Without `--dir`, the store is the checkout's `storage/dev`
+(`packages/cli/src/environment.ts`); the binary has no default and refuses.
+Opening an
 existing database migrates it, so point `--dir` only at a scratch or dev
 store.
 
@@ -641,27 +643,43 @@ listed and a server of another version may have different ones. Each failure the
 meets comes back as the call's result, with a `code` and a `fix`.
 
 `rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
-records the absolute Node and CLI paths in the config file's `relay` (and as
-`node=` and `cli=` lines in the `relay` file beside it, for a launcher with
-no Node to read JSON), and runs one adapter per harness. An adapter
-(`packages/cli/src/harnesses/adapter.ts`, listed in `harnesses/index.ts`)
-detects its harness, registers `<node> <cli> mcp --harness <name>` with it,
+records the command that starts the relay, and runs one adapter per harness.
+The record (`RelayRecord` in `config.ts`) is a `command`, an absolute path,
+and optional `args` that come before `mcp`. `runningCli` tells how the CLI
+runs. In the compiled binary, a module's URL starts with `file:///$bunfs/`,
+so setup copies `process.execPath` to the path `installedBinary` gives,
+`$XDG_DATA_HOME/rotta/bin/rotta` else `~/.local/share/rotta/bin/rotta`,
+through a temporary file renamed into place, and records that path alone. It
+skips the copy when it's running from there or the bytes there are the same.
+Run from a checkout under Node, it records Node, through a link that outlasts
+upgrades when there is one (`lastingPath`), with the script as the one
+argument, and copies nothing. `recordRelay` writes the record as the config file's `relay` and as
+`command=` and `arg=` lines in the `relay` file beside it, for a launcher
+that can't read JSON. An adapter (`packages/cli/src/harnesses/adapter.ts`,
+listed in `harnesses/index.ts`) detects its harness, registers
+`<command> [<args>...] mcp --harness <name>` with it (`relayCommand`),
 installs its skills or commands, and can remove both. `--from <checkout>`
 installs from a checkout's `harness/` instead of the published integrations.
 A new harness also needs an entry in `identify.ts`'s `harnesses` table, for its
 session and model variables and process detection, which the relay reads.
 
 - **Claude Code** (`harnesses/claude-code.ts`): the plugin's `.mcp.json` runs
-  `harness/claude-code/scripts/relay`, which reads the `relay` file and execs
-  the recorded Node and CLI. Setup installs the plugin from the `rotta`
+  `harness/claude-code/scripts/relay`, a POSIX shell script that reads the
+  `relay` file and execs the command and arguments. When the command, or an
+  argument that's an absolute path, is gone, it execs the `rotta` on `PATH`.
+  When there's no record, an older release's record, or no `rotta` on `PATH`
+  to fall back on, it answers as a stand-in MCP server with no tools, whose
+  instructions say what's wrong. Setup installs the plugin from the `rotta`
   marketplace.
 - **Codex** (`harnesses/codex.ts`): a plugin's `.mcp.json` can't name a file
   in the plugin, so setup registers the relay with `codex mcp add`, and the
   plugin carries only the skills. `harness/codex/README.md` records what
   Codex gives a stdio server.
-- **pi** (`harnesses/pi.ts`): the extension (`harness/pi/index.ts`) registers
-  the relay with pi's session and model in its environment, again on each
-  model change.
+- **pi** (`harnesses/pi.ts`): the extension (`harness/pi/index.ts`) reads the
+  record from the config file (`recordedRelay`) and registers the relay with
+  pi's session and model in its environment, again on each model change. It
+  has no fallback: without a record it can run, it registers nothing and
+  warns once.
 - **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
   agent and installs the skills into `--skills-dir`.
 
@@ -687,8 +705,39 @@ loops and checks.
 
 ## Packaging and releases
 
-Three packages publish to npm at one shared `YYYY.M.N` version:
+**The CLI's binary.** `mise run cli-build` (`scripts/build-cli.ts`) compiles
+`packages/cli/src/main.ts` with Bun, pinned in `mise.toml`, into single-file
+binaries named `rotta-<os>-<cpu>`. It builds one for each platform in
+`scripts/platforms.ts`: darwin-arm64, darwin-x64, linux-x64 and linux-arm64.
+It writes their `SHA256SUMS` beside them. `--host` builds only this
+machine's, and `--sign` gives the darwin binaries a fresh ad-hoc signature
+with macOS's `codesign`. The build changes three modules as it bundles them:
 
+- `src/packed.ts` gets the CLI package's version, which `rotta --version`
+  prints and which makes `--dir` required.
+- `src/bundledSkills.ts` gets the skills `rotta setup generic` installs.
+- `@effect/sql-sqlite-node` opens databases without `allowExtension`, which
+  the macOS system SQLite under Bun's `node:sqlite` refuses.
+
+The binaries don't load `.env` or `bunfig.toml` from the directory they run
+in, since the relay runs in every project a harness opens. The x64 binaries
+use Bun's baseline runtime, for CPUs without AVX2.
+
+These packages publish to npm at one shared `YYYY.M.N` version:
+
+- **`@michaeldwan/rotta-<os>-<cpu>`**: four platform packages, each holding
+  one binary at `bin/rotta` and limited to its platform by `os` and `cpu`.
+  They have no directory in the repo. `scripts/pack.ts` writes their
+  manifests and READMEs at the CLI package's version and packs them with
+  `npm pack`, since pnpm's pack drops the binary's executable bit.
+- **`rotta`** (`packages/cli`): ships no code of its own. Its `bin` is
+  `bin/rotta`, a `#!/bin/sh` script that finds the platform package npm or
+  pnpm installed with it and execs its binary. It looks in the package's own
+  `node_modules`, as in npm's global layout, and beside the package, as in
+  npm's local layout and pnpm's. On an Apple silicon Mac it falls back to the
+  darwin-x64 binary, which Rosetta runs. With no binary installed, it names
+  the other install routes. `.pnpmfile.mjs` gives the packed manifest its
+  optional dependencies, the four platform packages at its version.
 - **`@michaeldwan/rotta-worker`** (`packages/worker`): `tsdown.config.ts`
   emits `.`, `./access`, and `./config` with declarations, bundling
   `@rotta/core`, `@rotta/server`, the built dashboard assets, and the prime
@@ -696,9 +745,6 @@ Three packages publish to npm at one shared `YYYY.M.N` version:
   workspace, `exports` point at source files and `./config` resolves to
   `src/linkedConfig.ts` (which rebuilds the dashboard and prime on every `cf`
   build).
-- **`rotta`** (`packages/cli`): bundles core and server into `dist/main.js`,
-  baking in the release version via `src/packed.ts` (which also makes `--dir`
-  required).
 - **`@michaeldwan/pi-rotta`** (`harness/pi`): published as-is.
 
 `@rotta/core`, `@rotta/server`, and `@rotta/dashboard` stay private. The Claude
@@ -706,8 +752,28 @@ Code and Codex plugins install directly from GitHub via
 `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`.
 `rotta setup` installs them, and pi's extension from npm.
 
-`scripts/pack.ts` (`mise run pack`) resolves `catalog:`/`workspace:` versions
-and rejects tarballs leaking workspace, catalog, link, file, or `pkg.pr.new`
-specifiers. See [CONTRIBUTING.md](../CONTRIBUTING.md#release) for cutting
-releases and [CONTRIBUTING.md](../CONTRIBUTING.md#checks-and-tests) for the
-test suites and CI sequence.
+`scripts/pack.ts` (`mise run pack`) builds the binaries, or packs the ones
+in `--binaries <dir>`, and packs every package, the platform packages into
+`platforms/`. It resolves `catalog:`/`workspace:` versions and rejects
+tarballs leaking workspace, catalog, link, file, or `pkg.pr.new` specifiers,
+and a `rotta` manifest whose optional dependencies aren't the platform
+packages at its version. `scripts/publish.ts` (`mise run publish`) publishes
+each package after the ones it depends on, so the platform packages go
+before `rotta`.
+
+A release tag runs `.github/workflows/release.yml`. After the CI checks, it
+builds the binaries on a macOS runner with `mise run cli-build -- --sign`,
+publishes the packages, and creates the GitHub release. The release carries
+the four binaries and `SHA256SUMS`, and the worker's, rotta's and pi-rotta's
+tarballs. The darwin binaries are signed ad hoc, not notarized.
+
+`install.sh`, at the repo root, installs a release's binary with no package
+manager. It picks `rotta-<os>-<cpu>` for the machine and downloads it and
+`SHA256SUMS` from the latest release, or the one `ROTTA_VERSION` names.
+`ROTTA_RELEASES_URL` replaces GitHub's releases URL. It refuses a checksum
+mismatch, renames the binary into the path `rotta setup` copies to, and links
+`~/.local/bin/rotta` to it. mise's `github:` backend installs the same
+release asset. See
+[CONTRIBUTING.md](../CONTRIBUTING.md#release) for cutting releases and
+[CONTRIBUTING.md](../CONTRIBUTING.md#checks-and-tests) for the test suites
+and CI sequence.

@@ -6,14 +6,14 @@ rotta is a planning and execution workflow for coding agents, backed by an MCP s
 
 ## Connect your agents
 
-Requires Node 24.
-
 ```sh
 npm install -g rotta
 rotta setup --url https://rotta.example.com
 ```
 
-`rotta setup` saves the server's URL in `~/.config/rotta/config.json` (under `$XDG_CONFIG_HOME` when that's set), signs you in through Cloudflare Access in your browser, and connects each of Claude Code, Codex and pi on your `PATH`. Each one then starts the CLI's relay, `rotta mcp`, in every session's directory. The relay finds the server and project for that directory on each call and signs the call in. Run setup again after upgrading Node or the CLI.
+The CLI is a single binary for macOS and Linux on arm64 and x64, and it doesn't run on Node. This package's `rotta` command is a shell script that runs the binary from the platform package npm or pnpm installs with it as an optional dependency, `@michaeldwan/rotta-<os>-<cpu>`, so don't leave out optional dependencies. The [install script, mise and the GitHub release](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md#install-the-cli) install the same binary without npm.
+
+`rotta setup` saves the server's URL in `~/.config/rotta/config.json` (under `$XDG_CONFIG_HOME` when that's set), signs you in through Cloudflare Access in your browser, and connects each of Claude Code, Codex and pi on your `PATH`. It copies the binary to `~/.local/share/rotta/bin/rotta` (under `$XDG_DATA_HOME` when that's set), and each agent starts the CLI's relay, `rotta mcp`, from that copy in every session's directory. The relay finds the server and project for that directory on each call and signs the call in. After upgrading this package, run `rotta setup` again to copy the new binary into place. Until then, agents keep running the old one.
 
 | Command                                                                                        | What it does                                                                                                                      |
 | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
