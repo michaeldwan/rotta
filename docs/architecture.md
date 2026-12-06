@@ -29,7 +29,7 @@ in the catalog in `pnpm-workspace.yaml`.
 | `packages/dashboard`                                 | `@rotta/dashboard`          | The dashboard, an Effect UI app built into a module of static files                                                |
 | `packages/cli`                                       | `rotta`        | `rotta push` and `rotta pull`, which copy a project between a Worker and local SQLite files; `rotta setup`, which connects a machine's agents; `rotta mcp`, the relay they run; `rotta identify`, `rotta config`, `rotta login` and `rotta logout` |
 | `prime/`                                             |                             | The text agents read: MCP instructions and procedure topics, as Mustache templates                                 |
-| `harness/claude-code`, `harness/codex`, `harness/pi` | `@michaeldwan/pi-rotta` (`harness/pi`)   | Agent integrations: how each agent starts the relay, and the plan, execute and triage entry points                 |
+| `harness/claude-code`, `harness/codex`, `harness/pi`, `harness/antigravity` | `@michaeldwan/pi-rotta` (`harness/pi`) | Agent integrations: how each agent starts the relay, and the plan, execute and triage entry points |
 | `tests/mcp`                                          |                             | Black-box MCP and HTTP suite against a prebuilt Worker                                                             |
 | `tests/workerd`                                      |                             | The core's schema, directory and snapshots on Durable Object SQLite                                                |
 | `examples/cloudflare`                                |                             | The reference deployment repo, depending on the worker package at the current release                              |
@@ -287,8 +287,9 @@ places:
   (`packages/server/src/Identity.ts`, provided in
   `packages/worker/src/app.ts`) reads it back.
 - **agent** -- the MCP client's `clientInfo.name`, without its version, with
-  `codex-mcp-client` recorded as `codex` (`agentOfClient` in
-  `packages/core/src/Actor.ts`). Dashboard writes record agent `web`.
+  `codex-mcp-client` recorded as `codex` and `antigravity-client` recorded as
+  `antigravity` (`agentOfClient` in `packages/core/src/Actor.ts`). Dashboard
+  writes record agent `web`.
 - **host, session, model** -- the `X-Rotta-Host`, `X-Rotta-Session` and
   `X-Rotta-Model` headers the relay sends. Codex gives the relay no session
   or model, so without those headers they come from the
@@ -383,13 +384,14 @@ templates:
   `goal-verification`, `delivery-review`, `triage` and `reference` (the list
   is `primeTopics` in `packages/core/src/tools/inputs.ts`).
 - `<topic>.<harness>.md` -- an optional fragment appended for one harness.
-  Today there are `executing.claude-code.md` and `executing.pi.md`.
+  Today there are `executing.claude-code.md`, `executing.pi.md` and
+  `executing.antigravity.md`.
 - `partials/` -- `claims.md`, included by the header and the `reference`
   topic; `footer.md`, appended to every topic; `no-project.md`.
 
 `renderTopic` in `packages/server/src/prime.ts` picks the harness from the
-client's `clientInfo` (`claude-code`, `codex` or `pi`, anything else renders
-the neutral text) and the deployment's config from `Store.config`. The
+client's `clientInfo` (`claude-code`, `codex`, `pi` or `antigravity`,
+anything else renders the neutral text) and the deployment's config from `Store.config`. The
 config, `models` and per-harness overrides of them, comes from the
 deployment's `config` option and reaches the Worker as the `ROTTA_CONFIG`
 text binding; it fills the model tiers into `executing`. The `after_task` and
@@ -662,6 +664,13 @@ session and model variables and process detection, which the relay reads.
 - **pi** (`harnesses/pi.ts`): the extension (`harness/pi/index.ts`) registers
   the relay with pi's session and model in its environment, again on each
   model change.
+- **Antigravity** (`harnesses/antigravity.ts`): Antigravity starts a plugin's
+  MCP server in the plugin's own directory rather than the workspace, so setup
+  registers the relay with `agy mcp add` and installs the skills-only plugin
+  (`harness/antigravity`) with `agy plugin install`. The relay also follows
+  MCP `roots/list` so multi-workspace ACP sessions resolve their active
+  workspace. `harness/antigravity/README.md` records what Antigravity gives a
+  stdio server.
 - **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
   agent and installs the skills into `--skills-dir`.
 

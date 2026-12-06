@@ -228,3 +228,20 @@ describe("a Codex write's actor", () => {
     });
   });
 });
+
+describe("an Antigravity write's actor", () => {
+  test("records agent antigravity for clientInfo antigravity-client", async () => {
+    const client = createClient(server.url, server.project, { "X-Rotta-Host": "studio" });
+    const { id } = await client.tool<Thing>(
+      "create",
+      { title: "actors: antigravity" },
+      { name: "antigravity-client", version: "v1.0.0" },
+    );
+    const created = await show(id);
+    expect(created.created_by).toEqual({
+      user: testOwner,
+      host: "studio",
+      agent: "antigravity",
+    });
+  });
+});

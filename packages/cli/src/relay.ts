@@ -37,6 +37,10 @@
 //   a provider prefix is recorded as `<provider>/<model>`). pi gives an MCP
 //   server none of them, so the pi extension sets them in the relay's
 //   environment when it registers it.
+// - antigravity: none in the MCP server's environment. Antigravity connects as
+//   `antigravity-client` (recorded as `antigravity`) and advertises MCP
+//   `roots`, which `resolve` in `makeRelay` reads for each session's directory.
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -47,8 +51,9 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
   McpError,
+  RootsListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { isObject } from "@rotta/core";
+import { agentOfClient, isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
 import { contextHeading, listTools, promptList, RottaToolkit } from "@rotta/server";
 import { hookValues } from "./config.ts";
@@ -173,11 +178,31 @@ const sourceText: Record<ProjectSource, string> = {
  */
 export const contextBlock = (
   identity: Identity,
-  state: { readonly unknown?: boolean; readonly problem?: Refused } = {},
+  state: {
+    readonly unknown?: boolean;
+    readonly problem?: Refused;
+    /**
+     * Set for a harness whose sessions can switch workspace roots after
+     * `initialize` (Antigravity ACP): don't present the startup directory's
+     * project as fixed for the whole session.
+     */
+    readonly dynamicWorkspace?: boolean;
+  } = {},
 ): string => {
   const lines = [contextHeading, ""];
   const { project, url } = identity;
-  if (project.value !== undefined) {
+  if (state.dynamicWorkspace === true) {
+    if (project.value !== undefined && state.unknown !== true) {
+      const from = sourceText[project.source];
+      lines.push(
+        `  project: ${project.value} (from ${from} at startup; calls without \`project\` follow the active workspace root)`,
+      );
+    } else {
+      lines.push(
+        "  project: follows the active workspace root (resolved after initialization). Omit `project` to use the active workspace's project, or pass `project` explicitly.",
+      );
+    }
+  } else if (project.value !== undefined) {
     const from = sourceText[project.source];
     lines.push(
       state.unknown === true
@@ -214,18 +239,22 @@ const offlineIntro =
  * block in place of the server's, or the offline intro and the context block
  * saying why the server couldn't be asked.
  */
-export const sessionInstructions = (identity: Identity, discovered: Forwarded): string => {
+export const sessionInstructions = (
+  identity: Identity,
+  discovered: Forwarded,
+  options: { readonly dynamicWorkspace?: boolean } = {},
+): string => {
   const upstream = discovered.ok ? discovered.result["instructions"] : undefined;
   if (typeof upstream !== "string") {
     const problem = discovered.ok
       ? { code: "server_error", message: "the server's instructions were missing" }
       : discovered.refused;
-    return `${offlineIntro}\n${contextBlock(identity, { problem })}`;
+    return `${offlineIntro}\n${contextBlock(identity, { problem, ...options })}`;
   }
   const at = upstream.indexOf(`\n${contextHeading}`);
   const header = at === -1 ? upstream : upstream.slice(0, at);
   const unknown = at !== -1 && /^ {2}project: .*\(unknown\)\s*$/m.test(upstream.slice(at));
-  return `${header.trimEnd()}\n\n${contextBlock(identity, { unknown })}`;
+  return `${header.trimEnd()}\n\n${contextBlock(identity, { unknown, ...options })}`;
 };
 
 /** The relay's MCP server, with its instructions fetched, before it's connected to a transport. */
@@ -238,7 +267,96 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   // at all when the harness is given.
   const table =
     options.harness === undefined ? (options.processes ?? readProcessTable)() : undefined;
-  const resolve = () => identify({ cwd, env, harness: options.harness, processes: () => table });
+  // Antigravity ACP appends the session's workspace directory to MCP `roots`
+  // and fires `notifications/roots/list_changed` when workspaces change. Only
+  // Antigravity follows this root-order convention; other MCP clients keep
+  // their launch directory.
+  type RootsState =
+    | { readonly kind: "unused" }
+    | { readonly kind: "ready"; readonly dir: string | undefined }
+    | { readonly kind: "stale"; readonly reason: string };
+  let rootsState: RootsState = { kind: "unused" };
+  let rootsGeneration = 0;
+  let rootsRead: Promise<void> = Promise.resolve();
+  const identifyAt = (dir: string) =>
+    identify({ cwd: dir, env, harness: options.harness, processes: () => table });
+  const isAntigravity = () =>
+    options.harness === "antigravity" ||
+    agentOfClient(server?.getClientVersion()?.name) === "antigravity";
+
+  /**
+   * Resolves the active session's identity, waiting for any in-flight roots
+   * read (bounded by `timeoutMs` when given). Fails with a refusal when the
+   * workspace roots couldn't be refreshed, so implicit calls never fall back
+   * to a previous workspace.
+   */
+  const resolveSession = async (
+    timeoutMs?: number,
+  ): Promise<
+    | { readonly ok: true; readonly identity: Identity }
+    | { readonly ok: false; readonly refused: Refused }
+  > => {
+    if (timeoutMs === undefined) {
+      await rootsRead;
+    } else {
+      await within(rootsRead, timeoutMs, () => {});
+    }
+    if (rootsState.kind === "stale") {
+      const reason = rootsState.reason;
+      readRoots();
+      return {
+        ok: false,
+        refused: {
+          code: "workspace_unavailable",
+          message: `couldn't read the active workspace from the client's MCP roots: ${reason}`,
+          fix: `retry the call once the workspace is ready.`,
+        },
+      };
+    }
+    const dir = rootsState.kind === "ready" ? (rootsState.dir ?? cwd) : cwd;
+    return { ok: true, identity: identifyAt(dir) };
+  };
+
+  const readRoots = () => {
+    if (!isAntigravity() || !server?.getClientCapabilities()?.roots) return;
+    const gen = ++rootsGeneration;
+    let settled = false;
+    const work = (async () => {
+      try {
+        const { roots } = await server.listRoots();
+        if (gen !== rootsGeneration) return;
+        const dirs = roots.flatMap((root) => {
+          try {
+            return [fileURLToPath(root.uri)];
+          } catch {
+            return [];
+          }
+        });
+        // Antigravity puts the active session's workspace last. Never skip an
+        // unconfigured active workspace to inherit an earlier root's project.
+        const activeDir = dirs.at(-1);
+        rootsState = { kind: "ready", dir: activeDir };
+        settled = true;
+        // If switching workspaces routes to a different server, invalidate cached lists.
+        reached(identifyAt(activeDir ?? cwd).url.value);
+      } catch (error) {
+        if (gen !== rootsGeneration) return;
+        rootsState = {
+          kind: "stale",
+          reason: error instanceof Error ? error.message : String(error),
+        };
+        settled = true;
+      }
+    })();
+    rootsRead = within(work, listTimeoutMs, () => {
+      if (!settled && gen === rootsGeneration) {
+        rootsState = {
+          kind: "stale",
+          reason: `roots/list didn't answer within ${listTimeoutMs / 1000} seconds`,
+        };
+      }
+    });
+  };
 
   let bundledTools: ReadonlyArray<Record<string, unknown>> | undefined;
   const bundled = () => (bundledTools ??= listTools(RottaToolkit));
@@ -278,10 +396,18 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     probe = setInterval(() => {
       if (probing) return;
       probing = true;
-      const identity = resolve();
-      void forward(identity, "tools/list", {}, { timeoutMs: listTimeoutMs })
-        .then((answer) => {
-          if (answer.ok || answer.answered === true) reached(identity.url.value);
+      void resolveSession(listTimeoutMs)
+        .then(async (resolved) => {
+          if (!resolved.ok) return;
+          const answer = await forward(
+            resolved.identity,
+            "tools/list",
+            {},
+            {
+              timeoutMs: listTimeoutMs,
+            },
+          );
+          if (answer.ok || answer.answered === true) reached(resolved.identity.url.value);
         })
         .catch(() => {})
         .finally(() => {
@@ -301,12 +427,20 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     params: Record<string, unknown>,
     fallback: () => unknown,
   ): Promise<Record<string, unknown>> => {
-    const identity = resolve();
+    const deadline = Date.now() + listTimeoutMs;
+    const resolved = await resolveSession(listTimeoutMs);
+    const remaining = deadline - Date.now();
+    if (!resolved.ok || remaining <= 0) {
+      listed(kind, "bundled");
+      return { [kind]: fallback() };
+    }
+    const { identity } = resolved;
     const answer = await within(
-      forward(identity, `${kind}/list`, params, { timeoutMs: listTimeoutMs }).catch(
-        (): Forwarded => ({ ok: false, refused: { code: "server_error", message: "" } }),
-      ),
-      listTimeoutMs,
+      forward(identity, `${kind}/list`, params, { timeoutMs: remaining }).catch((): Forwarded => ({
+        ok: false,
+        refused: { code: "server_error", message: "" },
+      })),
+      remaining,
       (): Forwarded => ({ ok: false, refused: { code: "server_unreachable", message: "" } }),
     );
     if (answer.ok && Array.isArray(answer.result[kind]) && identity.url.value !== undefined) {
@@ -415,7 +549,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     return rest;
   };
 
-  const started = resolve();
+  const started = identifyAt(cwd);
   // Whatever goes wrong, the relay starts and each call reports its own cause.
   // A harness waits only so long for a server to start, and renewing a
   // sign-in can wait for another relay's lock, so the relay starts without
@@ -445,7 +579,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     { name: "rotta", version },
     {
       capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
-      instructions: sessionInstructions(started, discovered),
+      instructions: sessionInstructions(started, discovered, {
+        dynamicWorkspace: options.harness === "antigravity",
+      }),
     },
   );
 
@@ -453,6 +589,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     clearInterval(probe);
     probe = undefined;
   };
+
+  server.oninitialized = readRoots;
+  server.setNotificationHandler(RootsListChangedNotificationSchema, readRoots);
 
   server.setRequestHandler(
     ListToolsRequestSchema,
@@ -465,7 +604,6 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   );
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const identity = resolve();
     const args = request.params.arguments ?? {};
     const named = args["project"];
     // A `project` argument is the call's project, sent as the header the
@@ -475,6 +613,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
       if (problem !== undefined)
         return toolError({ code: "validation", message: problem, path: "project" });
     }
+    const resolved = await resolveSession();
+    if (!resolved.ok) return toolError(resolved.refused);
+    const { identity } = resolved;
     const forwarded = await forward(identity, "tools/call", paramsOf(request.params), {
       project: typeof named === "string" ? named : undefined,
       meta: metaOf(request.params),
@@ -486,7 +627,12 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   });
 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
-    const identity = resolve();
+    const resolved = await resolveSession();
+    if (!resolved.ok) {
+      const { message, fix } = resolved.refused;
+      throw new McpError(ErrorCode.InternalError, fix ? `${message}. Fix: ${fix}` : message);
+    }
+    const { identity } = resolved;
     const forwarded = await forward(identity, "prompts/get", paramsOf(request.params), {
       meta: metaOf(request.params),
     });

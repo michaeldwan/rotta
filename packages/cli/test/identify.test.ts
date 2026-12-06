@@ -292,6 +292,11 @@ describe("the harness", () => {
     ["node /usr/lib/node_modules/@openai/codex/bin/codex.js", "codex"],
     ["/Users/me/.local/share/mise/installs/pi/latest/pi/pi --no-session -p hi", "pi"],
     ["node /usr/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js", "pi"],
+    ["/Users/me/.local/share/mise/installs/antigravity-cli/latest/agy -p hi", "antigravity"],
+    [
+      "/Users/me/.t3/userdata/providers/antigravity/antigravity-acp/bin/antigravity-acp",
+      "antigravity",
+    ],
     ["/bin/zsh -c pi", undefined],
     ["node /x/rotta/packages/cli/src/main.ts identify", undefined],
     ["/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)", undefined],
@@ -390,6 +395,11 @@ describe("the harness", () => {
       name: "codex",
       source: "environment",
       session: "codex-thread",
+    });
+    assert.deepStrictEqual(harness({ ANTIGRAVITY_CONVERSATION_ID: "agy-conv" }), {
+      name: "antigravity",
+      source: "environment",
+      session: "agy-conv",
     });
     const several = harness({ CODEX_THREAD_ID: "t", CLAUDE_CODE_SESSION_ID: "c" });
     assert.strictEqual(several.name, "unknown");

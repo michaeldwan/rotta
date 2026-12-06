@@ -3,6 +3,7 @@
 // scratch repository with a bare origin, under a git config of its own, and
 // scripts/release under a `date` that says January 2026.
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,18 +11,16 @@ import { assert, describe, it } from "vitest";
 import { tempDir as makeTempDir } from "./processes.ts";
 import { notReleaseTags, releaseTags } from "./releaseTags.ts";
 
-const scripts = fileURLToPath(new URL("../../../scripts/", import.meta.url));
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
+const scripts = join(checkout, "scripts");
 
 const tempDir = () => makeTempDir("rotta-release-");
 
-/** The files whose top-level version a release sets. */
-const versioned = [
-  "packages/cli/package.json",
-  "packages/worker/package.json",
-  "harness/pi/package.json",
-  "harness/claude-code/.claude-plugin/plugin.json",
-  "harness/codex/.codex-plugin/plugin.json",
-];
+/** The files whose top-level version a release sets, from scripts/release-manifests. */
+const versioned = readFileSync(join(scripts, "release-manifests"), "utf8")
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line !== "");
 
 /** The example deployment, whose dependency on the worker a release sets. */
 const example = "examples/cloudflare/package.json";
@@ -93,6 +92,10 @@ const repository = async (version: string) => {
       mode: 0o755,
     });
   }
+  await writeFile(
+    join(root, "scripts", "release-manifests"),
+    await readFile(join(scripts, "release-manifests")),
+  );
   await setVersion(root, version);
   git(root, "add", ".");
   git(root, "commit", "--quiet", "-m", "one");
@@ -106,6 +109,15 @@ const repository = async (version: string) => {
       run(root, join(root, "scripts", name), ...args),
   };
 };
+
+describe("scripts/release-manifests", () => {
+  it("names real manifests in the checkout, including every harness plugin", () => {
+    assert.isAbove(versioned.length, 0);
+    for (const file of versioned) {
+      assert.isTrue(existsSync(join(checkout, file)), `${file} exists in checkout`);
+    }
+  });
+});
 
 describe("scripts/check-release-tag", () => {
   it("accepts every release tag whose version the versioned files set", async () => {

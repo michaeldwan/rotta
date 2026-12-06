@@ -9,7 +9,8 @@
 // harness's session and model variables and its process detection, which the
 // relay reads.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isObject } from "@rotta/core";
 import type { RelayPaths } from "../config.ts";
@@ -264,6 +265,101 @@ export const jsonListing = <T>(
     );
   }
   return items as ReadonlyArray<T>;
+};
+
+/** Whether two sets of environment variables are the same, in any order. */
+export const sameEnv = (
+  a: Readonly<Record<string, string>> | null | undefined,
+  b: Readonly<Record<string, string>>,
+): boolean => {
+  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
+  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
+  return JSON.stringify(left) === JSON.stringify(right);
+};
+
+/** A harness's existing `rotta` MCP server entry, normalized for comparison. */
+export interface RegisteredServer {
+  readonly enabled: boolean;
+  readonly stdio: boolean;
+  readonly command?: string | undefined;
+  readonly args?: ReadonlyArray<string> | null | undefined;
+  readonly env?: Readonly<Record<string, string>> | null | undefined;
+  readonly url?: string | undefined;
+}
+
+const matchesRelay = (entry: RegisteredServer, relay: RelayCommand): boolean =>
+  entry.stdio &&
+  entry.url === undefined &&
+  entry.command === relay.command &&
+  JSON.stringify(entry.args ?? []) === JSON.stringify(relay.args) &&
+  sameEnv(entry.env, relay.env);
+
+const describeRegistered = (entry: RegisteredServer): string => {
+  if (entry.url !== undefined) return `the server at ${entry.url}`;
+  if (entry.command !== undefined) {
+    return `\`${[entry.command, ...(entry.args ?? [])].join(" ")}\``;
+  }
+  return "another server";
+};
+
+/**
+ * Registers the relay when the harness's existing `rotta` server is missing,
+ * disabled, or runs something else, classifying the change consistently across
+ * harnesses that write a user-level MCP server entry.
+ */
+export const registerRelayServer = (options: {
+  readonly title: string;
+  readonly existing: RegisteredServer | undefined;
+  readonly relay: RelayCommand;
+  readonly apply: () => void;
+  readonly reload: string;
+}): StepResult => {
+  const { title, existing, relay, apply, reload } = options;
+  const command = [relay.command, ...relay.args].join(" ");
+  if (existing !== undefined && existing.enabled && matchesRelay(existing, relay)) {
+    return { status: "unchanged", detail: `${title}'s rotta server runs \`${command}\`` };
+  }
+  apply();
+  const was =
+    existing === undefined
+      ? `registered ${title}'s rotta server:`
+      : matchesRelay(existing, relay)
+        ? `enabled ${title}'s rotta server:`
+        : `replaced ${title}'s rotta server, ${describeRegistered(existing)}, with`;
+  return { status: "changed", detail: `${was} \`${command}\`; ${reload}` };
+};
+
+/**
+ * A digest of every file under `root`: its path, mode and content, or "" when
+ * there's no file. Comparing it before and after a harness installs a plugin
+ * tells whether the install changed the installed copy.
+ */
+export const directoryDigest = (root: string): string => {
+  const hash = createHash("sha256");
+  let files = 0;
+  const walk = (dir: string, relative: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(dir, entry.name);
+      const at = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        hash.update(`d ${at}\n`);
+        walk(path, at);
+      } else if (entry.isFile()) {
+        files++;
+        hash.update(`f ${at} ${statSync(path).mode.toString(8)}\n`);
+        hash.update(readFileSync(path));
+        hash.update("\n");
+      }
+    }
+  };
+  walk(root, "");
+  return files === 0 ? "" : hash.digest("hex");
 };
 
 /** The `name` in the package.json at `dir`, or undefined. */

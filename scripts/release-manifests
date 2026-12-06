@@ -1,0 +1,6 @@
+packages/cli/package.json
+packages/worker/package.json
+harness/pi/package.json
+harness/claude-code/.claude-plugin/plugin.json
+harness/codex/.codex-plugin/plugin.json
+harness/antigravity/plugin.json

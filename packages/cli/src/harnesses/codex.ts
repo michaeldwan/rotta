@@ -10,13 +10,12 @@
 // `rotta` marketplace on GitHub, or from a checkout added as a local
 // marketplace. Codex installs a plugin by copying it into its cache, so the
 // plugin is added again on every run to pick up changes.
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
+  directoryDigest,
   type HarnessAdapter,
   type IntegrationSource,
   isPublishedRepositoryUrl,
@@ -24,6 +23,8 @@ import {
   marketplace,
   marketplaceSource,
   plugin,
+  type RegisteredServer,
+  registerRelayServer,
   type RelayCommand,
   runOrThrow,
   type StepResult,
@@ -57,31 +58,14 @@ const rottaServer = (context: AdapterContext): McpServer | undefined =>
     (entry) => entry.name === server,
   );
 
-const sameEnv = (
-  a: Readonly<Record<string, string>> | null | undefined,
-  b: Readonly<Record<string, string>>,
-): boolean => {
-  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
-  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
-  return JSON.stringify(left) === JSON.stringify(right);
-};
-
-/** Whether the listed server, enabled, runs the relay as `relay` says. */
-const runsRelay = (entry: McpServer, relay: RelayCommand): boolean =>
-  entry.enabled !== false &&
-  entry.transport?.type === "stdio" &&
-  entry.transport.command === relay.command &&
-  JSON.stringify(entry.transport.args ?? []) === JSON.stringify(relay.args) &&
-  sameEnv(entry.transport.env, relay.env);
-
-const describeServer = (entry: McpServer): string => {
-  const transport = entry.transport;
-  if (transport?.url !== undefined) return `the server at ${transport.url}`;
-  if (transport?.command !== undefined) {
-    return `\`${[transport.command, ...(transport.args ?? [])].join(" ")}\``;
-  }
-  return "another server";
-};
+const normalizeServer = (entry: McpServer): RegisteredServer => ({
+  enabled: entry.enabled !== false,
+  stdio: entry.transport?.type === "stdio",
+  command: entry.transport?.command,
+  args: entry.transport?.args,
+  env: entry.transport?.env,
+  url: entry.transport?.url,
+});
 
 /** `codex mcp add`'s arguments for the relay: each variable, then the command. */
 export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
@@ -97,20 +81,15 @@ export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
 const register = async (context: AdapterContext): Promise<StepResult> => {
   const relay = context.relay(name);
   const existing = rottaServer(context);
-  const command = [relay.command, ...relay.args].join(" ");
-  if (existing !== undefined && runsRelay(existing, relay)) {
-    return { status: "unchanged", detail: `Codex's rotta server runs \`${command}\`` };
-  }
-  // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
-  // older entry's url, headers helper or env goes with it.
-  codex(context, mcpAddArguments(relay));
-  const was =
-    existing === undefined
-      ? "registered Codex's rotta server:"
-      : runsRelay({ ...existing, enabled: true }, relay)
-        ? "enabled Codex's rotta server:"
-        : `replaced Codex's rotta server, ${describeServer(existing)}, with`;
-  return { status: "changed", detail: `${was} \`${command}\`; new Codex threads start it` };
+  return registerRelayServer({
+    title: "Codex",
+    existing: existing === undefined ? undefined : normalizeServer(existing),
+    relay,
+    // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
+    // older entry's url, headers helper or env goes with it.
+    apply: () => void codex(context, mcpAddArguments(relay)),
+    reload: "new Codex threads start it",
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -182,32 +161,7 @@ const codexHome = (env: NodeJS.ProcessEnv): string | undefined => {
 export const installedDigest = (env: NodeJS.ProcessEnv): string => {
   const home = codexHome(env);
   if (home === undefined) return "";
-  const root = join(home, "plugins", "cache", marketplace, "rotta");
-  const hash = createHash("sha256");
-  let files = 0;
-  const walk = (dir: string, relative: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const path = join(dir, entry.name);
-      const at = `${relative}/${entry.name}`;
-      if (entry.isDirectory()) {
-        hash.update(`d ${at}\n`);
-        walk(path, at);
-      } else if (entry.isFile()) {
-        files++;
-        hash.update(`f ${at} ${statSync(path).mode.toString(8)}\n`);
-        hash.update(readFileSync(path));
-        hash.update("\n");
-      }
-    }
-  };
-  walk(root, "");
-  return files === 0 ? "" : hash.digest("hex");
+  return directoryDigest(join(home, "plugins", "cache", marketplace, "rotta"));
 };
 
 const restart = "start a new Codex thread to load it";
