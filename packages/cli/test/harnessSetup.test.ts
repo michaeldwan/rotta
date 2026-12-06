@@ -302,10 +302,10 @@ describe("rotta setup", () => {
     assert.strictEqual(one.calls.length, 2);
   });
 
-  it("records the script a symlink names, and warns about a package runner's cache", async () => {
+  it("records the script a symlink names", async () => {
     const dir = await tempDir("rotta-paths-");
-    await mkdir(join(dir, "_npx", "pkg"), { recursive: true });
-    const script = join(dir, "_npx", "pkg", "main.js");
+    await mkdir(join(dir, "pkg"), { recursive: true });
+    const script = join(dir, "pkg", "main.js");
     await writeFile(script, "");
     await mkdir(join(dir, "bin"));
     await symlink(script, join(dir, "bin", "rotta"));
@@ -315,9 +315,6 @@ describe("rotta setup", () => {
       cli.kind === "script" ? realpathSync(cli.runtime) : undefined,
       realpathSync(process.execPath),
     );
-    const s = await scratchHome();
-    const report = await setup(s, { url: "http://127.0.0.1:8787/mcp", adapters: [], cli });
-    assert.include(report.relay?.warning ?? "", "npm install -g rotta");
   });
 
   it("replaces a relay that isn't a record, as earlier versions wrote, and finds the URL beside it", async () => {

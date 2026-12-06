@@ -20,7 +20,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   configFile,
   dropInvalidRelay,
@@ -112,13 +112,11 @@ export interface SetupReport {
   readonly sign_in?: SignInReport;
   /**
    * The recorded command and arguments; whether setup changed the record or
-   * the binary at `command`; the binary it copied there, when it did; and a
-   * warning when the record may not last.
+   * the binary at `command`; and the binary it copied there, when it did.
    */
   readonly relay?: RelayRecord & {
     readonly changed: boolean;
     readonly copied_from?: string;
-    readonly warning?: string;
   };
   readonly source: IntegrationSource;
   readonly harnesses: ReadonlyArray<HarnessReport>;
@@ -288,12 +286,6 @@ const homebrewLink = (installed: string): string | undefined => {
   return real(link) === installed ? link : undefined;
 };
 
-/** Why the recorded script may not last, or undefined. */
-const transientScript = (script: string): string | undefined =>
-  script.split(sep).some((segment) => segment === "_npx" || segment === "dlx")
-    ? `${script} is in a package runner's cache, which can be cleared; install the CLI (npm install -g rotta) and run \`rotta setup\` again`
-    : undefined;
-
 /** Picks the adapters to run: the named ones, else every installed one setup may choose. */
 const choose = (
   all: ReadonlyArray<HarnessAdapter>,
@@ -420,12 +412,10 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
     };
     const copied = cli.kind === "binary" && installBinary(cli.path, record.command);
     const recorded = recordRelay(record, env);
-    const warning = cli.kind === "script" ? transientScript(cli.script) : undefined;
     relay = {
       ...record,
       changed: copied || recorded.changed,
       ...(copied ? { copied_from: cli.path } : {}),
-      ...(warning ? { warning } : {}),
     };
     signIn = await ensureSignIn(
       url.value,
