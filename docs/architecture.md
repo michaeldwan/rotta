@@ -556,10 +556,12 @@ copies a project from a local store to a Worker, and `pull` copies one back. [Cl
 covers using them.
 
 A local store is a directory of SQLite files, opened through
-`packages/cli/src/sqlite.ts`: `@effect/sql-sqlite-node` under Node, and
+`packages/cli/src/platform.ts`: `@effect/sql-sqlite-node` under Node, and
 `@effect/sql-sqlite-bun` in the binary. On macOS, Bun's SQLite is the
-system's. A store holds `directory.db`, `projects/<project>.db`
-with each `/` in the name written as `+`, and backups under `backups/`.
+system's. The same module gives the CLI its Effect platform services and
+`runMain`, from `@effect/platform-node` or `@effect/platform-bun`. A store
+holds `directory.db`, `projects/<project>.db` with each `/` in the name
+written as `+`, and backups under `backups/`.
 Without `--dir`, the store is the checkout's `storage/dev`
 (`packages/cli/src/environment.ts`); the binary has no default and refuses.
 Opening an
@@ -720,9 +722,10 @@ with macOS's `codesign`. The build changes three modules as it bundles them:
 - `src/packed.ts` gets the CLI package's version, which `rotta --version`
   prints and which makes `--dir` required.
 - `src/bundledSkills.ts` gets the skills `rotta setup generic` installs.
-- `src/sqlite.ts` becomes `src/sqliteBun.ts`, which opens databases with
-  `@effect/sql-sqlite-bun`. The build fails if anything else imports
-  `@effect/sql-sqlite-node`.
+- `src/platform.ts` becomes `src/platformBun.ts`, which opens databases
+  with `@effect/sql-sqlite-bun` and takes its services and `runMain` from
+  `@effect/platform-bun`. The build fails if anything else imports
+  `@effect/sql-sqlite-node` or `@effect/platform-node`.
 
 The binaries don't load `.env` or `bunfig.toml` from the directory they run
 in, since the relay runs in every project a harness opens. The x64 binaries

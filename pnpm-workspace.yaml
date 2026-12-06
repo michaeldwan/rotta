@@ -13,6 +13,7 @@ packages:
 # them as "catalog:" so the version is set only here.
 catalog:
   effect: 4.1.6
+  '@effect/platform-bun': 4.1.6
   '@effect/platform-node': 4.1.6
   '@effect/sql-sqlite-bun': 4.1.6
   '@effect/sql-sqlite-do': 4.1.6

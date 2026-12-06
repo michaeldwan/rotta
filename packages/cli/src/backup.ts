@@ -5,7 +5,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describeCause } from "./describeCause.ts";
-import { layerSqlite } from "./sqlite.ts";
+import { layerSqlite } from "./platform.ts";
 
 /**
  * Why a backup was taken: `manual` by `rotta push` for the rows it sends,

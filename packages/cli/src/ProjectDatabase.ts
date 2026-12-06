@@ -3,7 +3,7 @@ import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { existsSync } from "node:fs";
 import * as Backup from "./backup.ts";
-import { layerSqlite } from "./sqlite.ts";
+import { layerSqlite } from "./platform.ts";
 
 /**
  * The oldest SQLite the schema, views and core queries work on: the JSON

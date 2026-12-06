@@ -26,10 +26,11 @@
 //   (src/environment.ts).
 // - src/bundledSkills.ts gets the checkout's skills, which `rotta setup
 //   generic` installs.
-// - src/sqlite.ts becomes src/sqliteBun.ts, so the binary opens its
-//   databases with @effect/sql-sqlite-bun on bun:sqlite. The build fails if
-//   anything still imports @effect/sql-sqlite-node, which on Bun would run on
-//   its node:sqlite compatibility layer.
+// - src/platform.ts becomes src/platformBun.ts, so the binary opens its
+//   databases with @effect/sql-sqlite-bun on bun:sqlite and runs on
+//   @effect/platform-bun's services and runMain. The build fails if anything
+//   still imports @effect/sql-sqlite-node or @effect/platform-node, the Node
+//   packages those replace.
 //
 // A compiled Bun binary otherwise loads .env and bunfig.toml from the
 // directory it runs in, setting variables and running bunfig's preload
@@ -73,10 +74,13 @@ const changes = (): ReadonlyArray<Change> => [
     `export const bundledSkills = () => ${JSON.stringify(readSkills(join(root, ...skillsPath)))};\n`,
   ),
   replaceModule(
-    join(source, "sqlite.ts"),
-    `export * from ${JSON.stringify(join(source, "sqliteBun.ts"))};\n`,
+    join(source, "platform.ts"),
+    `export * from ${JSON.stringify(join(source, "platformBun.ts"))};\n`,
   ),
 ];
+
+/** The Node packages src/platformBun.ts replaces, which nothing in the binary may import. */
+const nodePackages = /^@effect\/(sql-sqlite-node|platform-node)(\/|$)/;
 
 /**
  * Bun's compile target for `platform`. For x64 it's Bun's baseline runtime,
@@ -124,7 +128,7 @@ const build = async (
   const binaries: Array<string> = [];
   for (const platform of targets) {
     const changed = new Set<string>();
-    const nodeClientImporters = new Set<string>();
+    const nodeImports = new Set<string>();
     const outfile = join(out, binaryName(platform));
     const result = await Bun.build({
       entrypoints: [join(source, "main.ts")],
@@ -138,8 +142,8 @@ const build = async (
         {
           name: "rotta-cli-changes",
           setup(builder) {
-            builder.onResolve({ filter: /^@effect\/sql-sqlite-node(\/|$)/ }, ({ importer }) => {
-              nodeClientImporters.add(importer);
+            builder.onResolve({ filter: nodePackages }, ({ path, importer }) => {
+              nodeImports.add(`${importer} imports ${path}`);
               return undefined;
             });
             for (const change of modules) {
@@ -161,9 +165,9 @@ const build = async (
         `building ${binaryName(platform)} failed:\n${result.logs.map(String).join("\n")}`,
       );
     }
-    if (nodeClientImporters.size > 0) {
+    if (nodeImports.size > 0) {
       throw new Error(
-        `building ${binaryName(platform)}: ${[...nodeClientImporters].join(", ")} import @effect/sql-sqlite-node; the binary opens databases through src/sqlite.ts, which it builds as src/sqliteBun.ts`,
+        `building ${binaryName(platform)}: ${[...nodeImports].join(", ")}; the binary takes these through src/platform.ts, which it builds as src/platformBun.ts`,
       );
     }
     // A module that moved would go into the binary unchanged.

@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@effect/platform-bun':
+      specifier: 4.1.6
+      version: 4.1.6
     '@effect/platform-node':
       specifier: 4.1.6
       version: 4.1.6
@@ -64,6 +67,9 @@ importers:
 
   packages/cli:
     devDependencies:
+      '@effect/platform-bun':
+        specifier: 'catalog:'
+        version: 4.1.6(effect@4.1.6)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.6(effect@4.1.6)(redis@6.2.1(@opentelemetry/api@1.9.0))
@@ -571,6 +577,11 @@ packages:
   '@earendil-works/pi-tui@1.0.0':
     resolution: {integrity: sha512-JsT7kXnpZA2YOtQu6RyriyxEO0eJIzPyfiH09bH+OLN5+s18HYkwaUD/tBkjhnSfMu6/50CQPRYJagzSP6HdPw==}
     engines: {node: '>=22.19.0'}
+
+  '@effect/platform-bun@4.1.6':
+    resolution: {integrity: sha512-5CINIx/JuIO/VTXbfFtKV+eCzEwXGPcUJD1nnuTQDxx7oYHPcc+g3gJylBt1oKxXrAqhwR3Gxq4oTs4n21OCRQ==}
+    peerDependencies:
+      effect: ^4.1.6
 
   '@effect/platform-node-shared@4.1.6':
     resolution: {integrity: sha512-RWKHX5TEZet2KC/NlBu5prBkZT30m6h8YTSWfJM0wIw0BNMkfEzCuH6N5HOw8mUudclWp5z1XTzsZ7xg0h+6Qw==}
@@ -3546,6 +3557,14 @@ snapshots:
     dependencies:
       get-east-asian-width: 1.6.0
       marked: 18.0.11
+
+  '@effect/platform-bun@4.1.6(effect@4.1.6)':
+    dependencies:
+      '@effect/platform-node-shared': 4.1.6(effect@4.1.6)
+      effect: 4.1.6
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
 
   '@effect/platform-node-shared@4.1.6(effect@4.1.6)':
     dependencies:

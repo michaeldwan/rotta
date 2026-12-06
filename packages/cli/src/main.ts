@@ -5,13 +5,13 @@
 // with config; signs in to a server for the relay with login and logout; and
 // runs the relay a harness starts in each session with mcp; and connects this
 // machine's harnesses to a server, once, with setup.
-import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { identify } from "./identify.ts";
+import { layerServices, runMain } from "./platform.ts";
 import { runRelay } from "./relay.ts";
 import { runningCli, runSetup } from "./setup.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
@@ -492,8 +492,8 @@ Command.run(rotta, { version }).pipe(
       formatVersion: (name, version) => `${name} ${version}`,
     }),
   ),
-  Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain({
+  Effect.provide(layerServices),
+  runMain({
     disableErrorReporting: true,
     // Interrupting a push or pull is a failure (`interruptedExit`).
     teardown: (exit, onExit) => {

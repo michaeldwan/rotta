@@ -36,6 +36,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-bun": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
