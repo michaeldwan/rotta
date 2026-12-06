@@ -9,7 +9,8 @@
  * missing and how to fix it. The command is the one `rotta setup` recorded
  * as the config file's `relay`, an absolute path since the CLI may not be on
  * pi's PATH, with its arguments, then `mcp --harness pi`. Without one it can
- * run, the extension registers no server and says once to run `rotta setup`.
+ * run, the extension registers no server and says once what's wrong, to run
+ * `rotta setup`, and how to install the CLI.
  *
  * pi gives a stdio server its own environment, which holds no session or
  * model, so the extension adds them: `PI_SESSION_ID`, pi's session id, and
@@ -75,67 +76,95 @@ export interface RelayRecord {
   readonly args?: ReadonlyArray<string>;
 }
 
-const runSetup = "Run `rotta setup` (install the CLI first with `npm install -g rotta`)";
+/** The ways to install the CLI, as the rotta package's launcher names them (packages/cli/bin/rotta). */
+const install =
+  "`curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh`, " +
+  "`npm install -g rotta`, `mise use -g github:michaeldwan/rotta`, " +
+  "or a download from https://github.com/michaeldwan/rotta/releases/latest";
+
+const runSetup =
+  "Run `rotta setup` in a terminal, then start a new session or run /reload. " +
+  `Install or upgrade the rotta CLI first if needed: ${install}.`;
 
 /**
  * The record in the plain `relay` file setup writes beside the config file,
  * as a `command=<path>` line and one `arg=<value>` line per argument, or
- * undefined.
+ * undefined when there's no file or it names no command.
  */
-function relayFileRecord(file: string): { command?: string; args: string[] } | undefined {
+function relayFileRecord(file: string): RelayRecord | undefined {
   let text: string;
   try {
-    text = readFileSync(join(dirname(file), "relay"), "utf8");
+    text = readFileSync(file, "utf8");
   } catch {
     return undefined;
   }
   const lines = text.split("\n");
   const command = lines.find((line) => line.startsWith("command="))?.slice("command=".length);
+  if (!command) return undefined;
   const args = lines
     .filter((line) => line.startsWith("arg="))
     .map((line) => line.slice("arg=".length));
-  return { ...(command === undefined ? {} : { command }), args };
+  return { command, args };
 }
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /**
  * The relay's command as `rotta setup` recorded it in the config file's
- * `relay`, or why there's none to run: no config file, no record, or a
- * recorded command that's gone. When the config file isn't valid JSON, the
- * same command comes from the `relay` file setup writes beside it, so the
- * relay still starts and reports the invalid file itself.
+ * `relay`, or what's wrong and how to fix it: no config file, no record, the
+ * `{node, cli}` record an older rotta's setup wrote, or a recorded command,
+ * or an argument naming a file (a checkout's script run under Node), that's
+ * gone. When the config file isn't valid JSON, the same command comes from
+ * the `relay` file setup writes beside it, so the relay still starts and
+ * reports the invalid file itself.
  */
 export function recordedRelay(
   env: NodeJS.ProcessEnv = process.env,
 ): RelayRecord | { readonly problem: string } {
-  const file = configFile(env);
+  const config = configFile(env);
   let text: string;
   try {
-    text = readFileSync(file, "utf8");
+    text = readFileSync(config, "utf8");
   } catch {
-    return { problem: `rotta isn't set up on this machine: ${file} doesn't exist. ${runSetup}` };
+    return { problem: `rotta isn't set up on this machine: ${config} doesn't exist. ${runSetup}` };
   }
+  // The file the record comes from.
+  let file = config;
   let relay: unknown;
   try {
     relay = (JSON.parse(text) as { relay?: unknown } | null)?.relay;
   } catch {
+    file = join(dirname(config), "relay");
     relay = relayFileRecord(file);
     if (relay === undefined) {
-      return { problem: `${file} isn't valid JSON. Fix it, then run \`rotta setup\`` };
+      return {
+        problem: `${config} isn't valid JSON. Fix it, then run \`rotta setup\` in a terminal and start a new session or run /reload.`,
+      };
     }
   }
-  const { command, args } = (relay ?? {}) as { command?: unknown; args?: unknown };
-  if (
-    typeof command !== "string" ||
-    (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === "string")))
-  ) {
-    return { problem: `${file} doesn't say how to start the rotta CLI. ${runSetup}` };
-  }
-  if (!isAbsolute(command) || !existsSync(command)) {
+  const { command, args, node, cli } = (relay ?? {}) as Record<string, unknown>;
+  if (command === undefined && (node !== undefined || cli !== undefined)) {
     return {
-      problem: `${command}, which ${file} names to start rotta, isn't there. Run \`rotta setup\` again`,
+      problem: `${file} holds the relay record of an older rotta CLI, which this extension doesn't run. ${runSetup}`,
     };
   }
-  return { command, ...(args === undefined ? {} : { args: args as string[] }) };
+  if (
+    typeof command !== "string" ||
+    !isAbsolute(command) ||
+    (args !== undefined && !isStringList(args))
+  ) {
+    return {
+      problem: `${file} doesn't record the command that starts the rotta relay. ${runSetup}`,
+    };
+  }
+  const gone = [command, ...(args ?? [])].find((path) => isAbsolute(path) && !existsSync(path));
+  if (gone !== undefined) {
+    return {
+      problem: `${gone}, which ${file} records to start the rotta relay, isn't there any more (moved or upgraded?). ${runSetup}`,
+    };
+  }
+  return { command, ...(args === undefined ? {} : { args }) };
 }
 
 /**
@@ -197,7 +226,7 @@ export default function (pi: ExtensionAPI) {
     if ("problem" in relay) {
       if (!warned) {
         warned = true;
-        const message = `rotta: ${relay.problem}, and start a new session or run /reload. Until then this session has no rotta tools.`;
+        const message = `rotta: this session has no rotta tools. ${relay.problem}`;
         // Print and JSON modes have no UI to notify, and their stdout is the answer.
         if (ctx.hasUI) ctx.ui.notify(message, "warning");
         else process.stderr.write(`${message}\n`);

@@ -114,6 +114,22 @@ describe("the pi extension", () => {
     ]);
   });
 
+  it("names the ways to install the CLI when it says to run setup", async () => {
+    const s = await scratchHome();
+    const fake = loadExtension(s);
+    fake.emit("session_start", { reason: "startup" }, fake.ctx());
+    assert.strictEqual(fake.notices.length, 1);
+    assert.match(fake.notices[0]!, /^rotta: this session has no rotta tools\./);
+    for (const route of [
+      "curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh",
+      "npm install -g rotta",
+      "mise use -g github:michaeldwan/rotta",
+      "https://github.com/michaeldwan/rotta/releases/latest",
+    ]) {
+      assert.include(fake.notices[0], route);
+    }
+  });
+
   it("says to run setup on stderr in print mode, which has no UI", async () => {
     const s = await scratchHome();
     const written: Array<string> = [];
@@ -144,18 +160,31 @@ describe("the pi extension", () => {
     recordRelay(relay, s.env);
     await s.writeConfig("{not json");
     assert.deepStrictEqual(recordedRelay(s.env), relay);
+    // Unless it names no command.
+    await writeFile(relayFile(s.env), `node=${process.execPath}\ncli=${main}\n`);
+    assert.match(problem(recordedRelay(s.env)), /isn't valid JSON/);
     await rm(relayFile(s.env));
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
-    assert.match(problem(recordedRelay(s.env)), /doesn't say how to start the rotta CLI/);
+    assert.match(problem(recordedRelay(s.env)), /doesn't record the command .*`rotta setup`/);
+    await s.writeConfig({ relay: { command: "rotta" } });
+    assert.match(problem(recordedRelay(s.env)), /doesn't record the command .*`rotta setup`/);
     // Nor does the record earlier versions of setup wrote.
     await s.writeConfig({ relay: { node: process.execPath, cli: main } });
-    assert.match(problem(recordedRelay(s.env)), /doesn't say how to start the rotta CLI/);
+    assert.match(problem(recordedRelay(s.env)), /older rotta CLI.*`rotta setup`/);
     const gone = join(s.home, "gone");
     await s.writeConfig({ relay: { command: gone } });
-    assert.include(problem(recordedRelay(s.env)), gone);
-    assert.match(problem(recordedRelay(s.env)), /rotta setup` again/);
+    assert.include(problem(recordedRelay(s.env)), `${gone}, which`);
+    assert.match(problem(recordedRelay(s.env)), /`rotta setup`/);
+    // A checkout's script, recorded for Node, that's moved.
+    const script = join(s.home, "checkout", "main.ts");
+    await s.writeConfig({ relay: { command: process.execPath, args: [script] } });
+    assert.include(problem(recordedRelay(s.env)), `${script}, which`);
+    assert.match(problem(recordedRelay(s.env)), /`rotta setup`/);
     await s.writeConfig({ relay: { command: process.execPath } });
     assert.deepStrictEqual(recordedRelay(s.env), { command: process.execPath });
+    // An argument that isn't a path isn't checked.
+    await s.writeConfig({ relay: { command: process.execPath, args: ["--flag"] } });
+    assert.deepStrictEqual(recordedRelay(s.env), { command: process.execPath, args: ["--flag"] });
   });
 
   it("registers values pi would expand as literals, and unknown ones empty", () => {

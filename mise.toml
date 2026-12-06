@@ -115,11 +115,11 @@ description = "Typecheck every TS package in the workspace"
 run = "pnpm --recursive run typecheck"
 
 [tasks.lint]
-description = "Lint (oxlint) and typecheck the TS workspace, and lint install.sh and the rotta package's bin (shellcheck)"
+description = "Lint (oxlint) and typecheck the TS workspace, and lint the shell scripts (shellcheck): install.sh, the rotta package's bin, the Claude Code plugin's relay and the release scripts"
 depends = ["typecheck"]
 run = [
   "pnpm exec oxlint --deny-warnings examples packages tests/mcp tests/workerd harness/pi",
-  "shellcheck install.sh packages/cli/bin/rotta",
+  "shellcheck install.sh packages/cli/bin/rotta harness/claude-code/scripts/relay scripts/release scripts/check-release-tag",
 ]
 
 [tasks.fmt]
