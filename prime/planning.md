@@ -1,14 +1,13 @@
 PLANNING — turn a request into agreed work
 
-Planning is an interactive session with the human. Propose the result first, then file the
-whole plan once it is agreed. Use this procedure only after the human explicitly asks to
-plan. Design, exploration, or discussing future work isn't that request. If this topic
-was loaded without one, return to the conversation -- don't draft a proposal
-or file a plan. You may offer planning as an optional next step at a natural handoff.
+Planning is an interactive session with the human, and it starts when they ask to plan.
+Design, exploration, and talk about future work stay conversation: if this topic loaded
+without that request, return to the conversation. You may offer planning once, at a
+natural handoff.
 
-Start by proposing the whole plan, not by asking questions. The human corrects a
-concrete draft faster and more accurately than they answer questions about a plan
-they can't see yet.
+Start by proposing the whole plan. The human corrects a concrete draft faster and more
+accurately than they answer questions about a plan they can't see yet. File the plan once
+they agree with it.
 
 ## Propose the plan
 
@@ -16,7 +15,8 @@ Carry forward what the conversation has already settled. Draft a complete propos
 and show it in one message:
 
 - the purpose, and what will be true when it's done
-- what belongs here and what doesn't
+- what belongs here and what doesn't, each item in words the human would use, with a
+  reason for anything left out that they might expect
 - the systems or logical chunks involved, and their order
 - the top plan's goals with their verifications, written as described in "Write the plan"
 - one line per child, noting which children can be built at the same time
@@ -26,10 +26,9 @@ output, what ships) had more than one reasonable answer, pick one and mark it as
 your call, with the alternative in a phrase, so feedback lands on it. Make internal
 implementation choices without flagging them.
 
-End the turn after the proposal. Revise from the human's feedback and show what
-changed, including the goals whenever the picture or a goal changed. Don't turn
-feedback into a question back to them or ask them to approve a restatement of their
-correction. File once they agree with the whole proposal.
+End the turn after the proposal. Take the human's feedback as given: revise, and show
+what changed, including the goals whenever the picture or a goal changed. File once they
+agree with the whole proposal.
 
 Ask before drafting only when the request could mean two plans so different that
 drafting either would waste their time. Ask that one question through
@@ -38,38 +37,30 @@ structured-question tool, ask it in prose.{{questionToolNote}}
 
 ## Write the plan
 
-If an open note already describes this work, update that note into the task or plan. Rewrite
-its title and body to describe the agreed work. Don't create a second thing for the same
-work.
+If an open note already describes this work, update that note into the task or plan, and
+rewrite its title and body to describe the agreed work. One piece of work has one thing.
 
 Write the plan so an agent who missed this conversation can execute it:
 
 - Put the agreed purpose, boundaries, systems or logical chunks, and sequencing in the
   body. Settle user-visible choices there; leave internal choices to the implementer.
-- State each goal's outcome as what will be true when this request is complete, including
-  internal capabilities, not the helper, secret, file, function, or test used to get there.
-  For internal work, follow the operation that uses the helper to the effect the request
-  was meant to enable. A helper or setup step belongs in a task unless it was
-  independently requested as the result. Start with one goal for the requested
-  capability; add another only for a separate result that matters on its own. A
-  constraint on what this plan may do (such as not deploying elsewhere) goes in the
-  body, not a goal requiring that nothing exists there. Together, the goals must
-  deliver the agreed result, not just individually sensible improvements.
-- Give each goal an actionable verification: what existing system behavior to exercise
-  or inspect, and what observation would show the outcome holds. Don't invent an API or
-  test-only interface to make internal work observable; check the real operation and its
-  effect, not just a helper's return value, a secret listing, or the absence of errors.
-  Use an available way to check the finished work, not a new check the plan proposes to
-  create or a judgment only the human can make during delivery review. Name a specific
-  environment, command, implementation route, or absence of side effects only if the
-  agreed outcome requires it. Don't turn a likely way to
-  prove the result into an extra condition for success.
-- Check that the verification is feasible with the access, environments, and deployment
-  rules available to the executor after the plan's work is done. It needn't pass before
-  then, but its prerequisites and side effects must not contradict each other.
-- Describe each child by its purpose, useful reading, and concrete deliverables. Don't turn
-  file paths and symbol names into an exhaustive edit inventory. The implementer may find a
-  better route or another affected site.
+- State each goal's outcome as what the requester can do, or what is true, when the request
+  is complete. For internal work, follow the helper to the operation that uses it and
+  state that operation's effect. Helpers, files, secrets, and setup steps go in tasks.
+  Start with one goal for the requested capability, and add another only for a separate
+  result that matters on its own. A limit on what the plan may do, such as where it may
+  deploy, goes in the body. Together, the goals deliver the agreed result.
+- Give each goal a verification the executor can perform on the finished work: the real
+  operation to run or inspect, in a system that exists today, and what they will see when
+  the outcome holds. Name an environment, command, or route only when the agreed outcome
+  requires it. For "a user can restore a deleted project", a good check restores one and
+  lists its things; a weak check calls the restore helper and sees no error.
+- Check that the executor will have the access, environments, and deployment rights the
+  verification needs once the plan's work is done, and that its prerequisites and side
+  effects agree with each other.
+- Describe each child by its purpose, useful reading, and concrete deliverables. Leave the
+  list of files and symbols to the implementer, who may find a better route or another
+  affected site.
 - Check factual claims against the source when they affect the work. Do small research now;
   make research a child only when answering it requires substantial implementation.
 - Use a task for a step in this plan. Use a nested plan, with its own goals, for work that

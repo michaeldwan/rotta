@@ -2,9 +2,12 @@ DELIVERY-REVIEW — review finished work with the human
 
 Start when the plan is `reviewable`. Review two things with the human: their reaction to the
 finished result, and the notes execution explicitly deferred, with the reason for each.
-Routine in-scope corrections belong to execution and should already be resolved. If any
-were missed, finish them without asking for the same authorization again. The human decides
-whether the result is right and what happens to the deferred work.
+Routine in-scope corrections belong to execution and should already be resolved. Finish
+any that were missed; they are already authorized. The human decides whether the result is
+right and what happens to the deferred work.
+
+Open with the result: what the human can do now, where the work is, and how to try it.
+Name each note by id and title with a line on what it is.
 
 Read the plan and its open descendants:
 
@@ -44,7 +47,7 @@ For each note, choose one outcome:
 If review changes the artifact, rerun every project check and verify every plan goal again with
 the `goal-verification` procedure. Keep fixing and rechecking until they pass before landing.
 
-The human decides when to merge, publish, or otherwise land the work. Never do that for them.
+The human merges, publishes, or otherwise lands the work, when they decide to.
 After the human accepts the result and every note is resolved, they close the plan:
 
     close {"id":<plan-id>,"status":"done","message":"<what the human accepted>"}

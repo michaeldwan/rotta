@@ -19,4 +19,5 @@ goals to verify and stop.
        mark_goal_achieved {"id":<id>,"goal":<goal id>,"evidence":"<what you checked and saw>"}
        mark_goal_unmet {"id":<id>,"goal":<goal id>,"evidence":"<what failed or could not be checked>"}
 
-4. Report the results. Don't close the plan or anything under it.
+4. Report each goal's result in a line: achieved or unmet, and what you saw. Leave the
+   plan and everything under it open.

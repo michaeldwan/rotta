@@ -28,7 +28,8 @@ a note, `done`, or `canceled`.
 ## Writing things
 
 Lead with the purpose. Use active verbs, familiar words, and one idea per sentence.
-Keep exact technical terms, limits, and exceptions. Cut repeated reasons and discussion history.
+Keep exact terms, limits, and exceptions. Cut repeated reasons and history.
+To the human, name a thing by id and title.
 
 ## Project
 
