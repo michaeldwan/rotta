@@ -1,7 +1,8 @@
 // scripts/check-release-tag, which the release workflow runs on a pushed tag,
 // and scripts/release, which cuts the next release. Each runs on a copy in a
 // scratch repository with a bare origin, under a git config of its own, and
-// scripts/release under a `date` that says January 2026.
+// scripts/release under a `date` that says January 2026 and an `npm` that has
+// every package except those listed in the bin directory's npm-missing.
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -9,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
 import { tempDir as makeTempDir } from "./processes.ts";
 import { notReleaseTags, releaseTags } from "./releaseTags.ts";
+import { platformPackage, platforms } from "../../../scripts/platforms.ts";
 
 const scripts = fileURLToPath(new URL("../../../scripts/", import.meta.url));
 
@@ -34,7 +36,7 @@ const manifest = (version: string) =>
 const exampleManifest = (version: string) =>
   `{\n  "name": "example",\n  "private": true,\n  "dependencies": {\n    "@michaeldwan/rotta-worker": "${version}"\n  },\n  "devDependencies": {\n    "cf": "1.0.0"\n  }\n}\n`;
 
-/** The environment the scripts and git run with: a git config apart from the user's, and `date` stubbed. */
+/** The environment the scripts and git run with: a git config apart from the user's, and `date` and `npm` stubbed. */
 const environment = async () => {
   const dir = await tempDir();
   const config = join(dir, "gitconfig");
@@ -50,11 +52,21 @@ const environment = async () => {
     '#!/bin/sh\ncase "$1" in\n  +%Y) echo 2026 ;;\n  +%m) echo 01 ;;\n  *) exec /bin/date "$@" ;;\nesac\n',
     { mode: 0o755 },
   );
+  await writeFile(
+    join(bin, "npm"),
+    '#!/bin/sh\n[ "$1" = view ] || exit 2\n' +
+      'if grep -qxF "$2" "$(dirname "$0")/npm-missing" 2>/dev/null; then echo "E404 $2" >&2; exit 1; fi\n' +
+      'echo "$2"\n',
+    { mode: 0o755 },
+  );
   return {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: config,
-    GIT_CONFIG_NOSYSTEM: "1",
-    PATH: `${bin}:${process.env["PATH"]}`,
+    bin,
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: config,
+      GIT_CONFIG_NOSYSTEM: "1",
+      PATH: `${bin}:${process.env["PATH"]}`,
+    },
   };
 };
 
@@ -70,10 +82,11 @@ const setVersion = async (root: string, version: string) => {
 
 /**
  * A checkout of a repository whose versioned files set `version`, holding
- * copies of the two scripts, with its main pushed to a bare origin.
+ * copies of the two scripts and the platform list scripts/release reads, with
+ * its main pushed to a bare origin.
  */
 const repository = async (version: string) => {
-  const env = await environment();
+  const { bin, env } = await environment();
   const run = (cwd: string, command: string, ...args: ReadonlyArray<string>) => {
     const result = spawnSync(command, args, { cwd, env, encoding: "utf8" });
     return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -93,6 +106,10 @@ const repository = async (version: string) => {
       mode: 0o755,
     });
   }
+  await writeFile(
+    join(root, "scripts", "platforms.ts"),
+    await readFile(join(scripts, "platforms.ts")),
+  );
   await setVersion(root, version);
   git(root, "add", ".");
   git(root, "commit", "--quiet", "-m", "one");
@@ -100,6 +117,8 @@ const repository = async (version: string) => {
   git(root, "push", "--quiet", "--set-upstream", "origin", "main");
   return {
     root,
+    /** Makes the stubbed npm lack `name`. */
+    lackOnNpm: (name: string) => writeFile(join(bin, "npm-missing"), `${name}\n`),
     git: (...args: ReadonlyArray<string>) => git(root, ...args),
     originGit: (...args: ReadonlyArray<string>) => git(origin, ...args),
     script: (name: string, ...args: ReadonlyArray<string>) =>
@@ -193,7 +212,7 @@ describe("scripts/release", () => {
     assert.strictEqual(result.stdout, "released 2026.1.1: pushed main and v2026.1.1\n");
   });
 
-  it("refuses off main, with changes, or ahead of origin/main, and pushes nothing", async () => {
+  it("refuses off main, with changes, ahead of origin/main, or while npm lacks a platform package, and pushes nothing", async () => {
     const cases: ReadonlyArray<{
       readonly setup: (repo: Awaited<ReturnType<typeof repository>>) => Promise<void> | void;
       readonly refusal: RegExp;
@@ -209,6 +228,10 @@ describe("scripts/release", () => {
       {
         setup: (repo) => void repo.git("commit", "--quiet", "--allow-empty", "-m", "unpushed"),
         refusal: /main isn't origin\/main/,
+      },
+      {
+        setup: (repo) => repo.lackOnNpm(platformPackage(platforms[1]!)),
+        refusal: new RegExp(`npm has no ${platformPackage(platforms[1]!)}.*mise run npm-trust`),
       },
     ];
     for (const { setup, refusal } of cases) {

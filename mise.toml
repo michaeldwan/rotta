@@ -160,6 +160,10 @@ run = "node scripts/pack.ts"
 description = "Pack the published packages and publish them to an npm registry, each after the packages it depends on, skipping versions it already has; a suffixed version publishes under the dist-tag next, otherwise latest. Arguments after --: --registry <url> [--provenance] [--binaries <dir>] [<out-dir>]. --provenance works only in CI; the release workflow passes it. --binaries goes to pack."
 run = "node scripts/publish.ts"
 
+[tasks.npm-trust]
+description = "Make the release workflow the npm trusted publisher of every package it publishes, first publishing a 0.0.0 placeholder of any package npm doesn't have yet. Run by a maintainer signed in to npm, shortly before the first release that publishes a new package. Arguments after --: [--dry-run]."
+run = "node scripts/npm-trust.ts"
+
 [tasks.release]
 description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in the CLI, the worker, the pi extension, the Claude Code and Codex plugins and the Cloudflare example's worker dependency, commit, tag v<version> and push both. The tag publishes the packages to npm and the GitHub release (.github/workflows/release.yml)."
 run = "./scripts/release"

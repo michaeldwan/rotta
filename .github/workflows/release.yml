@@ -12,6 +12,8 @@ name: Release
 #
 # npm publishing uses OIDC trusted publishing, configured on npmjs.com for
 # each package, this workflow file and the npm environment, with provenance.
+# npm configures it only for a package it has: `mise run npm-trust`
+# (scripts/npm-trust.ts) sets up a new one.
 # The npm environment accepts only v* tags and waits for a maintainer's
 # approval before the publish job runs. A rerun skips the
 # packages npm already has at the version.

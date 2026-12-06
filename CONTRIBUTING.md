@@ -286,9 +286,16 @@ it creates a GitHub release with the binaries, their `SHA256SUMS`, and the
 worker's, rotta's and pi-rotta's tarballs. `install.sh` and
 `mise use -g github:michaeldwan/rotta` install from that release. The publish
 job runs in the `npm` environment, which waits for a maintainer to approve
-it. Already published versions are skipped so re-runs are safe. Each package,
-the platform packages included, needs trusted publishing set up on npmjs.com
-for this workflow before its first release.
+it. Already published versions are skipped so re-runs are safe.
+
+Each package publishes through npm trusted publishing, which npm sets up
+only for a package it already has. Before the first release that publishes
+a new package, such as a platform package for a new platform, a maintainer
+signed in to npm runs `mise run npm-trust`. It publishes a placeholder,
+version 0.0.0, of each package npm lacks, then makes `release.yml` the
+trusted publisher of each package without one. A new trusted publisher
+expires unless a publish uses it within 2 days, so cut the release soon
+after. `mise run release` refuses while npm lacks a platform package.
 
 To test packing and publishing locally against a registry such as
 [verdaccio](https://verdaccio.org):

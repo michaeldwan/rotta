@@ -1,7 +1,7 @@
 // The checks scripts/pack.ts and scripts/publish.ts make before publishing:
 // which packed manifests can be published, the order they publish in, the
 // dist-tag a version goes under, the registry npm is sent to, and the npm
-// version provenance needs.
+// version provenance needs. Then what scripts/npm-trust.ts sets up on npm.
 import { readFileSync } from "node:fs";
 import { assert, describe, it } from "vitest";
 import cli from "../package.json" with { type: "json" };
@@ -12,6 +12,13 @@ import {
   platformManifest,
 } from "../../../scripts/pack.ts";
 import { packagedBinary, platformPackage, platforms } from "../../../scripts/platforms.ts";
+import {
+  placeholderManifest,
+  publishedNames,
+  repositorySlug,
+  trustArgs,
+  workflow,
+} from "../../../scripts/npm-trust.ts";
 import { atLeast, distTag, publishOrder, registryArgs } from "../../../scripts/publish.ts";
 
 const fit = {
@@ -111,6 +118,46 @@ describe("manifestProblems for the CLI's packages", () => {
     const packed = hooks.beforePacking({ name: "rotta", version, devDependencies: {} });
     assert.deepStrictEqual(packed["optionalDependencies"], platformDependencies(version));
     assert.notProperty(hooks.beforePacking({ name: "other", version }), "optionalDependencies");
+  });
+});
+
+describe("npm-trust", () => {
+  it("sets up every package the release publishes, for the workflow and environment that publish", () => {
+    assert.deepStrictEqual(publishedNames(), [
+      ...platforms.map(platformPackage),
+      "@michaeldwan/rotta-worker",
+      "rotta",
+      "@michaeldwan/pi-rotta",
+    ]);
+    const release = readFileSync(
+      new URL(`../../../.github/workflows/${workflow.file}`, import.meta.url),
+      "utf8",
+    );
+    assert.include(release, `environment: ${workflow.environment}\n`);
+    assert.include(release, "id-token: write");
+    const slug = repositorySlug(cli.repository.url);
+    assert.strictEqual(slug, "michaeldwan/rotta");
+    assert.deepStrictEqual(trustArgs("rotta", slug), [
+      "trust",
+      "github",
+      "rotta",
+      "--file",
+      "release.yml",
+      "--repository",
+      "michaeldwan/rotta",
+      "--environment",
+      "npm",
+      "--allow-publish",
+      "--yes",
+    ]);
+  });
+
+  it("publishes a placeholder at 0.0.0 holding only its README", () => {
+    const manifest = placeholderManifest("@michaeldwan/rotta-linux-x64", cli.repository.url);
+    assert.strictEqual(manifest.version, "0.0.0");
+    assert.deepStrictEqual(manifest.files, ["README.md"]);
+    assert.deepStrictEqual(manifest.repository, { type: "git", url: cli.repository.url });
+    assert.throws(() => repositorySlug("https://gitlab.com/a/b.git"), /isn't a GitHub/);
   });
 });
 
