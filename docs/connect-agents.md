@@ -344,9 +344,11 @@ Setup writes the same record to a `relay` file beside the config file, for
 the Claude Code plugin's script, which can't read JSON: a `command=<path>`
 line, then one `arg=<value>` line per argument, in order.
 
-A `relay` of another form, such as the `{"node": ..., "cli": ...}` that older
-releases of setup wrote, makes the config file invalid, and neither the Claude
-Code plugin nor the pi extension runs it. `rotta setup` replaces it.
+Neither the Claude Code plugin nor the pi extension runs a `relay` of another
+form, such as the `{"node": ..., "cli": ...}` that older releases of setup
+wrote. `rotta setup` replaces it, setting up every harness at once: the
+older integrations read only that form, so naming some harnesses is refused
+until then.
 
 ## See what a session uses
 

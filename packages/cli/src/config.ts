@@ -79,8 +79,12 @@ export interface Config {
   readonly harness?: Readonly<Record<string, HarnessSettings>>;
   /** Rules by directory: an absolute path, or one starting with `~/`. */
   readonly paths?: Readonly<Record<string, PathRule>>;
-  /** Written by `rotta setup`. */
-  readonly relay?: RelayRecord;
+  /**
+   * Written by `rotta setup`, and read by the harness launchers, not by the
+   * CLI: a `RelayRecord` when this setup wrote it, else anything, such as the
+   * `{node, cli}` form earlier versions wrote.
+   */
+  readonly relay?: unknown;
 }
 
 /** The config file as read: an empty config when missing, or when invalid, with why. */
@@ -102,13 +106,10 @@ export const configFile = (env: NodeJS.ProcessEnv = process.env): string => {
 /**
  * Reads the config file. A missing file is an empty config; one that isn't
  * JSON of the expected shape is an empty config with the reason in `error`.
- * With `relay: false`, `relay` isn't checked and may hold anything, for
- * `rotta setup`, which replaces it.
+ * `relay` isn't checked: `rotta setup` replaces it, and a record an older or
+ * newer CLI wrote doesn't stop this one from reading the rest.
  */
-export const readConfig = (
-  file: string,
-  options: { readonly relay?: boolean } = {},
-): ReadConfig => {
+export const readConfig = (file: string): ReadConfig => {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -122,7 +123,7 @@ export const readConfig = (
   } catch (error) {
     return { config: {}, exists: true, error: `isn't JSON: ${(error as Error).message}` };
   }
-  const shapeError = configShapeError(parsed, options.relay !== false);
+  const shapeError = configShapeError(parsed);
   if (shapeError) return { config: {}, exists: true, error: shapeError };
   return { config: parsed as Config, exists: true };
 };
@@ -139,8 +140,8 @@ const hooksError = (value: unknown, at: string): string | undefined => {
   return undefined;
 };
 
-/** Why `relay` isn't a record `rotta setup` writes, or undefined when it is. */
-const relayError = (relay: unknown): string | undefined => {
+/** Why `relay` isn't a record this `rotta setup` writes, or undefined when it is. */
+export const relayError = (relay: unknown): string | undefined => {
   if (!isObject(relay)) return "`relay` isn't an object";
   const { command, args } = relay;
   if (typeof command !== "string" || !isAbsolute(command)) {
@@ -155,11 +156,8 @@ const relayError = (relay: unknown): string | undefined => {
   return undefined;
 };
 
-/**
- * Why `value` isn't a config, or undefined when it is. Keys it doesn't know
- * are allowed. `relay` is checked unless `checkRelay` is false.
- */
-const configShapeError = (value: unknown, checkRelay = true): string | undefined => {
+/** Why `value` isn't a config, or undefined when it is. Keys it doesn't know, and `relay`, are allowed. */
+const configShapeError = (value: unknown): string | undefined => {
   if (!isObject(value)) return "isn't a JSON object";
   if (value["url"] !== undefined && typeof value["url"] !== "string") return "`url` isn't a string";
   const hooks = hooksError(value["hooks"], "`hooks`");
@@ -173,11 +171,6 @@ const configShapeError = (value: unknown, checkRelay = true): string | undefined
       const error = hooksError(settings["hooks"], `${at}.hooks`);
       if (error) return error;
     }
-  }
-  const relay = value["relay"];
-  if (checkRelay && relay !== undefined) {
-    const error = relayError(relay);
-    if (error) return `${error}; run \`rotta setup\` to record the relay again`;
   }
   const paths = value["paths"];
   if (paths === undefined) return undefined;
@@ -519,7 +512,7 @@ export const recordRelay = (
     if (/[\r\n]/.test(value)) throw new Error(`${JSON.stringify(value)} has a line break`);
   }
   const file = configFile(env);
-  const { config, error } = readConfig(file, { relay: false });
+  const { config, error } = readConfig(file);
   if (error) throw new Error(`${file} ${error}; fix or remove it first`);
   const record = relayJson(relay);
   const inConfig = JSON.stringify(config.relay) === JSON.stringify(record);
@@ -529,19 +522,4 @@ export const recordRelay = (
   const current = readOrUndefined(launcherFile);
   if (current !== text) writeFileAtomic(launcherFile, text);
   return { file, changed: !inConfig || current !== text };
-};
-
-/**
- * Takes a `relay` that isn't a record out of the config file, keeping the
- * rest, and returns whether it did. Such a record, as the `{node, cli}` form
- * earlier versions of setup wrote, makes the whole file invalid, so setup
- * takes it out before it reads the file's URL, then records the relay again.
- */
-export const dropInvalidRelay = (env: NodeJS.ProcessEnv = process.env): boolean => {
-  const file = configFile(env);
-  const { config, error } = readConfig(file, { relay: false });
-  if (error || config.relay === undefined || relayError(config.relay) === undefined) return false;
-  const { relay: _dropped, ...rest } = config as Json;
-  writeConfigFile(file, rest);
-  return true;
 };

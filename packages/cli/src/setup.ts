@@ -12,6 +12,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -23,12 +24,12 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   configFile,
-  dropInvalidRelay,
   editConfig,
   homeOf,
   readConfig,
   real,
   recordRelay,
+  relayError,
   type RelayRecord,
   urlError,
   withMcpPath,
@@ -220,14 +221,34 @@ const sameBytes = (a: string, b: string): boolean => {
   }
 };
 
+const isSymlink = (path: string): boolean => {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 /**
- * Copies the binary at `source` to `target`, unless `target` is that file or
- * already holds the same bytes, and returns whether it copied. The copy goes
- * to a temporary file beside `target`, which is then renamed over it, so a
- * relay running the old copy keeps its file.
+ * Copies the binary at `source` to `target` and returns what it did: copied
+ * it, made an identical copy executable again, or nothing, when `target` is
+ * that file or an executable copy of it. A link at `target` is replaced with
+ * a copy, since the file it links to can go away with the package that
+ * installed it. The copy goes to a temporary file beside `target`, which is
+ * then renamed over it, so a relay running the old copy keeps its file.
  */
-const installBinary = (source: string, target: string): boolean => {
-  if (real(source) === real(target) || sameBytes(source, target)) return false;
+const installBinary = (
+  source: string,
+  target: string,
+): "copied" | "made executable" | undefined => {
+  if (!isSymlink(target)) {
+    if (real(source) === real(target)) return undefined;
+    if (sameBytes(source, target)) {
+      if ((statSync(target).mode & 0o111) === 0o111) return undefined;
+      chmodSync(target, 0o755);
+      return "made executable";
+    }
+  }
   mkdirSync(dirname(target), { recursive: true });
   const partial = `${target}.${process.pid}.tmp`;
   try {
@@ -238,7 +259,7 @@ const installBinary = (source: string, target: string): boolean => {
     rmSync(partial, { force: true });
     throw error;
   }
-  return true;
+  return "copied";
 };
 
 /**
@@ -378,6 +399,7 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
   const log = options.log ?? ((line: string) => process.stderr.write(`rotta setup: ${line}\n`));
   const all = options.adapters ?? knownAdapters;
   const chosen = choose(all, options.harnesses ?? []);
+  const named = (options.harnesses ?? []).length > 0;
   const source: IntegrationSource =
     options.from === undefined ? { kind: "published" } : checkoutSource(options.from);
   const file = configFile(env);
@@ -401,21 +423,31 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
     if (cli.kind === "script" && !existsSync(cli.script)) {
       throw new SetupError(`the CLI script ${cli.script} doesn't exist`);
     }
-    // Setup records the relay again, so only the rest of the file must be valid.
-    const { error } = readConfig(file, { relay: false });
+    const { config, error } = readConfig(file);
     if (error) throw new SetupError(`${file} ${error}; fix or remove it first`);
-    dropInvalidRelay(env);
+    // Every harness's integration reads the one relay record, and those of
+    // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
+    // that record while setting up only some harnesses would leave the
+    // others running an integration that can't read it.
+    if (named && config.relay !== undefined && relayError(config.relay) !== undefined) {
+      throw new SetupError(
+        `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
+      );
+    }
     const found = findUrl(given, env, options.cwd);
     url = {
       ...found,
       changed: given !== undefined && editConfig("url", given, {}, env).changed,
     };
-    const copied = cli.kind === "binary" && installBinary(cli.path, record.command);
+    // The record changes last, so a setup that stops before it leaves the
+    // one the harnesses read in place.
+    const binary = cli.kind === "binary" ? cli.path : undefined;
+    const installed = binary === undefined ? undefined : installBinary(binary, record.command);
     const recorded = recordRelay(record, env);
     relay = {
       ...record,
-      changed: copied || recorded.changed,
-      ...(copied ? { copied_from: cli.path } : {}),
+      changed: installed !== undefined || recorded.changed,
+      ...(installed === "copied" && binary !== undefined ? { copied_from: binary } : {}),
     };
     signIn = await ensureSignIn(
       url.value,
@@ -452,7 +484,6 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
   }
 
   const ran = harnesses.filter((harness) => harness.steps !== undefined);
-  const named = (options.harnesses ?? []).length > 0;
   const failed =
     signIn?.status === "failed" ||
     // A harness named but not installed wasn't set up as asked.

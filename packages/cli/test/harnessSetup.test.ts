@@ -3,8 +3,16 @@
 // adapters, and the generic adapter.
 // Every case runs in a scratch home (home.ts), with fake adapters or no
 // harness program on PATH, so nothing reads or changes a real harness.
-import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
@@ -317,16 +325,15 @@ describe("rotta setup", () => {
     );
   });
 
-  it("replaces a relay that isn't a record, as earlier versions wrote, and finds the URL beside it", async () => {
+  it("replaces the record an earlier rotta wrote, reading the URL beside it", async () => {
     const s = await scratchHome();
-    await s.writeConfig({
-      url: "http://127.0.0.1:8787/mcp",
-      relay: { node: process.execPath, cli: main },
-    });
-    // Until then the file is invalid, for everything that reads it.
-    assert.match(readConfig(s.configFile).error ?? "", /`relay.command`.*rotta setup/);
-    assert.isDefined(
-      identify({ cwd: s.home, env: s.env, processes: () => undefined }).config.error,
+    const earlier = { node: process.execPath, cli: main };
+    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay: earlier });
+    // It doesn't stop this CLI reading the rest of the file.
+    assert.isUndefined(readConfig(s.configFile).error);
+    assert.strictEqual(
+      identify({ cwd: s.home, env: s.env, processes: () => undefined }).url.value,
+      "http://127.0.0.1:8787/mcp",
     );
     const report = await setup(s, { adapters: [] });
     assert.strictEqual(report.ok, true);
@@ -337,17 +344,49 @@ describe("rotta setup", () => {
       relay: { command: process.execPath, args: [main] },
     });
     // Anything else wrong with the file still stops it, changing nothing.
-    await s.writeConfig({ url: 7, relay: { node: process.execPath, cli: main } });
+    await s.writeConfig({ url: 7, relay: earlier });
     const error = await setup(s, { adapters: [] }).then(
       () => undefined,
       (error: unknown) => error as Error,
     );
     assert.instanceOf(error, SetupError);
     assert.match(error?.message ?? "", /`url` isn't a string/);
+    assert.deepStrictEqual(await readJson(s.configFile), { url: 7, relay: earlier });
+  });
+
+  it("keeps an earlier rotta's record when it stops before recording the relay", async () => {
+    const s = await scratchHome();
+    const earlier = { node: process.execPath, cli: main };
+    // No URL anywhere: setup needs --url.
+    await s.writeConfig({ relay: earlier });
+    const error = await setup(s, { adapters: [] }).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    assert.instanceOf(error, SetupError);
+    assert.match(error?.message ?? "", /--url/);
+    assert.deepStrictEqual(await readJson(s.configFile), { relay: earlier });
+  });
+
+  it("sets up named harnesses over an earlier rotta's record only by setting up all of them", async () => {
+    const s = await scratchHome();
+    const earlier = { node: process.execPath, cli: main };
+    await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay: earlier });
+    const one = fakeAdapter("one");
+    const error = await setup(s, { adapters: [one.adapter], harnesses: ["one"] }).then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    assert.instanceOf(error, SetupError);
+    assert.match(error?.message ?? "", /without naming harnesses/);
+    assert.lengthOf(one.calls, 0);
     assert.deepStrictEqual(await readJson(s.configFile), {
-      url: 7,
-      relay: { node: process.execPath, cli: main },
+      url: "http://127.0.0.1:8787/mcp",
+      relay: earlier,
     });
+    // Once every harness is set up with this CLI's record, one can be named.
+    assert.isTrue((await setup(s, { adapters: [one.adapter] })).ok);
+    assert.isTrue((await setup(s, { adapters: [one.adapter], harnesses: ["one"] })).ok);
   });
 });
 
@@ -413,6 +452,29 @@ describe("rotta setup, run from the compiled binary", () => {
     } finally {
       closeSync(running);
     }
+  });
+
+  it("replaces a link at the fixed path with a copy", async () => {
+    const s = await scratchHome();
+    const cli = await binary("linked binary");
+    const fixed = installedBinary(s.env);
+    await mkdir(dirname(fixed), { recursive: true });
+    await symlink(cli.path, fixed);
+    const report = await setup(s, { url: "http://127.0.0.1:8787", adapters: [], cli });
+    assert.deepStrictEqual(report.relay, { command: fixed, changed: true, copied_from: cli.path });
+    assert.isFalse(lstatSync(fixed).isSymbolicLink());
+    assert.strictEqual(await readFile(fixed, "utf8"), "linked binary");
+  });
+
+  it("makes an identical copy that isn't executable executable again", async () => {
+    const s = await scratchHome();
+    const cli = await binary("same bytes");
+    await setup(s, { url: "http://127.0.0.1:8787", adapters: [], cli });
+    const fixed = installedBinary(s.env);
+    await chmod(fixed, 0o644);
+    const report = await setup(s, { adapters: [], cli });
+    assert.deepStrictEqual(report.relay, { command: fixed, changed: true });
+    assert.strictEqual(statSync(fixed).mode & 0o777, 0o755);
   });
 
   it("puts the copy under ~/.local/share without an absolute XDG_DATA_HOME, and leaves it on --remove", async () => {
