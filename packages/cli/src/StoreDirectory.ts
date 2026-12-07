@@ -296,7 +296,8 @@ const createProjectDatabase = <A, E, R>(database: string, write: Effect.Effect<A
  * and `created` says this call made it. The project is registered first, so a name the directory refuses (an alias,
  * ignoring case) gets no database. If building the database then fails, the
  * registration this call added is removed again unless a database is at the
- * project's path by then.
+ * project's path by then. Only `write` and the build can be interrupted, so
+ * an interruption between the registration and the build leaves neither.
  */
 export const writeProject = <A, E, R>(dir: string, name: string, write: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -312,26 +313,32 @@ export const writeProject = <A, E, R>(dir: string, name: string, write: Effect.E
       );
     const onDirectory = <B, F>(operation: Effect.Effect<B, F, SqlClient>) =>
       Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
-    const { project, registered } = yield* onDirectory(Directory.registerProject(name)).pipe(
-      Effect.mapError(
-        (cause) =>
-          new StoreError({
-            message: `register ${name} in ${store.directory}: ${describeCause(cause)}`,
-            cause,
-          }),
-      ),
-    );
-    const database = store.database(project);
-    const created = !(yield* exists(database));
-    const result = created
-      ? yield* createProjectDatabase(database, write).pipe(
-          Effect.onError(() =>
-            Effect.gen(function* () {
-              if (!registered || (yield* exists(database))) return;
-              yield* onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore);
-            }),
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { project, registered } = yield* onDirectory(Directory.registerProject(name)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new StoreError({
+                message: `register ${name} in ${store.directory}: ${describeCause(cause)}`,
+                cause,
+              }),
           ),
-        )
-      : yield* Effect.provide(write, layerProjectDatabase(database, store.backups(project)));
-    return { project, database, created, result };
+        );
+        const database = store.database(project);
+        const created = !(yield* exists(database));
+        const result = created
+          ? yield* restore(createProjectDatabase(database, write)).pipe(
+              Effect.onError(() =>
+                Effect.gen(function* () {
+                  if (!registered || (yield* exists(database))) return;
+                  yield* onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore);
+                }),
+              ),
+            )
+          : yield* restore(
+              Effect.provide(write, layerProjectDatabase(database, store.backups(project))),
+            );
+        return { project, database, created, result };
+      }),
+    );
   });

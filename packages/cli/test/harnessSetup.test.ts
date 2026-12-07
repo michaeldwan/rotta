@@ -14,7 +14,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readConfig, recordRelay, relayFile } from "../src/config.ts";
@@ -921,6 +921,18 @@ describe("the generic adapter", () => {
         });
         assert.strictEqual(removed.harnesses[0]?.steps?.["remove"]?.status, "manual");
         assert.deepStrictEqual(yield* readSkills(skills), []);
+        // A skill's directory that holds something else stays, with it.
+        yield* setup(s, { harnesses: ["generic"], adapters: [generic], skillsDir: skills });
+        const name = (yield* readSkills(skills))[0]!.name;
+        yield* promise(() => writeFile(join(skills, name, "notes.md"), "mine\n"));
+        yield* setup(s, {
+          harnesses: ["generic"],
+          adapters: [generic],
+          skillsDir: skills,
+          remove: true,
+        });
+        assert.deepStrictEqual(yield* promise(() => readdir(skills)), [name]);
+        assert.deepStrictEqual(yield* promise(() => readdir(join(skills, name))), ["notes.md"]);
       }).pipe(withServices),
   );
 

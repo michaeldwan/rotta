@@ -26,7 +26,7 @@ import type {
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
-import { Clock, Data, Effect, FileSystem, Option, Path } from "effect";
+import { Clock, Data, Effect, FileSystem, Option, Path, Semaphore } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import type { ChildProcessSpawner } from "effect/process";
 import { randomBytes } from "node:crypto";
@@ -208,13 +208,31 @@ const takeOver = (lock: string) =>
   });
 
 /**
+ * One permit per lock file for this process. The lock's pid can't tell two
+ * of this process's own calls apart, and the steps that check and take over
+ * a lock left behind run one after another with waits between them, so this
+ * process's calls take the lock one at a time.
+ */
+const holders = new Map<string, Semaphore.Semaphore>();
+
+const holderOf = (lock: string): Semaphore.Semaphore => {
+  let holder = holders.get(lock);
+  if (holder === undefined) {
+    holder = Semaphore.makeUnsafe(1);
+    holders.set(lock, holder);
+  }
+  return holder;
+};
+
+/**
  * Runs `run` holding `credentials.json.lock`, waiting up to `waitMs` for it.
  * The lock is a directory, made atomically, holding its owner's pid. One
  * whose owner has exited, or older than `lockStaleMs`, is taken over
  * (`takeOver`). When `run` ends, the lock is removed only if it still holds
  * this process's pid, so a holder that was suspended past `lockStaleMs`
- * doesn't remove the lock of whoever took over. Waiting can be interrupted;
- * taking the lock can't, so an interrupted wait leaves no lock behind.
+ * doesn't remove the lock of whoever took over. This process's calls take
+ * it one at a time (`holderOf`). Waiting can be interrupted; taking the lock
+ * can't, so an interrupted wait leaves no lock behind.
  */
 export const withCredentialsLock = <A, E, R>(
   file: string,
@@ -236,7 +254,7 @@ export const withCredentialsLock = <A, E, R>(
         yield* Effect.ignore(fs.remove(lock, { recursive: true, force: true }));
       }
     });
-    return yield* Effect.uninterruptibleMask((restore) =>
+    const held = Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         for (;;) {
           if (yield* takeLock(lock).pipe(Effect.mapError(lockFailed))) break;
@@ -252,6 +270,7 @@ export const withCredentialsLock = <A, E, R>(
         return yield* restore(run).pipe(Effect.ensuring(release));
       }),
     );
+    return yield* holderOf(lock).withPermit(held);
   });
 
 const stored = (

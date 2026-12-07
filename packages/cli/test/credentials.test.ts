@@ -464,6 +464,41 @@ describe("the credentials lock", () => {
     }),
   );
 
+  it.live("lets one of this process's calls in at a time, past a lock left behind", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const lock = `${s.credentialsFile}.lock`;
+      const exited = yield* promise(async () => {
+        const child = spawn(process.execPath, ["-e", ""]);
+        await new Promise((resolve) => child.once("exit", resolve));
+        return child;
+      });
+      yield* promise(async () => {
+        await mkdir(lock, { recursive: true });
+        await writeFile(join(lock, "pid"), `${exited.pid}\n`);
+      });
+      let inside = 0;
+      let most = 0;
+      const call = withServices(
+        withCredentialsLock(
+          s.credentialsFile,
+          Effect.gen(function* () {
+            inside += 1;
+            most = Math.max(most, inside);
+            yield* Effect.sleep(100);
+            inside -= 1;
+          }),
+          5_000,
+        ),
+      );
+      yield* Effect.all(
+        Array.from({ length: 5 }, () => call),
+        { concurrency: "unbounded" },
+      );
+      assert.strictEqual(most, 1);
+    }),
+  );
+
   it.live("is signed out, not failed, when the stored sign-in can't be read", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

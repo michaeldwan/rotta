@@ -6,6 +6,7 @@ import { Effect, FileSystem, Path } from "effect";
 import { bundledSkills } from "../bundledSkills.ts";
 import { readOrUndefined } from "../config.ts";
 import { exists } from "../exists.ts";
+import { runProgram } from "../runProgram.ts";
 import { readSkills, skillsPath } from "../skills.ts";
 import type { AdapterContext, HarnessAdapter, StepResult } from "./adapter.ts";
 
@@ -101,11 +102,10 @@ export const generic: HarnessAdapter = {
           continue;
         }
         yield* fs.remove(file);
-        // The directory goes too when the skill was all it held. `remove`
-        // takes out a directory only recursively, and this one is empty.
-        if ((yield* fs.readDirectory(skillDir)).length === 0) {
-          yield* fs.remove(skillDir, { recursive: true });
-        }
+        // The directory goes too when the skill was all it held. FileSystem
+        // removes a directory only with everything in it, so rmdir, which
+        // refuses one that isn't empty, takes it out.
+        yield* runProgram("rmdir", [skillDir]).pipe(Effect.ignore);
         removed.push(skill.name);
       }
       const parts = [
