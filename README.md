@@ -157,9 +157,7 @@ npm install -g rotta
 mise use -g github:michaeldwan/rotta
 ```
 
-The install script links `~/.local/bin/rotta` to the binary. If your shell then says
-`command not found: rotta`, see
-[Install the CLI](docs/connect-agents.md#install-the-cli) for the `PATH` fix.
+See [Install the CLI](docs/connect-agents.md#install-the-cli) for more.
 
 ### 2. Deploy the server
 
