@@ -129,7 +129,9 @@ const uninstallCommand = Command.make(
   {
     skillsDir: Flag.String("skills-dir").pipe(
       Flag.withMetavar("<dir>"),
-      Flag.withDescription("Also remove the skills `setup generic --skills-dir` put there"),
+      Flag.withDescription(
+        "Remove the skills `setup generic --skills-dir` put there. Alone, it removes only those",
+      ),
       Flag.optional,
     ),
     harnesses: Argument.String("harness").pipe(
@@ -163,7 +165,7 @@ const uninstallCommand = Command.make(
       description: "Take rotta out of Codex, keeping the config file, sign-ins and binary",
     },
     {
-      command: "rotta uninstall generic --skills-dir ~/.my-agent/skills",
+      command: "rotta uninstall --skills-dir ~/.my-agent/skills",
       description: "Remove the skills setup copied for another agent",
     },
   ]),

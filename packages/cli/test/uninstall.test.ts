@@ -313,10 +313,16 @@ describe("rotta uninstall", () => {
       );
       assert.deepStrictEqual(other.calls, [{ step: "remove", skillsDir: "/skills" }]);
       assert.isTrue(existsSync(s.configFile));
-      const whole = yield* uninstall(s, { adapters, skillsDir: "/skills" });
-      assert.strictEqual(whole.scope, "machine");
+      // Alone, it removes the skills only: no other harness, and the files stay.
+      const alone = yield* uninstall(s, { adapters, skillsDir: "/skills" });
+      assert.strictEqual(alone.scope, "agents");
+      assert.deepStrictEqual(
+        alone.harnesses.map((harness) => harness.name),
+        ["other"],
+      );
       assert.strictEqual(other.calls.length, 2);
-      assert.isFalse(existsSync(s.configFile));
+      assert.strictEqual(one.calls.length, 1);
+      assert.isTrue(existsSync(s.configFile));
     }).pipe(withServices),
   );
 });

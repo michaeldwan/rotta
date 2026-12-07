@@ -659,8 +659,10 @@ rotta uninstall codex
 The config file, sign-ins and binary stay, and the other agents keep working.
 It exits 1 when a named agent isn't installed.
 
-`--skills-dir <dir>` also removes the skills
-[`rotta setup generic --skills-dir <dir>`](#other-agents) copied there.
+`--skills-dir <dir>` removes the skills
+[`rotta setup generic --skills-dir <dir>`](#other-agents) copied there. On
+its own it removes only those skills, and everything else stays. With agents
+named, it removes the skills as well.
 
 Uninstall changes nothing on the server. Your projects stay there, and
 [Delete a deployment](cloudflare.md#delete-a-deployment) covers removing the
@@ -796,7 +798,7 @@ installs no skills. Use the server's `planning`, `execute` and `triage`
 [MCP prompts](#commands) instead, or ask the agent to call `prime` with the
 procedure's topic.
 
-`rotta uninstall generic --skills-dir <dir>` removes the skills, leaving any
+`rotta uninstall --skills-dir <dir>` removes the skills, leaving any
 that differ from the ones this version installs. Remove the server entry
 yourself.
 

@@ -4,8 +4,8 @@
 // sign-ins, the binary at its fixed path (`installedBinary`), and install.sh's
 // link to it in ~/.local/bin. A CLI that runs from anywhere else, as one npm,
 // pnpm or mise installed does, isn't rotta's to remove: the report gives its
-// path and the command that removes it. With harnesses named, it runs only
-// their `remove` steps and leaves the files.
+// path and the command that removes it. With harnesses named, or with
+// --skills-dir alone, it runs only those `remove` steps and leaves the files.
 import { Effect, FileSystem, Path } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import { configFile, homeOf, real, relayFile, shellPath } from "./config.ts";
@@ -31,11 +31,15 @@ import {
 } from "./setup.ts";
 
 export interface UninstallOptions {
-  /** The harnesses to take rotta out of, by name. Default: every installed one, and the files. */
+  /**
+   * The harnesses to take rotta out of, by name. Default: every installed
+   * one, and the files, unless `skillsDir` is given.
+   */
   readonly harnesses?: ReadonlyArray<string>;
   /**
    * The directory `rotta setup generic --skills-dir` copied the skills to.
-   * Given, the generic adapter's `remove` runs too, and removes them.
+   * Given, the generic adapter's `remove` runs too, and removes them. Given
+   * with no harness named, only that runs, and the files stay.
    */
   readonly skillsDir?: string | undefined;
   /** The running CLI (`runningCli`). */
@@ -174,8 +178,11 @@ export const runUninstall = (
       options.log ?? ((line: string) => process.stderr.write(`rotta uninstall: ${line}\n`));
     const all = options.adapters ?? knownAdapters;
     const names = options.harnesses ?? [];
-    const named = names.length > 0;
-    const picked = yield* choose(all, names);
+    // --skills-dir with no harness named removes the skills only: it stands
+    // for naming the generic adapter, and the files stay.
+    const skillsOnly = names.length === 0 && options.skillsDir !== undefined;
+    const named = names.length > 0 || skillsOnly;
+    const picked = skillsOnly ? [] : yield* choose(all, names);
     // --skills-dir is the generic adapter's, which is otherwise run only when named.
     const withSkills =
       options.skillsDir === undefined
