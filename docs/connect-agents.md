@@ -35,7 +35,18 @@ it against the release's `SHA256SUMS`, refusing one that doesn't match. It
 installs the binary at the [path agents run it from](#where-agents-run-it-from)
 and links `~/.local/bin/rotta` to it. When `~/.local/bin` isn't on your
 `PATH`, it says so and prints the line to add to your shell's profile. It
-doesn't run setup. Two variables change what it downloads:
+doesn't run setup.
+
+If your shell then says `command not found: rotta`, `~/.local/bin` isn't on
+your `PATH`. Add it to your shell's profile and to the current shell. For
+zsh:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Two variables change what the script downloads:
 
 - `ROTTA_VERSION` installs that release, such as `2026.12.3`, instead of the
   latest:
@@ -200,14 +211,15 @@ Running setup again changes only what's out of date. Without `--url` it uses
 the URL [`rotta identify`](#see-what-a-session-uses) finds in the current
 directory, usually the config file's.
 
-To use a [local deployment](cloudflare.md#run-the-deployment-repo-locally),
+To connect to a
+[local run of your deployment repo](cloudflare.md#check-your-deployment-repo-before-deploying),
 run `rotta setup --url http://127.0.0.1:8787`. A loopback server needs no
 sign-in.
 
 ### Setup options
 
 ```sh
-rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<harness>...]
+rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [<harness>...]
 ```
 
 - **`<harness>...`:** set up only these: `claude-code`, `codex`, `pi`,
@@ -218,9 +230,9 @@ rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<
   instead of the published ones, such as to try a branch in a scratch home.
   Claude Code and pi load the checkout in place. Codex and Antigravity copy
   the plugin, so run setup again after changing it.
-- **`--remove`:** take the agents' rotta registrations and integrations out
-  instead. The config file, your sign-in and the copied binary stay.
 - **`--skills-dir <dir>`:** for `generic`, where to install the skills.
+
+[`rotta uninstall`](#uninstall) takes rotta out again.
 
 ## Text or JSON
 
@@ -340,7 +352,7 @@ creates it. For example:
   specific one that sets a key wins, for each key on its own.
 - **`hooks`:** the [hooks](#hooks) for every session.
 - **`harness.<name>.hooks`:** hooks for one agent: `claude-code`, `codex`,
-  `pi`, or the name an [other agent's](#other-agents) relay is registered
+  `pi`, `antigravity`, or the name an [other agent's](#other-agents) relay is registered
   with.
 - **`relay`:** the command that starts the relay, written by setup. See
   [The relay record](#the-relay-record).
@@ -603,7 +615,65 @@ old one, so sessions already running keep theirs.
 Codex and Antigravity plugins and the pi extension. Start new sessions
 afterwards.
 
-To take rotta out of an agent, run `rotta setup --remove <harness>`.
+## Uninstall
+
+```sh
+rotta uninstall [--skills-dir <dir>] [<harness>...]
+```
+
+With no agent named, `rotta uninstall` removes rotta from the machine. It
+doesn't ask first.
+
+1. It takes rotta out of each agent it finds on your `PATH`:
+   - **Claude Code:** uninstalls the `rotta@rotta` plugin and removes the
+     `rotta` marketplace.
+   - **Codex:** removes the `rotta` server, the `rotta@rotta` plugin and the
+     `rotta` marketplace.
+   - **pi:** removes the `@michaeldwan/pi-rotta` extension.
+   - **Antigravity:** removes the `rotta` server and uninstalls the `rotta`
+     plugin.
+2. It removes the files setup and the install script wrote:
+   - the [config file](#the-config-file), with its hooks and `paths` rules;
+   - the `relay` file beside it;
+   - `credentials.json`, your sign-ins to every server;
+   - the binary at the [path agents run it from](#where-agents-run-it-from);
+   - `~/.local/bin/rotta`, when it's a link to that binary.
+
+   It also removes the directories those leave empty.
+
+If an agent's step fails, the files in step 2 stay and the command exits 1.
+Fix the problem and run it again.
+
+When the `rotta` you ran isn't the binary at that path, as with one that npm,
+pnpm or mise installed or one you downloaded, uninstall leaves it. The report
+gives its path and the command that removes it: `npm uninstall -g rotta`,
+`pnpm remove -g rotta`, `mise unuse -g github:michaeldwan/rotta`, or `rm` with
+its path.
+
+Name agents to take rotta out of those only:
+
+```sh
+rotta uninstall codex
+```
+
+The config file, sign-ins and binary stay, and the other agents keep working.
+It exits 1 when a named agent isn't installed.
+
+`--skills-dir <dir>` removes the skills
+[`rotta setup generic --skills-dir <dir>`](#other-agents) copied there. On
+its own it removes only those skills, and everything else stays. With agents
+named, it removes the skills as well. To remove both the skills and rotta
+itself, remove the skills first, since `rotta uninstall` can remove the CLI.
+
+Uninstall changes nothing on the server. Your projects stay there, and
+[Delete a deployment](cloudflare.md#delete-a-deployment) covers removing the
+server itself. Sessions already running keep the integration they loaded, so
+restart them.
+
+With `--json` it prints `scope` (`machine`, or `agents` when you named some or passed `--skills-dir`
+alone),
+`harnesses` with each agent's `remove` step, `removed` (each file's `what` and
+`path`), `cli_left` (the `path` and `command` for a CLI it left), and `ok`.
 
 ## Commands
 
@@ -626,6 +696,33 @@ same procedure.
 
 The server also exposes `planning`, `execute` (taking comma-separated `ids`)
 and `triage` as MCP prompts for clients that invoke prompts directly.
+
+### Parallel execute runs
+
+An execute run starts every ready task at once, each in its own git worktree
+with a fresh subagent to build it. So the session needs a way to start
+subagents. A lone task needs none: the session may build it itself.
+
+- **Claude Code:** nothing to install. The run uses the built-in `Agent`
+  tool.
+- **pi:** install a subagent extension. pi has no subagent tool of its own,
+  and `rotta setup pi` installs only the rotta extension. Without one, pi
+  1.8.0 given two ready tasks stopped before claiming either and exited 0.
+  The subagents extension in
+  [pi-tools](https://github.com/michaeldwan/pi-tools) passed the same
+  two-task test at commit `f23badc`. Its README installs it from a clone:
+
+  ```sh
+  git clone https://github.com/michaeldwan/pi-tools
+  pi install "$PWD/pi-tools"
+  ```
+
+- **Antigravity:** nothing to install. The procedure tells it to use its
+  `invoke_subagent` or `run_workflow` tool.
+- **Codex:** rotta installs nothing for subagents and the procedure has no
+  Codex-specific step, so a run uses whatever subagent tools the session has.
+  No Codex requirement has been tested for this guide.
+- **Other agents:** the session needs a subagent tool of its own.
 
 ## Who made each change
 
@@ -671,14 +768,41 @@ Setup prints the entry to add, which is the `generic` harness's
 `rotta` that runs the [recorded command](#the-relay-record)
 and arguments, then `mcp --harness generic`, such as
 `/Users/alice/.local/share/rotta/bin/rotta mcp --harness generic`. It has
-`XDG_CONFIG_HOME` in its environment when that's set. The agent has to start
-it in the session's
-directory, since that's where the relay finds the project. Replace `generic`
+`XDG_CONFIG_HOME` in its environment when that's set. Replace `generic`
 with the agent's name to give it hooks of its own under
 `harness.<name>.hooks`.
 
-`rotta setup --remove generic --skills-dir <dir>` removes the skills. Remove
-the server entry yourself.
+**The project.** The relay [finds the project](#choose-a-project) from the
+directory the agent starts it in, and the entry sets no `ROTTA_PROJECT`. A
+client that doesn't start the server in the repo you're working in, such as
+Claude Desktop, gets no project that way. Either add the project to the
+entry by hand:
+
+```json
+{
+  "mcpServers": {
+    "rotta": {
+      "type": "stdio",
+      "command": "/Users/alice/.local/share/rotta/bin/rotta",
+      "args": ["mcp", "--harness", "generic"],
+      "env": { "ROTTA_PROJECT": "acme" }
+    }
+  }
+}
+```
+
+or leave it out and have the agent pass `project` on each call. Without
+either, the session still has every tool, and each call that needs a project
+is refused with `no_project` and the fix.
+
+**No skills directory.** Without `--skills-dir`, setup prints the entry and
+installs no skills. Use the server's `planning`, `execute` and `triage`
+[MCP prompts](#commands) instead, or ask the agent to call `prime` with the
+procedure's topic.
+
+`rotta uninstall --skills-dir <dir>` removes the skills, leaving any
+that differ from the ones this version installs. Remove the server entry
+yourself.
 
 ### Without the relay
 

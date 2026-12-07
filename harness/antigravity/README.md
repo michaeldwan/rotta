@@ -45,8 +45,8 @@ For Antigravity, setup:
 Antigravity installs a plugin by copying it into
 `~/.gemini/config/plugins/rotta`, so setup installs it again on every run and
 reports it changed only when the copy changed. Run setup again to update the
-plugin, then start a new session. `rotta setup --remove antigravity` removes
-the server and uninstalls the plugin.
+plugin, then start a new session. `rotta uninstall antigravity` removes the
+server and uninstalls the plugin.
 
 ## How Antigravity runs the relay
 

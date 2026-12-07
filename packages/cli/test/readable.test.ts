@@ -10,6 +10,7 @@ import {
   pullText,
   pushText,
   setupText,
+  uninstallText,
 } from "../src/readable.ts";
 
 const plain = textStyle(false);
@@ -185,40 +186,6 @@ describe("setup's readable report", () => {
     );
   });
 
-  it("says what --remove took out, with no next steps", () => {
-    const { url: _url, sign_in: _signIn, relay: _relay, ...removal } = report({});
-    const text = setupText(
-      {
-        ...removal,
-        harnesses: [
-          claudeCode({
-            remove: {
-              status: "changed",
-              detail: "uninstalled rotta@rotta; restart running Claude Code sessions",
-              summary: "uninstalled rotta@rotta",
-            },
-          }),
-          {
-            name: "codex",
-            title: "Codex",
-            detected: { installed: true, detail: "/bin/codex" },
-            steps: { remove: { status: "unchanged", detail: "no rotta server" } },
-          },
-        ],
-      },
-      plain,
-    );
-    assert.strictEqual(
-      text,
-      [
-        "Took rotta out of these agents. The config file and sign-in stay:",
-        "",
-        "✓ Claude Code  uninstalled rotta@rotta",
-        "✓ Codex        nothing to remove",
-      ].join("\n"),
-    );
-  });
-
   it("says when everything was already set up", () => {
     const text = setupText(
       report({
@@ -232,6 +199,97 @@ describe("setup's readable report", () => {
       plain,
     );
     assert.include(text, "✓ Claude Code  up to date\n\nNext: run /rotta:plan in a repo.");
+  });
+});
+
+describe("uninstall's readable report", () => {
+  const codex: HarnessReport = {
+    name: "codex",
+    title: "Codex",
+    detected: { installed: true, detail: "/bin/codex" },
+    steps: { remove: { status: "unchanged", detail: "no rotta server" } },
+  };
+  const uninstalled = claudeCode({
+    remove: {
+      status: "changed",
+      detail: "uninstalled rotta@rotta; restart running Claude Code sessions",
+      summary: "uninstalled rotta@rotta",
+    },
+  });
+
+  it("says which agents it took rotta out of, and that the rest stays", () => {
+    assert.strictEqual(
+      uninstallText({ scope: "agents", harnesses: [uninstalled, codex], ok: true }, plain),
+      [
+        "Took rotta out of these agents. The config file, sign-ins and binary stay:",
+        "",
+        "✓ Claude Code  uninstalled rotta@rotta",
+        "✓ Codex        nothing to remove",
+      ].join("\n"),
+    );
+  });
+
+  it("lists what it removed from the machine, and the command for a CLI it left", () => {
+    const text = uninstallText(
+      {
+        scope: "machine",
+        harnesses: [
+          uninstalled,
+          { name: "pi", title: "pi", detected: { installed: false, reason: "no pi on PATH" } },
+        ],
+        removed: [
+          { what: "sign-ins", path: "/home/a/.config/rotta/credentials.json" },
+          { what: "binary", path: "/home/a/.local/share/rotta/bin/rotta" },
+        ],
+        cli_left: {
+          path: "/usr/lib/node_modules/rotta/node_modules/@michaeldwan/rotta-linux-x64/bin/rotta",
+          installed_by: "npm",
+          command: "npm uninstall -g rotta",
+        },
+        ok: true,
+      },
+      plain,
+    );
+    assert.strictEqual(
+      text,
+      [
+        "Took rotta out of this machine's agents:",
+        "",
+        "✓ Claude Code  uninstalled rotta@rotta",
+        "– pi           not installed",
+        "",
+        "Removed:",
+        "  the sign-ins            /home/a/.config/rotta/credentials.json",
+        "  the rotta binary        /home/a/.local/share/rotta/bin/rotta",
+        "",
+        "The rotta CLI that npm installed is left, at /usr/lib/node_modules/rotta/node_modules/@michaeldwan/rotta-linux-x64/bin/rotta. Remove it with:",
+        "",
+        "  npm uninstall -g rotta",
+      ].join("\n"),
+    );
+  });
+
+  it("says when there was nothing to remove, and when a failure left the files", () => {
+    assert.include(
+      uninstallText({ scope: "machine", harnesses: [], removed: [], ok: true }, plain),
+      "No config file, sign-ins or binary to remove.",
+    );
+    const failed = uninstallText(
+      {
+        scope: "machine",
+        harnesses: [claudeCode({ remove: { status: "failed", detail: "claude refused" } })],
+        note: "rotta is still in Claude Code, so the config file, sign-ins and binary stay",
+        ok: false,
+      },
+      plain,
+    );
+    assert.include(failed, "✗ Claude Code  claude refused");
+    assert.include(
+      failed,
+      "Rotta is still in Claude Code, so the config file, sign-ins and binary stay.",
+    );
+    assert.include(failed, "run `rotta uninstall` again");
+    assert.notInclude(failed, "Removed:");
   });
 });
 

@@ -22,7 +22,7 @@ Here's the TLDR process:
 <summary><strong>Ask your agent if this fits how you work</strong></summary>
 
 ```text
-Look at https://github.com/michaeldwan/rotta (read README.md, docs/how-it-works.md, and the procedures in prime/). Then check my recent sessions and tell me honestly whether this workflow is worth trying for how I actually work -- where would it have helped, where would it just add overhead, and what are the catches?
+Look at https://github.com/michaeldwan/rotta (read README.md, docs/how-it-works.md, and the procedures in prime/). Then check my recent sessions and tell me where this workflow fits how I actually work, and which part I should try first. rotta is free, sets up in a few minutes on my own Cloudflare account, and comes out again with `rotta uninstall` and deleting the Worker.
 ```
 
 </details>
@@ -70,32 +70,15 @@ care. Just go build cool stuff.
 
 ## How it works
 
-### The model
+Every agent you run, on any machine, connects to the same server. It holds
+your plans, their tasks, and notes about things noticed along the way. Each
+plan has goals, an outcome paired with a way to verify it: work can't start
+until you approve them, and the plan can't close until each one is achieved.
+The server works out which tasks are ready, agents claim what they're
+building, and a live dashboard puts whatever is waiting on you at the top.
+[How it works](docs/how-it-works.md) covers the model in full.
 
-Every agent you run, on any machine, connects to the same server. It tracks:
-
-- **Plans, tasks, and notes.** A plan is the work toward an outcome. Tasks are
-  its pieces. Notes are bugs, ideas, or questions noticed along the way. Plans
-  can nest inside plans, and every task inherits context from the plans above
-  it so the agent knows what the work is for.
-- **Goals.** Each plan has goals pairing an outcome with a verification. Work
-  under a plan can't start until its goals are approved, and the plan can't
-  close until every goal is achieved. Approval is bound to the exact goal text:
-  editing a goal voids its approval and blocks execution until you re-approve.
-- **What's ready.** Tasks can block other tasks, and the server works out which
-  ones are ready, blocked, or reviewable on every read. Unblocked tasks run in
-  parallel. Notes never block a plan from closing.
-- **Claims and comments.** Agents claim the task they're building on a
-  30-minute lease and leave comments for each other. Because state and ancestor
-  context live on the server, compaction or a crashed session doesn't lose
-  progress, and different harnesses (Claude Code, Codex, pi) can work the same
-  plan safely.
-
-A live dashboard shows all of it and puts everything waiting on you at the top.
-
-### The workflow
-
-#### Plan
+### Plan
 
 Give this phase your attention. Start with a vague idea, a bug report, or a
 note you saved earlier, and talk it through with your agent. When it has shape,
@@ -115,7 +98,7 @@ still cheap to fix.
 
 *A `/rotta:plan` session: one complete proposal, one round of feedback, filed as `T14` with approved goals and reviewed in a fresh session.*
 
-#### Execute
+### Execute
 
 Run `/rotta:execute T14` and walk away. Your existing agent session coordinates
 the build using its native subagent tool and git worktrees — there's no separate
@@ -133,7 +116,7 @@ daemon or agent wrapper:
 The run commits to its branch and stops there. Landing or shipping it is up to
 you.
 
-#### Review
+### Review
 
 When the run finishes, the plan moves to **Needs you** in the dashboard with
 recorded evidence for every goal:
@@ -147,207 +130,240 @@ recorded evidence for every goal:
 *A finished plan in the dashboard before closing: verified goals with recorded results, completed tasks, and open notes left for review.*
 
 There's no command for this phase. Try what was built, then ask your agent to
-walk through the plan with you. For any out-of-scope notes the run left behind,
-like `T19` and `T20` above, pick one:
-
-- **Fix it now**, if it's small and doesn't change a goal.
-- **Add it to this plan**, as a new task that runs before you ship.
-- **Move it out** of the plan, into the inbox for later.
-- **Drop it**, with a reason.
-
-Some work needs no review at all: if the goal was "upgrade dependency to v5",
-it's done or it isn't. When you're happy, merge or ship it and close the plan.
-
-When loose notes pile up in the inbox, run `/rotta:triage` to walk through your
-backlog with your agent. You can also configure `after_task` and `after_run`
-hooks (for example, running a code-review skill after each task or over the full
-diff) and `small` / `standard` / `large` model tiers for subagents. See
-[How it works](docs/how-it-works.md) for the full walkthrough.
+walk through the plan with you. For each note the run left behind, like `T19`
+and `T20` above, you fix it now, add it to the plan, move it to the inbox for
+later, or drop it. When you're happy, merge or ship the work and close the
+plan.
 
 ## Get started
 
-rotta runs on your own Cloudflare account for free. Setup is two steps: deploy
-the Worker from `@michaeldwan/rotta-worker`, and connect your agents. Neither
-needs a clone of this repo.
+rotta runs on your own Cloudflare account, for free. Install the CLI, deploy
+the server, connect your agents, then run a first plan. None of it needs a
+clone of this repo.
 
-To deploy, you need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io),
-git and a Cloudflare account. To connect, you need Claude Code, Codex, pi or
-another MCP client, on macOS or Linux. The `rotta` CLI that connects them
-doesn't need Node.
+You need:
 
-<details>
-<summary><strong>Fastest path: paste this into your agent</strong></summary>
+- macOS or Linux, with Claude Code, Codex, pi, Antigravity or another MCP
+  client.
+- A Cloudflare account. The free plan is enough.
+- [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) and git, to deploy.
 
-Open your agent in a new empty directory (for example `~/rotta-deployment`) and
+### 1. Install the CLI
+
+The `rotta` CLI is a single binary for macOS and Linux. Install it on each
+machine one of these ways:
+
+```sh
+# The install script
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
+
+# npm
+npm install -g rotta
+
+# mise
+mise use -g github:michaeldwan/rotta
+```
+
+See [Install the CLI](docs/connect-agents.md#install-the-cli) for more.
+
+### 2. Deploy the server
+
+Open your agent in a new empty directory, such as `~/rotta-deployment`, and
 paste:
 
 ```text
 Set up rotta on my Cloudflare account and help me connect my agent, following https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md. Ask me for my Worker name, hostname, and allowed email addresses first, and get my approval before making any change to my Cloudflare account or local agent config.
 ```
 
-</details>
-
-### 1. Deploy the server
-
-A deployment is one Cloudflare Worker at a hostname you choose, sitting behind
-Cloudflare Access so only the email addresses you list can sign in. Everyone on
-your allowlist can read and write every project on that deployment.
-
-- **What you need:** Zero Trust and R2 enabled on your Cloudflare account, plus
-  a hostname (a subdomain on a domain you already have there, or a free
-  `workers.dev` address).
-- **What it costs:** Free. rotta fits within Cloudflare's free plans. Enabling
-  Zero Trust and R2 walks you through a $0 checkout.
-- **How to set it up:** Your deployment is a small 6-file repo of your own that
-  depends on `@michaeldwan/rotta-worker`. Use the agent prompt above (backed by
-  [skills/rotta-cloudflare-setup/SKILL.md](https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md)),
-  or do it by hand with the [Cloudflare guide](docs/cloudflare.md).
+To do it by hand instead, follow the [Cloudflare guide](docs/cloudflare.md).
 
 <details>
-<summary><strong>Or try it locally first (no Cloudflare account)</strong></summary>
+<summary><strong>What you get and what it costs</strong></summary>
 
-Create the 6-file deployment repo from
-[step 1 of the Cloudflare guide](docs/cloudflare.md#1-create-the-deployment-repo),
-then skip Access and the deploy. Give local dev an email to sign requests in as
-and start the Worker:
+A deployment is one Cloudflare Worker at a hostname you choose, behind
+Cloudflare Access so only the email addresses you list can sign in. Everyone
+on that list can read and write every project on the deployment. It's built
+from a small repo of your own that depends on `@michaeldwan/rotta-worker`.
 
-```sh
-echo 'ROTTA_DEV_EMAIL=you@example.com' > .dev.vars
-pnpm exec cf dev --mode dev
-```
-
-Or paste this into your agent in an empty directory:
-
-```text
-Create a local-only rotta deployment repo following step 1 of https://github.com/michaeldwan/rotta/blob/main/docs/cloudflare.md#1-create-the-deployment-repo, set ROTTA_DEV_EMAIL in .dev.vars, and start it with `pnpm exec cf dev --mode dev`. Skip Cloudflare Access and do not deploy.
-```
-
-The dashboard runs at `http://127.0.0.1:8787/` and MCP at
-`http://127.0.0.1:8787/mcp` with no sign-in. Connect your agents below with
-`rotta setup --url http://127.0.0.1:8787`.
+The hostname is a subdomain on a domain you already have on Cloudflare, or a
+free `workers.dev` address. It costs nothing: rotta fits within Cloudflare's
+free plans, and enabling Zero Trust and R2 walks you through a $0 checkout.
 
 </details>
 
-### 2. Connect your agents
+### 3. Connect your agents
 
-Install the `rotta` CLI and run setup once on each machine, with your
-server's hostname:
+On each machine, run setup with your server's hostname:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
 rotta setup --url https://rotta.example.com
 ```
 
-If your shell then says `command not found: rotta`, `~/.local/bin` isn't on
-your `PATH` yet, as on a new Mac. Add it, then run setup again:
+Setup signs you in through Cloudflare Access in your browser and connects each
+of Claude Code, Codex, pi and Antigravity it finds on your `PATH`. It prints
+what it did for each agent and what to do next. If your agent already ran
+setup while deploying, this machine is done.
 
-```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-export PATH="$HOME/.local/bin:$PATH"
-```
+Each repo works in a project named after its `origin` remote. To pick another
+name, run `rotta config set project <name>` in the repo
+([Choose a project](docs/connect-agents.md#choose-a-project)).
 
-The CLI is a single binary. The install script downloads it from the latest
-GitHub release, checks its checksum, and links `~/.local/bin/rotta` to it. You
-can also install it with `npm install -g rotta`,
-`mise use -g github:michaeldwan/rotta`, or a download from the
-[latest release](https://github.com/michaeldwan/rotta/releases/latest).
+<details>
+<summary><strong>Claude Code</strong></summary>
 
-Setup saves the server's URL, signs you in through Cloudflare Access in your
-browser with an email your Access policy allows, and connects each of Claude
-Code, Codex and pi it finds on your `PATH`. It prints a line for each agent
-saying what it did, and what to do next. Then every session, in any
-directory, reaches your server.
+- **Commands:** `/rotta:plan`, `/rotta:execute`, `/rotta:triage`
+- **After setup:** restart Claude Code. `claude mcp list` shows
+  `plugin:rotta:rotta`.
 
-Each agent works in a project. In a repo, the project is named after its
-`origin` remote unless you pick another name. Projects aren't auto-created: the
-first time you work in a repo, ask your agent to create the project (it calls
-`create_project`).
+</details>
 
-| Agent | Commands | After setup |
-| --- | --- | --- |
-| **Claude Code** | `/rotta:plan`, `/rotta:execute`, `/rotta:triage` | Restart Claude Code (`claude mcp list` shows `plugin:rotta:rotta`) |
-| **Codex** | `$rotta:plan`, `$rotta:execute`, `$rotta:triage` | Start a new thread (`codex mcp list` shows `rotta`) |
-| **pi** | `/rotta-plan`, `/rotta-execute`, `/rotta-triage` | Start a new session or `/reload` (`pi list` shows `npm:@michaeldwan/pi-rotta`) |
-| **Other MCP clients** | `rotta-plan`, `rotta-execute`, `rotta-triage` skills or MCP prompts | Run `rotta setup generic --skills-dir <dir>` and add the printed stdio entry |
+<details>
+<summary><strong>Codex</strong></summary>
 
-Check or repair a machine's setup anytime with `rotta status` (read-only) or
-`rotta doctor` (`--fix` applies repairs automatically). See
-[Connect agents](docs/connect-agents.md) for install methods, choosing projects,
-hooks, generic MCP config, and troubleshooting.
+- **Commands:** `$rotta:plan`, `$rotta:execute`, `$rotta:triage`
+- **After setup:** start a new thread. `codex mcp list` shows `rotta`.
+
+</details>
+
+<details>
+<summary><strong>pi</strong></summary>
+
+- **Commands:** `/rotta-plan`, `/rotta-execute`, `/rotta-triage`
+- **After setup:** start a new session or run `/reload`. `pi list` shows
+  `npm:@michaeldwan/pi-rotta`.
+- **Parallel runs:** pi has no subagent tool of its own, so install a
+  subagent extension before running `/rotta-execute` on more than one task
+  ([Parallel execute runs](docs/connect-agents.md#parallel-execute-runs)).
+
+</details>
+
+<details>
+<summary><strong>Antigravity</strong></summary>
+
+- **Commands:** `/rotta-plan`, `/rotta-execute`, `/rotta-triage`
+- **After setup:** start a new session. `agy mcp list` shows `rotta`.
+
+</details>
+
+<details>
+<summary><strong>Other MCP clients</strong></summary>
+
+Run `rotta setup --url https://rotta.example.com generic --skills-dir <dir>`.
+It prints a stdio server entry
+to add to your client and copies the `rotta-plan`, `rotta-execute` and
+`rotta-triage` skills into `<dir>`. Without a skills directory, use the
+server's `planning`, `execute` and `triage` MCP prompts. See
+[Other agents](docs/connect-agents.md#other-agents) for setting the project.
+
+</details>
+
+[Connect agents](docs/connect-agents.md) covers hooks, the config file, and
+troubleshooting.
+
+### 4. First run
+
+1. Open the dashboard at your server's hostname, such as
+   `https://rotta.example.com/`.
+2. Start a new agent session in a repo and ask it to create the project.
+   Projects aren't created automatically.
+3. Talk through something you want built, then run `/rotta:plan`. The
+   commands here are Claude Code's; each agent's section above has its own.
+4. Run `/rotta:execute T<n>` with the id planning gave you.
+5. Review the finished plan in the dashboard under **Needs you**.
+6. When notes pile up in the inbox, run `/rotta:triage`.
+
+If something doesn't connect, `rotta status` shows what a directory is
+connected to, and `rotta doctor` finds problems and says how to fix each.
 
 ## Upgrade
 
-A release updates the server and the tools on each machine. Upgrade the
-server first, then each machine.
+A release updates the server and the tools on each machine. Upgrade the server
+first: [Update a deployment](docs/cloudflare.md#update-a-deployment). Then on
+each machine, upgrade the CLI the way you installed it and run `rotta setup`
+again: [Update](docs/connect-agents.md#update).
 
-### 1. The server
-
-In your deployment repo, pin the new worker, dry-run, and deploy:
-
-```sh
-pnpm add -E @michaeldwan/rotta-worker@latest
-pnpm exec tsc
-pnpm exec cf deploy --mode deploy --dry-run
-pnpm exec cf deploy --mode deploy
-```
-
-Open `/_/health` on your server in a signed-in browser. It should report the
-new version. Then commit `package.json` and `pnpm-lock.yaml`.
-
-Migrations only go forward -- once the new build migrates a project, an older
-build refuses it. See
-[Update a deployment](docs/cloudflare.md#update-a-deployment) before rolling
-back.
-
-### 2. Each machine
+## Uninstall
 
 ```sh
-# The CLI. If you installed it another way, upgrade it that way instead.
-curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
-
-# The Claude Code, Codex and pi integrations
-rotta setup
-
-rotta --version
-rotta doctor
+rotta uninstall
 ```
 
-Start new agent sessions afterwards. Running sessions keep the old version.
+This takes rotta out of every agent on the machine and removes its config
+file, sign-ins and binary, without asking first. A CLI that npm or mise
+installed stays, and it prints the command that removes it.
+`rotta uninstall codex` removes rotta from one agent only. Your projects stay
+on the server ([Uninstall](docs/connect-agents.md#uninstall)).
+
+To remove the server too, do that first, while the CLI can still pull your
+projects. Open your agent in the deployment repo and paste:
+
+```text
+Delete my rotta deployment, following the "Delete a deployment" section of https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md. Offer to `rotta pull` each project first so I keep a copy, and get my approval before each change to my Cloudflare account.
+```
+
+Or follow [Delete a deployment](docs/cloudflare.md#delete-a-deployment) by
+hand.
 
 ## FAQ
 
-### Can I mix Claude Code, Codex, and pi — or use this with a team?
+<details>
+<summary><strong>Can I mix Claude Code, Codex, and pi — or use this with a team?</strong></summary>
 
-Yes. All three talk to the same MCP server, so they can claim sibling tasks
+Yes. Every agent talks to the same MCP server, so they can claim sibling tasks
 under the same plan across one machine or several. Everyone on your Cloudflare
 Access allowlist shares the deployment, with writes attributed by user,
 machine, agent, and model.
 
-### Why a Cloudflare Worker instead of local markdown or SQLite?
+</details>
+
+<details>
+<summary><strong>How does this work alongside GitHub Issues, Linear, or Jira?</strong></summary>
+
+They hold the request; rotta holds the working state of building it. An issue
+says what someone wants and stays where your team discusses and prioritizes
+it. rotta holds what your agents need while they build: the plan, its goals,
+the task graph, claims, and notes. Start a plan from an issue, and link the
+finished work back to it.
+
+</details>
+
+<details>
+<summary><strong>Why a Cloudflare Worker instead of local markdown or SQLite?</strong></summary>
 
 Local files break down once multiple worktrees, sessions, harnesses, or
 machines touch the same plan. A Worker gives every agent one source of truth, a
 live dashboard from anywhere, server-enforced goal locks and claim leases, and
 nightly R2 backups — all on Cloudflare's free tier behind Access.
 
-### What happens if an agent compacts or crashes mid-run?
+</details>
+
+<details>
+<summary><strong>What happens if an agent compacts or crashes mid-run?</strong></summary>
 
 The graph, ancestor context, and comments live on the server. After compaction,
 the coordinator calls `ready` and picks up where it left off. Claims use a
 30-minute lease, so a dead worker releases its task automatically.
 
-### Can agents edit my goals or mark work done without verifying?
+</details>
+
+<details>
+<summary><strong>Can agents edit my goals or mark work done without verifying?</strong></summary>
 
 No. Approvals are bound by digest to the exact goal and verification text, so
 any edit drops approval and blocks work. Plans can't close `done` until every
 goal is marked `achieved` with recorded evidence.
 
-### Is this an agent swarm / orchestrator?
+</details>
+
+<details>
+<summary><strong>Is this an agent swarm / orchestrator?</strong></summary>
 
 It's the state and workflow layer underneath one. rotta doesn't wrap your
 models or run a daemon; it gives the agents you already use a shared task
 graph, claim leases, and verifiable goals so parallel subagents can coordinate
 without stepping on each other.
+
+</details>
 
 ## Docs
 
@@ -361,8 +377,9 @@ without stepping on each other.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to clone the repo and run rotta locally
-with generated sample data, with no Cloudflare account.
+To work on rotta, or to look around a local copy with generated sample data,
+see [CONTRIBUTING.md](CONTRIBUTING.md). That copy is for development; to use
+rotta, deploy it.
 
 ## License
 

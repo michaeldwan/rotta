@@ -8,6 +8,7 @@ import type { TextStyle } from "./output.ts";
 import type { HarnessReport, SetupReport } from "./setup.ts";
 import type { Check, StatusReport } from "./status.ts";
 import type { PullResult, PushResult } from "./transfer.ts";
+import type { Removed, UninstallReport } from "./uninstall.ts";
 
 /** `text` with every line after the first indented by `indent` spaces. */
 const hang = (text: string, indent: number): string =>
@@ -17,7 +18,7 @@ const hang = (text: string, indent: number): string =>
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 // ---------------------------------------------------------------------------
-// rotta setup
+// rotta setup and uninstall
 
 /** The step that checks an integration's version, which a line mentions only when it failed. */
 const versionStep = "version";
@@ -52,8 +53,12 @@ const harnessSummary = (harness: HarnessReport, removing: boolean): string => {
 const failure = (step: StepResult): string =>
   step.fix === undefined ? step.detail : `${step.detail}\nFix: ${step.fix}`;
 
-/** One line, or more for a failure, per harness setup looked at. */
-const harnessLines = (report: SetupReport, removing: boolean, style: TextStyle): string => {
+/** One line, or more for a failure, per harness setup or uninstall looked at. */
+const harnessLines = (
+  report: Pick<SetupReport, "ok" | "harnesses"> & Partial<Pick<SetupReport, "sign_in">>,
+  removing: boolean,
+  style: TextStyle,
+): string => {
   // A harness named but not installed fails a setup; one it looked for and
   // didn't find doesn't. When nothing else failed, that's why it did.
   const missingFailed =
@@ -135,7 +140,6 @@ export const setupText = (
   style: TextStyle,
   adapters: ReadonlyArray<HarnessAdapter> = knownAdapters,
 ): string => {
-  const removing = report.url === undefined;
   const sections: Array<string> = [];
   const head: Array<string> = [];
   const signIn = report.sign_in;
@@ -153,29 +157,81 @@ export const setupText = (
       head.push(`Connected to ${signIn.server}${how}`);
     }
   }
-  if (report.url?.changed === true) {
+  if (report.url.changed) {
     head.push(style.dim(`Saved ${report.url.value} as the server URL in ${report.config}`));
   }
-  if (report.url?.note !== undefined) head.push(`Note: ${report.url.note}`);
+  if (report.url.note !== undefined) head.push(`Note: ${report.url.note}`);
   const relay = report.relay;
-  if (relay?.not_recorded !== undefined) {
+  if (relay.not_recorded !== undefined) {
     head.push(`${style.bad("✗")} ${sentence(relay.not_recorded)}`);
-  } else if (relay?.changed === true) {
+  } else if (relay.changed) {
     head.push(
       style.dim(`Agents start the relay with ${[relay.command, ...(relay.args ?? [])].join(" ")}`),
     );
   }
-  if (removing) head.push("Took rotta out of these agents. The config file and sign-in stay:");
   if (head.length > 0) sections.push(head.join("\n"));
-  if (report.harnesses.length > 0) sections.push(harnessLines(report, removing, style));
+  if (report.harnesses.length > 0) sections.push(harnessLines(report, false, style));
   sections.push(...entryBlocks(report));
   if (report.note !== undefined) sections.push(sentence(report.note));
   if (!report.ok) {
     sections.push("Fix the problems above, then run `rotta setup` again.");
-  } else if (!removing) {
+  } else {
     const next = nextSteps(report, adapters);
     if (next !== undefined) sections.push(next);
   }
+  return sections.join("\n\n");
+};
+
+/** What uninstall calls each thing it removed. */
+const removedNames: Readonly<Record<Removed["what"], string>> = {
+  config: "the config file",
+  relay: "the relay command",
+  "sign-ins": "the sign-ins",
+  binary: "the rotta binary",
+  link: "the link to the binary",
+};
+
+/**
+ * `rotta uninstall`'s report for a person: a line per harness, the files it
+ * removed, and the command that removes a CLI it left.
+ */
+export const uninstallText = (report: UninstallReport, style: TextStyle): string => {
+  const sections: Array<string> = [];
+  // "Took rotta out" is only true when a `remove` step removed something and none failed.
+  const tookOut =
+    report.ok &&
+    report.harnesses.some((harness) => harness.steps?.["remove"]?.status === "changed");
+  const head = !tookOut
+    ? "Agents:"
+    : report.scope === "agents"
+      ? "Took rotta out of these agents. The config file, sign-ins and binary stay:"
+      : "Took rotta out of this machine's agents:";
+  if (report.harnesses.length > 0) {
+    sections.push(`${head}\n\n${harnessLines(report, true, style)}`);
+  }
+  if (report.note !== undefined) sections.push(sentence(`${report.note}.`));
+  if (report.removed !== undefined) {
+    const width = Math.max(...Object.values(removedNames).map((name) => name.length)) + 2;
+    sections.push(
+      report.removed.length === 0
+        ? "No config file, sign-ins or binary to remove."
+        : [
+            "Removed:",
+            ...report.removed.map(
+              (each) => `  ${removedNames[each.what].padEnd(width)}${style.dim(each.path)}`,
+            ),
+          ].join("\n"),
+    );
+  }
+  const left = report.cli_left;
+  if (left !== undefined) {
+    const from =
+      left.installed_by === undefined
+        ? `The rotta CLI at ${left.path} isn't one setup installed, so it's left.`
+        : `The rotta CLI that ${left.installed_by} installed is left, at ${left.path}.`;
+    sections.push(`${from} Remove it with:\n\n  ${left.command}`);
+  }
+  if (!report.ok) sections.push("Fix the problems above, then run `rotta uninstall` again.");
   return sections.join("\n\n");
 };
 
