@@ -137,11 +137,31 @@ plan.
 
 ## Get started
 
-rotta runs on your own Cloudflare account, for free. Deploy the server,
-connect your agents, then run a first plan. None of it needs a clone of this
-repo.
+rotta runs on your own Cloudflare account, for free. Install the CLI, deploy
+the server, connect your agents, then run a first plan. None of it needs a
+clone of this repo.
 
-### 1. Deploy the server
+### 1. Install the CLI
+
+The `rotta` CLI is a single binary for macOS and Linux. Install it on each
+machine one of these ways:
+
+```sh
+# The install script
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
+
+# npm
+npm install -g rotta
+
+# mise
+mise use -g github:michaeldwan/rotta
+```
+
+The install script links `~/.local/bin/rotta` to the binary. If your shell then says
+`command not found: rotta`, see
+[Install the CLI](docs/connect-agents.md#install-the-cli) for the `PATH` fix.
+
+### 2. Deploy the server
 
 Open your agent in a new empty directory, such as `~/rotta-deployment`, and
 paste:
@@ -169,13 +189,11 @@ from a small repo of your own that depends on `@michaeldwan/rotta-worker`.
 
 </details>
 
-### 2. Connect your agents
+### 3. Connect your agents
 
-On each machine, macOS or Linux, install the `rotta` CLI and run setup with
-your server's hostname:
+On each machine, run setup with your server's hostname:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
 rotta setup --url https://rotta.example.com
 ```
 
@@ -235,10 +253,10 @@ server's `planning`, `execute` and `triage` MCP prompts. See
 
 </details>
 
-[Connect agents](docs/connect-agents.md) has the other ways to install the
-CLI, the fix when your shell can't find `rotta`, hooks, and troubleshooting.
+[Connect agents](docs/connect-agents.md) covers hooks, the config file, and
+troubleshooting.
 
-### 3. First run
+### 4. First run
 
 1. Open the dashboard at your server's hostname, such as
    `https://rotta.example.com/`.
