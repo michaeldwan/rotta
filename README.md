@@ -331,6 +331,45 @@ fixes them without asking.
 See [Connect agents](docs/connect-agents.md) for each way to install the CLI,
 choosing projects, the config file, hooks, other MCP clients, and updates.
 
+## Upgrade
+
+A release updates the server and the tools on each machine. Upgrade the
+server first, then each machine.
+
+### 1. The server
+
+In your deployment repo, pin the new worker, dry-run, and deploy:
+
+```sh
+pnpm add -E @michaeldwan/rotta-worker@latest
+pnpm exec tsc
+pnpm exec cf deploy --mode deploy --dry-run
+pnpm exec cf deploy --mode deploy
+```
+
+Open `/_/health` on your server in a signed-in browser. It should report the
+new version. Then commit `package.json` and `pnpm-lock.yaml`.
+
+Migrations only go forward -- once the new build migrates a project, an older
+build refuses it. See
+[Update a deployment](docs/cloudflare.md#update-a-deployment) before rolling
+back.
+
+### 2. Each machine
+
+```sh
+# The CLI. If you installed it another way, upgrade it that way instead.
+curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh | sh
+
+# The Claude Code, Codex and pi integrations
+rotta setup
+
+rotta --version
+rotta doctor
+```
+
+Start new agent sessions afterwards. Running sessions keep the old version.
+
 ## Docs
 
 | Task                                      | Guide                                    |
