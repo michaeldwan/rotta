@@ -464,6 +464,17 @@ describe("the credentials lock", () => {
     }),
   );
 
+  it.live("is signed out, not failed, when the stored sign-in can't be read", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      for (const entry of [null, { access_token: "a0", expires_at: "soon" }]) {
+        yield* promise(() => writeCredentials(s, { [server]: entry as unknown as StoredSignIn }));
+        const result = yield* authorize(url, { env: s.env });
+        assert.strictEqual(result.kind, "signed-out");
+      }
+    }),
+  );
+
   it.live("saves a renewal whose caller is interrupted while it runs", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

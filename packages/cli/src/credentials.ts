@@ -442,9 +442,16 @@ export const authorize = (
     const unusable = (found: Found) =>
       Effect.map(Clock.currentTimeMillis, (now): Authorization | StoredSignIn => {
         if (found.error) return { kind: "signed-out", reason: found.error, fix };
-        const entry = found.content.servers[origin];
+        const entry: unknown = found.content.servers[origin];
         if (entry === undefined)
           return { kind: "signed-out", reason: `not signed in to ${origin}`, fix };
+        if (!wellFormed(entry)) {
+          return {
+            kind: "signed-out",
+            reason: `${file} holds a sign-in for ${origin} that rotta can't read`,
+            fix,
+          };
+        }
         if (usable(entry, now)) return bearer(entry);
         if (entry.refresh_token === undefined) {
           return {
