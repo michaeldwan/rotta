@@ -72,9 +72,6 @@ exceptions:
 - Run `os.hostname()` and `os.userInfo()` in `Effect.sync`.
 - Pure helpers and constants that do no I/O stay plain functions.
 
-One module still predates this: the relay runs these Effects where it calls
-them.
-
 ## Stores and safety
 
 **Spec from live, behavior verified against a dev or scratch store.** This

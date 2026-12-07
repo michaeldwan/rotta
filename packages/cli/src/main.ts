@@ -367,7 +367,7 @@ const mcpCommand = Command.make(
       Flag.optional,
     ),
   },
-  ({ harness }) => Effect.promise(() => runRelay({ harness: Option.getOrUndefined(harness) })),
+  ({ harness }) => runRelay({ harness: Option.getOrUndefined(harness) }),
 ).pipe(
   Command.withDescription(
     "Run the rotta MCP server over stdio, for a harness to start in each session's directory. It relays every request to the server `rotta identify` resolves there: the server's instructions, tools and prompts, and each call in the project its `project` argument names, else the directory's. It signs requests in with `rotta login`'s stored sign-in, refreshing it as needed, and sends the session, model and hooks resolved for the harness. The server, project and hooks are resolved again for every call, so a change takes effect without restarting the session. When the server can't be reached, it lists the tools built into the CLI. Each problem (no URL, not signed in, server unreachable, no or unknown project) comes back as the call's result, saying how to fix it.",

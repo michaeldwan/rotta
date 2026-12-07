@@ -632,7 +632,9 @@ file again after taking it. `rotta logout` removes the entry.
 `rotta mcp` (`packages/cli/src/relay.ts`) is the MCP server every agent
 integration runs: a stdio server the agent starts in the session's
 directory. For each request it calls `identify` again, so a config, sign-in
-or git change applies to the next call. It sends each `tools/call` and
+or git change applies to the next call. Requests are handled concurrently,
+and `identify` runs git as a child process, so a slow git holds up only the
+request it resolves. It sends each `tools/call` and
 `prompts/get` to the server as one stateless `2026-07-28` request
 (`upstream.ts`), with `X-Rotta-Project` set from the call's `project`
 argument or else the directory's project, the host, session and model
