@@ -516,7 +516,7 @@ export const runSetup = (
         });
       }
       hadRecord = config.relay !== undefined;
-      const found = yield* findUrl(given, env, options.cwd);
+      const found = yield* findUrl(given, config.url, env, options.cwd);
       url = {
         ...found,
         changed: given !== undefined && (yield* editConfig("url", given, {}, env)).changed,
@@ -625,6 +625,7 @@ export const runSetup = (
 /** The URL given, else the one already configured, with a note when the config file doesn't hold it. */
 const findUrl = (
   given: string | undefined,
+  configured: unknown,
   env: NodeJS.ProcessEnv,
   cwd: string | undefined,
 ): Effect.Effect<{ readonly value: string; readonly note?: string }, SetupError, SetupServices> =>
@@ -636,9 +637,13 @@ const findUrl = (
         message: `${url.missing}: pass --url <the server's MCP URL>`,
       });
     }
+    const held =
+      typeof configured === "string" &&
+      urlError(configured) === undefined &&
+      withMcpPath(configured) === url.value;
     return {
       value: url.value,
-      ...(url.source === "ROTTA_MCP_URL"
+      ...(url.source === "ROTTA_MCP_URL" && !held
         ? {
             note: "the URL is ROTTA_MCP_URL's, which the config file doesn't hold; a harness that doesn't pass your shell's environment on, such as Codex, won't see it. Pass it with --url to save it.",
           }

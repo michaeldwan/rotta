@@ -182,6 +182,22 @@ describe("rotta setup", () => {
       }).pipe(withServices),
   );
 
+  it.live("notes an ROTTA_MCP_URL only when the config file doesn't hold the same URL", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const withEnv = (url: string) => ({ ...s.env, ROTTA_MCP_URL: url });
+      const missing = yield* setup(s, { env: withEnv("http://127.0.0.1:8787"), adapters: [] });
+      assert.strictEqual(missing.url?.value, "http://127.0.0.1:8787/mcp");
+      assert.match(missing.url?.note ?? "", /ROTTA_MCP_URL/);
+      yield* promise(() => s.writeConfig({ url: "http://127.0.0.1:8787" }));
+      const held = yield* setup(s, { env: withEnv("http://127.0.0.1:8787/mcp"), adapters: [] });
+      assert.deepStrictEqual(held.url, { value: "http://127.0.0.1:8787/mcp", changed: false });
+      const differs = yield* setup(s, { env: withEnv("http://127.0.0.1:9999"), adapters: [] });
+      assert.strictEqual(differs.url?.value, "http://127.0.0.1:9999/mcp");
+      assert.match(differs.url?.note ?? "", /ROTTA_MCP_URL/);
+    }).pipe(withServices),
+  );
+
   it.live(
     "refuses to start without a URL, an unknown harness, or a directory that isn't a checkout, changing nothing",
     () =>

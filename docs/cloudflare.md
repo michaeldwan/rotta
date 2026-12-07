@@ -292,6 +292,8 @@ curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh |
 rotta setup --url https://rotta.example.com
 ```
 
+If the shell can't find `rotta`, add `~/.local/bin` to your `PATH` with
+`export PATH="$HOME/.local/bin:$PATH"` in your shell's profile, then run setup.
 Setup signs you in through Access in your browser once, and connects Claude
 Code, Codex and pi. See [Connect agents](connect-agents.md) for the other ways
 to install the CLI, choosing projects, hooks and the config file.
