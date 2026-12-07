@@ -197,8 +197,10 @@ const removedNames: Readonly<Record<Removed["what"], string>> = {
  */
 export const uninstallText = (report: UninstallReport, style: TextStyle): string => {
   const sections: Array<string> = [];
-  // "Took rotta out" is only true when a `remove` step ran and none failed.
-  const tookOut = report.ok && report.harnesses.some((harness) => harness.steps !== undefined);
+  // "Took rotta out" is only true when a `remove` step removed something and none failed.
+  const tookOut =
+    report.ok &&
+    report.harnesses.some((harness) => harness.steps?.["remove"]?.status === "changed");
   const head = !tookOut
     ? "Agents:"
     : report.scope === "agents"

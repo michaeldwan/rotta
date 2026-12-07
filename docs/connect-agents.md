@@ -352,7 +352,7 @@ creates it. For example:
   specific one that sets a key wins, for each key on its own.
 - **`hooks`:** the [hooks](#hooks) for every session.
 - **`harness.<name>.hooks`:** hooks for one agent: `claude-code`, `codex`,
-  `pi`, or the name an [other agent's](#other-agents) relay is registered
+  `pi`, `antigravity`, or the name an [other agent's](#other-agents) relay is registered
   with.
 - **`relay`:** the command that starts the relay, written by setup. See
   [The relay record](#the-relay-record).
@@ -662,14 +662,16 @@ It exits 1 when a named agent isn't installed.
 `--skills-dir <dir>` removes the skills
 [`rotta setup generic --skills-dir <dir>`](#other-agents) copied there. On
 its own it removes only those skills, and everything else stays. With agents
-named, it removes the skills as well.
+named, it removes the skills as well. To remove both the skills and rotta
+itself, remove the skills first, since `rotta uninstall` can remove the CLI.
 
 Uninstall changes nothing on the server. Your projects stay there, and
 [Delete a deployment](cloudflare.md#delete-a-deployment) covers removing the
 server itself. Sessions already running keep the integration they loaded, so
 restart them.
 
-With `--json` it prints `scope` (`machine`, or `agents` when you named some),
+With `--json` it prints `scope` (`machine`, or `agents` when you named some or passed `--skills-dir`
+alone),
 `harnesses` with each agent's `remove` step, `removed` (each file's `what` and
 `path`), `cli_left` (the `path` and `command` for a CLI it left), and `ok`.
 

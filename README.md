@@ -201,7 +201,8 @@ rotta setup --url https://rotta.example.com
 
 Setup signs you in through Cloudflare Access in your browser and connects each
 of Claude Code, Codex, pi and Antigravity it finds on your `PATH`. It prints
-what it did for each agent and what to do next.
+what it did for each agent and what to do next. If your agent already ran
+setup while deploying, this machine is done.
 
 Each repo works in a project named after its `origin` remote. To pick another
 name, run `rotta config set project <name>` in the repo
@@ -247,7 +248,8 @@ name, run `rotta config set project <name>` in the repo
 <details>
 <summary><strong>Other MCP clients</strong></summary>
 
-Run `rotta setup generic --skills-dir <dir>`. It prints a stdio server entry
+Run `rotta setup --url https://rotta.example.com generic --skills-dir <dir>`.
+It prints a stdio server entry
 to add to your client and copies the `rotta-plan`, `rotta-execute` and
 `rotta-triage` skills into `<dir>`. Without a skills directory, use the
 server's `planning`, `execute` and `triage` MCP prompts. See
@@ -262,9 +264,10 @@ troubleshooting.
 
 1. Open the dashboard at your server's hostname, such as
    `https://rotta.example.com/`.
-2. In a repo, ask your agent to create the project. Projects aren't created
-   automatically.
-3. Talk through something you want built, then run `/rotta:plan`.
+2. Start a new agent session in a repo and ask it to create the project.
+   Projects aren't created automatically.
+3. Talk through something you want built, then run `/rotta:plan`. The
+   commands here are Claude Code's; each agent's section above has its own.
 4. Run `/rotta:execute T<n>` with the id planning gave you.
 5. Review the finished plan in the dashboard under **Needs you**.
 6. When notes pile up in the inbox, run `/rotta:triage`.
@@ -286,11 +289,13 @@ rotta uninstall
 ```
 
 This takes rotta out of every agent on the machine and removes its config
-file, sign-ins and binary, without asking first. `rotta uninstall codex`
-removes it from one agent only. Your projects stay on the server
-([Uninstall](docs/connect-agents.md#uninstall)).
+file, sign-ins and binary, without asking first. A CLI that npm or mise
+installed stays, and it prints the command that removes it.
+`rotta uninstall codex` removes rotta from one agent only. Your projects stay
+on the server ([Uninstall](docs/connect-agents.md#uninstall)).
 
-To remove the server too, open your agent in the deployment repo and paste:
+To remove the server too, do that first, while the CLI can still pull your
+projects. Open your agent in the deployment repo and paste:
 
 ```text
 Delete my rotta deployment, following the "Delete a deployment" section of https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md. Offer to `rotta pull` each project first so I keep a copy, and get my approval before each change to my Cloudflare account.

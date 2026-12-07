@@ -19,6 +19,7 @@ import {
   relayCommand,
 } from "./harnesses/adapter.ts";
 import { adapters as knownAdapters } from "./harnesses/index.ts";
+import { runProgram } from "./runProgram.ts";
 import {
   attempt,
   choose,
@@ -117,22 +118,19 @@ const removeFile = (file: string): Effect.Effect<boolean, PlatformError, FileSys
     return true;
   });
 
-/** Removes the directory `dir` if it's empty. One that isn't, or can't be read, stays. */
-const removeIfEmpty = (dir: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => undefined));
-    if (names?.length === 0) yield* Effect.ignore(fs.remove(dir, { recursive: true }));
-  });
+/**
+ * Removes the directory `dir` if it's empty. FileSystem removes a directory
+ * only with everything in it, so this runs rmdir, which refuses one that
+ * isn't empty, such as one a running relay just wrote a file to.
+ */
+const removeIfEmpty = (dir: string) => runProgram("rmdir", [dir]).pipe(Effect.ignore);
 
 /**
  * Removes the files setup and install.sh wrote, and the directories they
  * leave empty: the config file, the relay file, the sign-ins, the binary at
  * its fixed path, and `~/.local/bin/rotta` when it's a link to that binary.
  */
-const removeFiles = (
-  env: NodeJS.ProcessEnv,
-): Effect.Effect<ReadonlyArray<Removed>, PlatformError, FileSystem.FileSystem | Path.Path> =>
+const removeFiles = (env: NodeJS.ProcessEnv) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
