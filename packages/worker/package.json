@@ -1,6 +1,6 @@
 {
   "name": "@michaeldwan/rotta-worker",
-  "version": "2026.12.3",
+  "version": "2026.12.4",
   "description": "The rotta server as a Cloudflare Worker, for a deployment repo to build and deploy with cf",
   "keywords": [
     "agents",
