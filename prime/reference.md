@@ -95,11 +95,11 @@ the thing is back in plain `ready`, reads show it unclaimed, and another token c
 it. Until one does, the old token's next call renews it; after, the old token gets
 `claim_held` on it.
 
-A token on a write only renews; it never checks who holds what the write touches. A
+A token on a write only renews; it never looks at who holds what the write touches. A
 comment, a child, or an edge on a thing someone else holds goes through and leaves their
 claim alone.
 
-`release` with the token releases only what it holds; without one, it drops the claim
+`release` with the token releases only what it holds; without one, it releases the claim
 whoever holds it. An abandoned claim expires on its own; `release` frees it sooner.
 
 Reads report a live claim as `claim`: `claimed_by`, `claimed_at` (when it was first taken;

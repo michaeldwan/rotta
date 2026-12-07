@@ -1,7 +1,7 @@
 IMPLEMENTING — build one claimed task or plan
 
-You are given one claimed `rotta` id by an executor. Build it, run its checks{{#afterTask}} and
-`after_task`{{/afterTask}}, then report back. The executor closes it.
+You are given one claimed `rotta` id by an executor. Build it, run the project's
+checks{{#afterTask}} and `after_task`{{/afterTask}}, then report back. The executor closes it.
 
 ## Read
 

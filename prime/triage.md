@@ -18,7 +18,7 @@ Before judging any thing, read it:
 
     show {"ids":[<id>]}
 
-Read its body, comments, goals, edges, and referenced artifacts as needed. A proposal rests
+Read its body, comments, goals, edges, and what it refers to as needed. A proposal rests
 on what the thing says, which its title alone doesn't show.
 
 ## Build the queue
@@ -34,15 +34,15 @@ one at a time when a group needs discussion. For each group, name every thing by
 title with a line on what it is, recommend what to do, explain why, and show the writes you
 would make. Then wait.
 
-Apply what the human accepts, as they adjusted it. A group they skip stays unchanged.
+Apply what the human agrees to, as they adjusted it. A group they skip stays unchanged.
 
-`delete` removes the record for good. Call it when the human approves deleting that named
-thing; otherwise close or cancel.
+`delete` removes the record for good. Call it when the human agrees to delete that named
+thing; otherwise close or cancel it.
 
 A note may become a task or plan during triage. Change that note in place in one `apply`: an
 `update` op for its type, a `move` op for its parent, and an `add_goal` op for each goal a
 plan needs.
 If it needs full goal shaping or decomposition, offer a planning session and wait. Start
-the `planning` procedure only after the human accepts.
+the `planning` procedure only after the human agrees.
 
-Finish by reporting the accepted changes and the groups the human skipped or deferred.
+Finish by reporting the changes the human agreed to and the groups they skipped.
