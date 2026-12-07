@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@michaeldwan/rotta-worker": "2026.12.6"
+    "@michaeldwan/rotta-worker": "2026.12.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261202.1",

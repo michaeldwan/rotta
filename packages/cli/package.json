@@ -1,6 +1,6 @@
 {
   "name": "rotta",
-  "version": "2026.12.6",
+  "version": "2026.12.7",
   "description": "The rotta CLI: push and pull whole projects between a rotta server and local SQLite files",
   "keywords": [
     "agents",
