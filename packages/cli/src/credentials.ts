@@ -28,9 +28,11 @@ import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
 import { Clock, Data, Effect, FileSystem, Option, Path } from "effect";
 import type { PlatformError } from "effect/PlatformError";
+import type { ChildProcessSpawner } from "effect/process";
 import { randomBytes } from "node:crypto";
 import { configFile, isNotFound, writeFileAtomic } from "./config.ts";
 import { describeCause } from "./describeCause.ts";
+import { runProgram } from "./runProgram.ts";
 import type { SignedIn } from "./signIn.ts";
 
 /** One server's stored sign-in. */
@@ -59,7 +61,7 @@ export class CredentialsError extends Data.TaggedError("CredentialsError")<{
 }> {}
 
 /** What reading and writing the credentials file needs. */
-type Files = FileSystem.FileSystem | Path.Path;
+type Files = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
 
 /** `credentials.json` beside the config file. */
 export const credentialsFile = (
@@ -121,18 +123,18 @@ const lockStaleMs = 60_000;
 const refreshTimeoutMs = 20_000;
 
 /**
- * Whether the process `pid` is running on this machine. No platform service
- * signals another process, so this sends signal 0 itself.
+ * Whether the process `pid` is running on this machine, asked with `kill -0`.
+ * A process of another user's answers "not permitted", and is running. When
+ * `kill` can't run, the owner counts as running, so the lock is taken over
+ * only once it's older than `lockStaleMs`.
  */
-const running = (pid: number): Effect.Effect<boolean> =>
-  Effect.sync(() => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-  });
+const running = (
+  pid: number,
+): Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  runProgram("kill", ["-0", String(pid)], { captureStderr: true, timeout: "5 seconds" }).pipe(
+    Effect.map(({ exitCode, stderr }) => exitCode === 0 || /not permitted/i.test(stderr)),
+    Effect.orElseSucceed(() => true),
+  );
 
 /** The owner's pid in a lock, or undefined when it isn't written (yet). */
 const lockOwner = (lock: string): Effect.Effect<number | undefined, never, Files> =>
