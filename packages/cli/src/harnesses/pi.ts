@@ -171,6 +171,7 @@ const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (conte
 export const pi: HarnessAdapter = {
   name,
   title: "pi",
+  next: { restart: "start a new pi session or run /reload", plan: "/rotta-plan" },
   detect: detectProgram("pi"),
   register: (context) =>
     Effect.gen(function* () {
@@ -195,6 +196,7 @@ export const pi: HarnessAdapter = {
           return {
             status: removed.length > 0 ? "changed" : "unchanged",
             detail: `the extension is installed from ${source}, which pi loads in place${replaced}`,
+            ...(removed.length > 0 ? { summary: `removed ${removed.join(", ")}` } : {}),
           } satisfies StepResult;
         }
         // pi's package manager may leave the version where it was, as pnpm
@@ -220,6 +222,7 @@ export const pi: HarnessAdapter = {
         return {
           status: "changed",
           detail: `${current ? `kept ${npmSource}` : `updated ${npmSource}${moved}`}${replaced}; ${reload}`,
+          summary: current ? `removed ${removed.join(", ")}` : `updated ${npmSource}${moved}`,
         } satisfies StepResult;
       }
 
@@ -227,6 +230,7 @@ export const pi: HarnessAdapter = {
       return {
         status: "changed",
         detail: `installed ${source}${replaced}; ${reload}`,
+        summary: `installed ${source}`,
       } satisfies StepResult;
     }),
   installSkills: () =>
@@ -239,7 +243,11 @@ export const pi: HarnessAdapter = {
     Effect.gen(function* () {
       const removed = yield* removeCopies(context, yield* installedCopies(context));
       return removed.length > 0
-        ? ({ status: "changed", detail: `removed ${removed.join(", ")}` } as const)
+        ? ({
+            status: "changed",
+            detail: `removed ${removed.join(", ")}`,
+            summary: `removed ${removed.join(", ")}`,
+          } as const)
         : ({ status: "unchanged", detail: "pi has no rotta extension installed" } as const);
     }),
   installedVersion,

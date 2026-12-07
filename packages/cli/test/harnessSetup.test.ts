@@ -520,7 +520,7 @@ describe("rotta setup, checking the integrations' versions", () => {
         assert.strictEqual(step?.status, "failed");
         assert.include(step?.detail, "2026.12.2");
         assert.include(step?.detail, "2026.12.3");
-        assert.include(step?.detail, "update behind-rotta to 2026.12.3");
+        assert.include(step?.fix, "update behind-rotta to 2026.12.3");
         // Every harness was still set up.
         assert.deepStrictEqual(
           behind.calls.map((call) => call.step),
@@ -562,7 +562,7 @@ describe("rotta setup, checking the integrations' versions", () => {
         assert.deepStrictEqual(yield* recordFiles(s), before);
         const [ahead, unreadable, missing, plain] = report.harnesses;
         assert.strictEqual(ahead?.steps?.["version"]?.status, "failed");
-        assert.include(ahead?.steps?.["version"]?.detail, "upgrade the rotta CLI to 2026.12.4");
+        assert.include(ahead?.steps?.["version"]?.fix, "upgrade the rotta CLI to 2026.12.4");
         assert.strictEqual(unreadable?.steps?.["version"]?.status, "failed");
         assert.include(unreadable?.steps?.["version"]?.detail, "the listing is garbled");
         assert.deepStrictEqual(unreadable?.version, { expected: "2026.12.3" });
@@ -950,10 +950,13 @@ describe("rotta setup, as a process", () => {
       const s = yield* scratch;
       const skills = join(s.home, "skills");
       const result = yield* promise(() =>
-        runCli(["setup", "--url", "http://127.0.0.1:8787", "--skills-dir", skills, "generic"], {
-          cwd: s.home,
-          env: { ...s.env, PATH: path },
-        }),
+        runCli(
+          ["--json", "setup", "--url", "http://127.0.0.1:8787", "--skills-dir", skills, "generic"],
+          {
+            cwd: s.home,
+            env: { ...s.env, PATH: path },
+          },
+        ),
       );
       assert.strictEqual(result.code, 0, result.stderr);
       const report = JSON.parse(result.stdout);
@@ -971,9 +974,31 @@ describe("rotta setup, as a process", () => {
     }).pipe(withServices),
   );
 
+  it("prints the report and the MCP server entry readably with --no-json", async () => {
+    const s = await scratchHome();
+    const result = await runCli(
+      ["setup", "--url", "http://127.0.0.1:8787", "--no-json", "generic"],
+      { cwd: s.home, env: { ...s.env, PATH: path } },
+    );
+    assert.strictEqual(result.code, 0, result.stderr);
+    const [connected, line, add, entry] = result.stdout.split("\n\n");
+    assert.strictEqual(
+      connected?.split("\n")[0],
+      "Connected to http://127.0.0.1:8787 (no sign-in needed on loopback)",
+    );
+    assert.match(line ?? "", /^✓ Other agent {2}add the MCP server below/);
+    assert.include(add, "Add this MCP server to your agent's configuration");
+    const pasted = JSON.parse(entry ?? "");
+    assert.deepStrictEqual(pasted.mcpServers.rotta.args, [main, "mcp", "--harness", "generic"]);
+    assert.include(
+      result.stdout,
+      "Next: restart your agent, then run the rotta-plan skill or planning prompt",
+    );
+  });
+
   it("refuses an unknown harness", async () => {
     const s = await scratchHome();
-    const result = await runCli(["setup", "--url", "http://127.0.0.1:8787", "nope"], {
+    const result = await runCli(["--json", "setup", "--url", "http://127.0.0.1:8787", "nope"], {
       cwd: s.home,
       env: { ...s.env, PATH: path },
     });

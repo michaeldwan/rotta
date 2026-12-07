@@ -24,11 +24,13 @@ const noDirectory: StepResult = {
   status: "skipped",
   detail:
     "no skills directory: pass --skills-dir <dir>, the directory your agent loads skills from, to install rotta-plan, rotta-execute and rotta-triage there",
+  summary: "no skills installed: pass --skills-dir <dir> for them",
 };
 
 export const generic: HarnessAdapter = {
   name,
-  title: "any other agent",
+  title: "Other agent",
+  next: { restart: "restart your agent", plan: "the rotta-plan skill or planning prompt" },
   onlyWhenNamed: true,
   detect: () => Effect.succeed({ installed: true, detail: "named" }),
   register: (context) => {
@@ -37,6 +39,7 @@ export const generic: HarnessAdapter = {
       status: "manual",
       detail:
         "add `entry` to your agent's MCP configuration: a stdio server named rotta, which the agent starts in the session's directory. Replace `generic` after --harness with the agent's name to give it hooks of its own (harness.<name>.hooks in the config file).",
+      summary: "add the MCP server below to your agent",
       entry: {
         mcpServers: {
           rotta: {
@@ -66,7 +69,11 @@ export const generic: HarnessAdapter = {
       }
       const names = skills.map((skill) => skill.name).join(", ");
       return written.length > 0
-        ? ({ status: "changed", detail: `wrote ${written.join(", ")} in ${dir}` } as const)
+        ? ({
+            status: "changed",
+            detail: `wrote ${written.join(", ")} in ${dir}`,
+            summary: `installed ${written.join(", ")} in ${dir}`,
+          } as const)
         : ({ status: "unchanged", detail: `${names} in ${dir} are current` } as const);
     }),
   remove: (context) =>

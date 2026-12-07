@@ -26,6 +26,8 @@ The CLI is a single binary for macOS and Linux on arm64 and x64, and it doesn't 
 | `rotta login [<url>]` / `rotta logout [<url>]`                                                 | Sign in to a server once for every session, or forget the sign-in.                                                                |
 | `rotta mcp [--harness <name>]`                                                                 | The stdio relay an agent starts. Setup registers it for you.                                                                      |
 
+Every command prints readable text. With `--json`, or when Claude Code, Codex or pi runs it, it prints JSON instead; `--no-json` prints text even then. `rotta identify` always prints JSON. `rotta --help` lists the commands people run, and `rotta <command> --help` a command's flags and examples.
+
 [Connect agents](https://github.com/michaeldwan/rotta/blob/main/docs/connect-agents.md) covers choosing projects, the config file, hooks and the errors an agent can see.
 
 ## Move a project
@@ -38,7 +40,7 @@ npx rotta pull acme/web https://rotta.example.com --dir ~/rotta-scratch
 npx rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 ```
 
-- `--dir` is required. `rotta --help` lists every command, and `rotta <command> --help` every flag.
+- `--dir` is required. `rotta push --help` and `rotta pull --help` list their flags.
 - Every id, plan, task, note, goal, comment and history entry moves intact.
 - Writing over a non-empty project needs `--replace`. A `push --replace` saves the server's rows under `<dir>/backups/@hosted/` first, so you can push them back.
 - Both ends must be on the same database version. Use `npx rotta@<version>` to match an older deployment.

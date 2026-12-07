@@ -495,7 +495,7 @@ describe("the credentials lock", () => {
 describe("rotta login and rotta logout", () => {
   it("login needs no sign-in for a loopback server", async () => {
     const s = await scratchHome();
-    const result = await runCli(["login", "http://127.0.0.1:8787/mcp"], { env: s.env });
+    const result = await runCli(["--json", "login", "http://127.0.0.1:8787/mcp"], { env: s.env });
     assert.strictEqual(result.code, 0, result.stderr);
     assert.deepStrictEqual(JSON.parse(result.stdout), {
       server: "http://127.0.0.1:8787",
@@ -510,18 +510,20 @@ describe("rotta login and rotta logout", () => {
       yield* saveSignIn(url, signedIn("a0"), s.env);
       yield* saveSignIn("https://other.example/mcp", signedIn("other"), s.env);
       const given = yield* promise(() =>
-        runCli(["logout", "https://other.example/mcp"], { env: s.env }),
+        runCli(["--json", "logout", "https://other.example/mcp"], { env: s.env }),
       );
       assert.strictEqual(given.code, 0, given.stderr);
       assert.deepStrictEqual(JSON.parse(given.stdout), {
         server: "https://other.example",
         removed: true,
       });
-      const none = yield* promise(() => runCli(["logout"], { cwd: s.home, env: s.env }));
+      const none = yield* promise(() => runCli(["--json", "logout"], { cwd: s.home, env: s.env }));
       assert.strictEqual(none.code, 1);
       assert.include(none.stderr, "rotta config set url");
       yield* promise(() => s.writeConfig({ url }));
-      const configured = yield* promise(() => runCli(["logout"], { cwd: s.home, env: s.env }));
+      const configured = yield* promise(() =>
+        runCli(["--json", "logout"], { cwd: s.home, env: s.env }),
+      );
       assert.strictEqual(configured.code, 0, configured.stderr);
       assert.deepStrictEqual(JSON.parse(configured.stdout), { server, removed: true });
       assert.deepStrictEqual((yield* promise(() => readCredentials(s))).servers, {});

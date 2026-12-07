@@ -122,6 +122,7 @@ const register: Step = (context) =>
     return {
       status: "changed",
       detail: `${was} \`${command}\`; new Codex threads start it`,
+      summary: "registered the relay",
     } satisfies StepResult;
   });
 
@@ -262,7 +263,12 @@ const installSkills: Step = (context) =>
     else if (before.enabled === false) done.push(`enabled ${plugin}`);
     else if ((yield* installedDigest(context.env)) !== digest) done.push(`updated ${plugin}`);
     if (done.length > 0) {
-      return { status: "changed", detail: `${done.join("; ")}; ${restart}` } satisfies StepResult;
+      // The plugin's change comes last, and is what a person cares about.
+      return {
+        status: "changed",
+        detail: `${done.join("; ")}; ${restart}`,
+        summary: done.at(-1)!,
+      } satisfies StepResult;
     }
     const version = before?.version === undefined ? "" : ` ${before.version}`;
     return {
@@ -291,7 +297,11 @@ const remove: Step = (context) =>
       done.push("removed the rotta marketplace");
     }
     return done.length > 0
-      ? ({ status: "changed", detail: `${done.join("; ")}; start a new Codex thread` } as const)
+      ? ({
+          status: "changed",
+          detail: `${done.join("; ")}; start a new Codex thread`,
+          summary: done.join(", "),
+        } as const)
       : ({
           status: "unchanged",
           detail: `no rotta server, ${plugin} plugin or rotta marketplace`,
@@ -323,6 +333,7 @@ const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (conte
 export const codexAdapter: HarnessAdapter = {
   name,
   title: "Codex",
+  next: { restart: "start a new Codex thread", plan: "$rotta:plan" },
   detect: detectProgram("codex"),
   register,
   installSkills,

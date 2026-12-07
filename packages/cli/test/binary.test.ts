@@ -92,7 +92,7 @@ describe("the compiled CLI", () => {
     const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
     await mkdir(dirname(fixed), { recursive: true });
     await writeFile(fixed, "an older copy");
-    const first = await run(["setup", "--url", "http://127.0.0.1:8787", "generic"], {
+    const first = await run(["--json", "setup", "--url", "http://127.0.0.1:8787", "generic"], {
       cwd: s.home,
       env: s.env,
     });
@@ -107,7 +107,10 @@ describe("the compiled CLI", () => {
     const version = await runProgram(fixed, ["--version"]);
     assert.strictEqual(version.stdout, `rotta ${cli.version}\n`, version.stderr);
     // Run from the copy, setup has nothing to copy or record.
-    const again = await runProgram(fixed, ["setup", "generic"], { cwd: s.home, env: s.env });
+    const again = await runProgram(fixed, ["--json", "setup", "generic"], {
+      cwd: s.home,
+      env: s.env,
+    });
     assert.strictEqual(again.code, 0, again.stderr);
     assert.deepStrictEqual(JSON.parse(again.stdout).relay, { command: fixed, changed: false });
   });
@@ -115,19 +118,27 @@ describe("the compiled CLI", () => {
   it("pushes a project and pulls it back", async () => {
     const dir = await storeWith("alpha");
     const fake = await startHostedFake();
-    const pushed = await run(["push", "alpha", fake.origin, "--dir", dir]);
+    const pushed = await run(["--json", "push", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(pushed.code, 0, pushed.stderr);
     const local = await projectRows(dir, "alpha");
     assert.deepStrictEqual(await projectRows(fake.store, "alpha"), local);
 
     const other = await emptyStore();
-    const pulled = await run(["pull", "alpha", fake.origin, "--dir", other]);
+    const pulled = await run(["--json", "pull", "alpha", fake.origin, "--dir", other]);
     assert.strictEqual(pulled.code, 0, pulled.stderr);
     assert.strictEqual(JSON.parse(pulled.stdout).database, storePaths(other).database("alpha"));
     assert.deepStrictEqual(await projectRows(other, "alpha"), local);
 
     // Replacing the rows backs them up first, with VACUUM INTO.
-    const replaced = await run(["pull", "alpha", fake.origin, "--replace", "--dir", other]);
+    const replaced = await run([
+      "--json",
+      "pull",
+      "alpha",
+      fake.origin,
+      "--replace",
+      "--dir",
+      other,
+    ]);
     assert.strictEqual(replaced.code, 0, replaced.stderr);
     assert.deepStrictEqual(await fileRows(JSON.parse(replaced.stdout).saved), local);
     assert.deepStrictEqual(await projectRows(other, "alpha"), local);

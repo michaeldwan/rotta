@@ -126,6 +126,14 @@ export type StepStatus = "changed" | "unchanged" | "manual" | "skipped" | "faile
 export interface StepResult {
   readonly status: StepStatus;
   readonly detail: string;
+  /**
+   * What the step did in a few words, such as "installed rotta@rotta", for
+   * setup's readable report. Without it, the report names the step's
+   * change in general terms, or leaves out a step that changed nothing.
+   */
+  readonly summary?: string;
+  /** How to fix a `failed` step, when it's known apart from `detail`. */
+  readonly fix?: string;
   /** A configuration entry for the user to apply, for a `manual` step. */
   readonly entry?: unknown;
 }
@@ -156,6 +164,12 @@ export interface HarnessAdapter {
   readonly name: string;
   /** The harness's name for people, such as "Claude Code". */
   readonly title: string;
+  /**
+   * What a person does after setup, for its readable report: how to start a
+   * session that loads a changed integration, such as "restart Claude
+   * Code", and the planning command, such as "/rotta:plan".
+   */
+  readonly next?: { readonly restart: string; readonly plan: string };
   /**
    * Set up only when named: never chosen because it's detected, as the
    * generic adapter, which has no harness to detect.

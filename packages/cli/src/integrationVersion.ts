@@ -78,8 +78,8 @@ export interface VersionCheck {
   readonly expected?: string;
   /**
    * `unchanged` when the versions match, `skipped` when they aren't
-   * compared, and `failed` when they differ or can't be read, saying how to
-   * fix it.
+   * compared, and `failed` when they differ or can't be read, with the fix
+   * when it's known.
    */
   readonly step: StepResult;
 }
@@ -103,7 +103,7 @@ export const checkVersion = (
         return expected.kind === "release"
           ? {
               expected: expected.version,
-              step: { status: "failed", detail: `${detail}; run \`rotta setup\` again` },
+              step: { status: "failed", detail, fix: "run `rotta setup` again" },
             }
           : { step: { status: "skipped", detail: `${detail}; ${expected.reason}` } };
       }
@@ -136,7 +136,8 @@ export const checkVersion = (
         expected: expected.version,
         step: {
           status: "failed",
-          detail: `${integration} is ${version}, and this CLI is ${expected.version}. Fix: ${fix}`,
+          detail: `${integration} is ${version}, and this CLI is ${expected.version}`,
+          fix,
         },
       };
     }),

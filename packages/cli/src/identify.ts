@@ -451,6 +451,24 @@ const resolveHarness = <R>(
     };
   });
 
+/** What `detectHarness` reads, each defaulting as `IdentifyOptions` says. */
+export type DetectHarnessOptions = Pick<IdentifyOptions, "env" | "pid" | "processes">;
+
+/**
+ * The harness running this process, as `identify` detects it when no
+ * harness is given: the nearest one among the parent processes, else the
+ * one whose variables alone are set.
+ */
+export const detectHarness = (
+  options: DetectHarnessOptions = {},
+): Effect.Effect<KnownHarness | UnknownHarness, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  resolveHarness(
+    options.env ?? process.env,
+    undefined,
+    options.pid ?? process.pid,
+    options.processes ?? readProcessTable,
+  );
+
 // ---------------------------------------------------------------------------
 
 /**

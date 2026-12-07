@@ -19,7 +19,9 @@ const readJson = async (file: string): Promise<unknown> => JSON.parse(await read
 describe("rotta config set", () => {
   it("writes the top-level url, creating the file and keeping the rest", async () => {
     const s = await scratchHome();
-    const first = await runCli(["config", "set", "url", "https://one.example/mcp"], { env: s.env });
+    const first = await runCli(["--json", "config", "set", "url", "https://one.example/mcp"], {
+      env: s.env,
+    });
     assert.strictEqual(first.code, 0, first.stderr);
     assert.deepStrictEqual(JSON.parse(first.stdout), {
       file: s.configFile,
@@ -32,7 +34,7 @@ describe("rotta config set", () => {
       paths: { "~/src": { project: "src" } },
       later: { kept: true },
     });
-    const second = await runCli(["config", "set", "url", "https://two.example/mcp"], {
+    const second = await runCli(["--json", "config", "set", "url", "https://two.example/mcp"], {
       env: s.env,
     });
     assert.strictEqual(second.code, 0, second.stderr);
@@ -48,7 +50,7 @@ describe("rotta config set", () => {
       const s = yield* Effect.promise(scratchHome);
       const acme = yield* Effect.promise(() => s.directory("src", "acme"));
       const url = yield* Effect.promise(() =>
-        runCli(["config", "set", "url", "--path", acme, "https://acme.example/mcp"], {
+        runCli(["--json", "config", "set", "url", "--path", acme, "https://acme.example/mcp"], {
           env: s.env,
         }),
       );
@@ -56,7 +58,7 @@ describe("rotta config set", () => {
       assert.strictEqual(JSON.parse(url.stdout).at, 'paths["~/src/acme"].url');
       // Without --path, a project is set for the current directory.
       const project = yield* Effect.promise(() =>
-        runCli(["config", "set", "project", "acme/web"], { cwd: acme, env: s.env }),
+        runCli(["--json", "config", "set", "project", "acme/web"], { cwd: acme, env: s.env }),
       );
       assert.strictEqual(project.code, 0, project.stderr);
       assert.deepStrictEqual(yield* Effect.promise(() => readJson(s.configFile)), {
@@ -73,7 +75,9 @@ describe("rotta config set", () => {
       const s = yield* Effect.promise(scratchHome);
       const acme = yield* Effect.promise(() => s.directory("src", "acme"));
       const set = yield* Effect.promise(() =>
-        runCli(["config", "set", "url", "--path", acme, "http://127.0.0.1:8796"], { env: s.env }),
+        runCli(["--json", "config", "set", "url", "--path", acme, "http://127.0.0.1:8796"], {
+          env: s.env,
+        }),
       );
       assert.strictEqual(set.code, 0, set.stderr);
       assert.strictEqual(JSON.parse(set.stdout).value, "http://127.0.0.1:8796/mcp");
@@ -109,7 +113,7 @@ describe("rotta config set", () => {
     const s = await scratchHome();
     const acme = await s.directory("src", "acme");
     const set = async (...args: ReadonlyArray<string>) => {
-      const result = await runCli(["config", "set", "hook", ...args], { env: s.env });
+      const result = await runCli(["--json", "config", "set", "hook", ...args], { env: s.env });
       assert.strictEqual(result.code, 0, result.stderr);
       return JSON.parse(result.stdout).at as string;
     };
@@ -132,7 +136,10 @@ describe("rotta config set", () => {
   it("refuses a bad value or scope, and a config file that isn't valid, leaving it unchanged", async () => {
     const s = await scratchHome();
     const refused = async (args: ReadonlyArray<string>, message: string) => {
-      const result = await runCli(["config", "set", ...args], { cwd: s.home, env: s.env });
+      const result = await runCli(["--json", "config", "set", ...args], {
+        cwd: s.home,
+        env: s.env,
+      });
       assert.strictEqual(result.code, 1, result.stdout);
       assert.include(result.stderr, message);
     };
@@ -157,7 +164,10 @@ describe("rotta config unset", () => {
       paths: { "~/src/acme": { project: "acme", hooks: { after_task: "acme" } } },
     });
     const unset = async (...args: ReadonlyArray<string>) => {
-      const result = await runCli(["config", "unset", ...args], { cwd: acme, env: s.env });
+      const result = await runCli(["--json", "config", "unset", ...args], {
+        cwd: acme,
+        env: s.env,
+      });
       assert.strictEqual(result.code, 0, result.stderr);
       return JSON.parse(result.stdout) as { at: string; changed: boolean };
     };

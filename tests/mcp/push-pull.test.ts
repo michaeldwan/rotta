@@ -30,7 +30,8 @@ describe("push and pull", { timeout: 60_000 }, () => {
         fields: ["id", "title"],
       })
     ).items.map((thing) => thing.title);
-  const run = (args: string[]) => rotta(args, local);
+  // JSON, which the tests read, whoever runs them.
+  const run = (args: string[]) => rotta(["--json", ...args], local);
   const scratchStore = async () => {
     const dir = await mkdtemp(join(tmpdir(), "rotta-transfer-store-"));
     scratch.push(dir);

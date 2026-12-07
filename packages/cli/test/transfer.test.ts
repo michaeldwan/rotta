@@ -104,7 +104,7 @@ describe("rotta push", () => {
   it("as a command, prints what it copied, and prints a refusal on stderr and exits 1", async () => {
     const dir = await storeWith("alpha");
     const fake = await startHostedFake();
-    const result = await run(["push", "alpha", fake.origin, "--dir", dir]);
+    const result = await run(["--json", "push", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(result.code, 0, result.stderr);
     const local = await projectRows(dir, "alpha");
     const printed = line(result.stdout);
@@ -117,7 +117,7 @@ describe("rotta push", () => {
     });
     assert.deepStrictEqual(await projectRows(fake.store, "alpha"), local);
 
-    const again = await run(["push", "alpha", fake.origin, "--dir", dir]);
+    const again = await run(["--json", "push", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(again.code, 1);
     assert.match(again.stderr, /^rotta: project alpha on .* already has things: pass --replace/);
     assert.strictEqual(again.stdout, "");
@@ -463,7 +463,7 @@ describe("rotta pull", () => {
   it("as a command, prints what it copied, and prints a refusal on stderr and exits 1", async () => {
     const dir = await emptyStore();
     const fake = await hostedWith("alpha");
-    const result = await run(["pull", "alpha", fake.origin, "--dir", dir]);
+    const result = await run(["--json", "pull", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(result.code, 0, result.stderr);
     const hosted = await projectRows(fake.store, "alpha");
     assert.deepStrictEqual(line(result.stdout), {
@@ -477,7 +477,7 @@ describe("rotta pull", () => {
     assert.deepStrictEqual(await projectRows(dir, "alpha"), hosted);
     assert.deepStrictEqual(await registered(dir), ["alpha"]);
 
-    const again = await run(["pull", "alpha", fake.origin, "--dir", dir]);
+    const again = await run(["--json", "pull", "alpha", fake.origin, "--dir", dir]);
     assert.strictEqual(again.code, 1);
     assert.match(again.stderr, /^rotta: project alpha in .* already has things: pass --replace/);
     assert.strictEqual(again.stdout, "");

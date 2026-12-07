@@ -696,6 +696,23 @@ session and model variables and process detection, which the relay reads.
 - **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
   agent and installs the skills into `--skills-dir`.
 
+## The CLI's help and output
+
+`packages/cli/src/main.ts` defines the commands with effect/cli. `help.ts`
+keeps the built-in `--help`, `--version` and `--completions` flags, dropping
+`--wizard` and `--log-level`, and lays out help: a command's subcommands by
+group (SET UP and PROJECTS at the top level), its flags and examples. Every
+description there is a few words; the detail is in
+[Connect agents](connect-agents.md). `identify` and `mcp` are unlisted.
+
+A command's result goes through `printResult` (`output.ts`): JSON with the
+global `--json` flag, or when `detectHarness` (`identify.ts`) finds Claude
+Code, Codex or pi running the command, else the readable text `readable.ts`
+makes of the same result. `--no-json` forces text. The decision never looks
+at whether stdout is a terminal. `identify` prints JSON always. Setup's
+readable report takes a short `summary` and a failure's `fix` from each
+adapter's step results, and an adapter's `next` for what to do afterwards.
+
 ## Deploying and running locally
 
 A deployment is a small repo outside this one that depends on

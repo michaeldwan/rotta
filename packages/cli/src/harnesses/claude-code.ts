@@ -133,7 +133,12 @@ const install: Step = (context) =>
       }
     }
     if (done.length > 0) {
-      return { status: "changed", detail: `${done.join("; ")}; ${restart}` } satisfies StepResult;
+      // The plugin's change comes last, and is what a person cares about.
+      return {
+        status: "changed",
+        detail: `${done.join("; ")}; ${restart}`,
+        summary: done.at(-1)!,
+      } satisfies StepResult;
     }
     const version = installed?.version === undefined ? "" : ` ${installed.version}`;
     return {
@@ -167,6 +172,7 @@ const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (conte
 export const claudeCode: HarnessAdapter = {
   name,
   title: "Claude Code",
+  next: { restart: "restart Claude Code", plan: "/rotta:plan" },
   detect: detectProgram("claude"),
   register: install,
   installSkills: () =>
@@ -186,7 +192,11 @@ export const claudeCode: HarnessAdapter = {
         done.push("removed the rotta marketplace");
       }
       return done.length > 0
-        ? { status: "changed", detail: `${done.join("; ")}; restart running Claude Code sessions` }
+        ? {
+            status: "changed",
+            detail: `${done.join("; ")}; restart running Claude Code sessions`,
+            summary: done.join(", "),
+          }
         : { status: "unchanged", detail: `no ${plugin} plugin or rotta marketplace` };
     }),
   installedVersion,

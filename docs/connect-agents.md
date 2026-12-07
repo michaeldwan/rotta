@@ -128,11 +128,40 @@ Setup:
    a rotta checkout, it records Node and the checkout's script instead
    ([The relay record](#the-relay-record)).
 
-It prints a JSON report: the config file, the URL, the sign-in, the relay
-command and the binary it copied, and for each agent whether it was found,
-what each step did (`changed`, `unchanged`, `manual`, `skipped` or `failed`,
-with a detail) and its integration's installed version. It exits 1 when the
-sign-in or a step failed, or when an agent you named isn't installed.
+It prints a short report: the server and sign-in, a line for each agent
+saying what setup did, and what to do next. A failed step shows what went
+wrong, and the fix when it's known, in place of the ✓:
+
+```text
+Connected to https://rotta.example.com, signed in just now
+
+✓ Claude Code  installed rotta@rotta
+✓ Codex        registered the relay, installed rotta@rotta
+– pi           not installed
+
+Next: restart Claude Code and start a new Codex thread. Then, in a repo, run /rotta:plan in Claude Code or $rotta:plan in Codex.
+```
+
+With `--json` it prints the report as JSON ([Text or JSON](#text-or-json)):
+
+- `config`: the config file.
+- `url`: the server URL, whether setup `changed` the config file's, and a
+  `note` when the URL comes from `ROTTA_MCP_URL`.
+- `sign_in`: its `status`, `not_needed`, `signed_in`, `new` or `failed`,
+  with a failure's `reason` and `fix`.
+- `relay`: the recorded `command` and `args`, whether they or the copied
+  binary `changed`, `copied_from`, the binary it copied, and
+  `not_recorded`, why it kept the record it found.
+- `source`: where the integrations came from, `published` or a `checkout`.
+- `harnesses`: for each agent, whether it was found (`detected`), what each
+  of its `steps` did, and its integration's installed and `expected`
+  `version`. A step has a `status` (`changed`, `unchanged`, `manual`,
+  `skipped` or `failed`), a `detail`, a short `summary`, and for a failure
+  the `fix` when it's known.
+- `ok`: whether the sign-in and every step worked.
+
+It exits 1 when the sign-in or a step failed, or when an agent you named
+isn't installed.
 
 ### Integration versions
 
@@ -186,6 +215,23 @@ rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<
   instead. The config file, your sign-in and the copied binary stay.
 - **`--skills-dir <dir>`:** for `generic`, where to install the skills.
 
+## Text or JSON
+
+Every command prints readable text for a person. It prints JSON instead
+with `--json`, or when Claude Code, Codex or pi runs it. The CLI looks for
+one of them among its parent processes, as
+[`rotta identify`](#see-what-a-session-uses) does. When it finds none
+there, as in Codex's sandbox, which can't read the process table, it goes by
+the agent whose session variables are set, if only one's are. `--no-json`
+prints text even under an agent.
+Whether the output goes to a terminal doesn't matter, since an agent may run
+commands in one. Scripts and agent procedures that read a command's output
+pass `--json`. `rotta identify` always prints JSON.
+
+`rotta --help` lists the commands people run. `rotta identify` and
+`rotta mcp`, which agents and harnesses run, are left out of it but work
+the same, with help of their own (`rotta identify --help`).
+
 ## Sign in
 
 Setup signs you in to the server it saves. To sign in again, or to another
@@ -202,6 +248,11 @@ by you, with a refresh token the relay uses to keep it current. One sign-in
 serves every session in every agent.
 
 `rotta logout [<url>]` forgets a server's stored sign-in.
+
+With `--json`, `rotta login` prints one line: `server`, `signed_in`, and
+either the `file` it saved the sign-in in, `expires_at` and `refreshable`,
+or the `reason` no sign-in was needed. `rotta logout` prints `server` and
+`removed`, whether there was a sign-in to forget.
 
 ## Choose a project
 
@@ -313,9 +364,9 @@ rotta config unset hook <after_task|after_run> [--harness <name> | --path <dir>]
 `--path` puts the value in that directory's `paths` rule. A `url` or hook
 without `--path` is the file's top-level one. A URL with no path gets `/mcp`,
 as with setup. A project is always set for a
-directory, the current one without `--path`. Each command prints one JSON
-line: `file`, `at` (where in the file, such as `paths["~/src/acme"].project`),
-`value` and `changed`.
+directory, the current one without `--path`. Each command says what it
+changed. With `--json`, it prints one line: `file`, `at` (where in the file,
+such as `paths["~/src/acme"].project`), `value` and `changed`.
 
 ### Hooks
 
@@ -534,8 +585,9 @@ the agent loads skills from:
 rotta setup generic --skills-dir ~/.my-agent/skills
 ```
 
-The entry is the `generic` harness's `steps.register.entry` in the report: a
-stdio server named `rotta` that runs the [recorded command](#the-relay-record)
+Setup prints the entry to add, which is the `generic` harness's
+`steps.register.entry` in the `--json` report. It's a stdio server named
+`rotta` that runs the [recorded command](#the-relay-record)
 and arguments, then `mcp --harness generic`, such as
 `/Users/alice/.local/share/rotta/bin/rotta mcp --harness generic`. It has
 `XDG_CONFIG_HOME` in its environment when that's set. The agent has to start
