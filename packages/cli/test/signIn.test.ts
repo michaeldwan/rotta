@@ -9,12 +9,11 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { authorize, saveSignIn } from "../src/credentials.ts";
 import { credentials as credentialsEffect, signIn, type SignInOptions } from "../src/signIn.ts";
-import { paths } from "../src/StoreDirectory.ts";
 import { type PushOptions, pullProject, pushProject } from "../src/transfer.ts";
 import { scratchHome } from "./home.ts";
 import { onCleanup } from "./processes.ts";
 import { withServices } from "./services.ts";
-import { emptyStore, projectRows, storeWith } from "./stores.ts";
+import { emptyStore, projectRows, storePaths, storeWith } from "./stores.ts";
 
 // Each test runs live: a sign-in's timeout is on the real clock.
 
@@ -578,7 +577,7 @@ describe("browser sign-in", () => {
       expect(missing.message).toContain("no project nope");
       const live = yield* failure(
         pushWith(
-          { dir, project: "scratch-import", snapshot: paths(dir).database("scratch-import") },
+          { dir, project: "scratch-import", snapshot: storePaths(dir).database("scratch-import") },
           server,
         ),
       );

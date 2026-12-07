@@ -13,16 +13,18 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  backupName,
-  create,
-  list,
-  parseName,
-  prune,
-  type Reason,
-  writeStamped,
-} from "../src/backup.ts";
-import { createBackup } from "../src/storeBackups.ts";
+import * as Backup from "../src/backup.ts";
+import { backupName, parseName, type Reason } from "../src/backup.ts";
+import * as StoreBackups from "../src/storeBackups.ts";
+import { withServices } from "./services.ts";
+
+const list = (...args: Parameters<typeof Backup.list>) => withServices(Backup.list(...args));
+const create = (...args: Parameters<typeof Backup.create>) => withServices(Backup.create(...args));
+const prune = (...args: Parameters<typeof Backup.prune>) => withServices(Backup.prune(...args));
+const writeStamped = <E, R>(...args: Parameters<typeof Backup.writeStamped<E, R>>) =>
+  withServices(Backup.writeStamped(...args));
+const createBackup = (...args: Parameters<typeof StoreBackups.createBackup>) =>
+  withServices(StoreBackups.createBackup(...args));
 
 const hour = 60 * 60 * 1000;
 const now = Date.UTC(2026, 6, 10, 12, 0, 0);

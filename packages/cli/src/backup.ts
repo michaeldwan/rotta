@@ -1,10 +1,9 @@
 // Backups of one project's database: a directory of self-contained snapshots
 // named `things-<UTC time>-<reason>.db`.
-import { Data, Effect, Result } from "effect";
+import { Data, Effect, FileSystem, Path, Result } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { describeCause } from "./describeCause.ts";
+import { exists } from "./exists.ts";
 import { layerSqlite } from "./platform.ts";
 
 /**
@@ -76,29 +75,30 @@ export const parseName = (
 };
 
 /** The directory's backups, newest first. A missing directory has none. */
-export const list = (backups: string): Effect.Effect<ReadonlyArray<BackupFile>, BackupError> =>
-  Effect.try({
-    try: () => {
-      if (!existsSync(backups)) return [];
-      const files: Array<{ readonly time: number; readonly file: BackupFile }> = [];
-      for (const entry of readdirSync(backups, { withFileTypes: true })) {
-        const parsed = parseName(entry.name);
-        if (parsed === undefined || !entry.isFile()) continue;
-        const path = join(backups, entry.name);
-        files.push({
-          time: parsed.time,
-          file: {
-            path,
-            reason: parsed.reason,
-            created_at: formatTime(parsed.time),
-            size: statSync(path).size,
-          },
-        });
-      }
-      return files.toSorted((a, b) => b.time - a.time).map(({ file }) => file);
-    },
-    catch: failure(`backup: read directory ${backups}`),
-  });
+export const list = (
+  backups: string,
+): Effect.Effect<ReadonlyArray<BackupFile>, BackupError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    if (!(yield* exists(backups))) return [];
+    const files: Array<{ readonly time: number; readonly file: BackupFile }> = [];
+    for (const entry of yield* fs.readDirectoryEntries(backups)) {
+      const parsed = parseName(entry.name);
+      if (parsed === undefined || entry.type !== "File") continue;
+      const file = path.join(backups, entry.name);
+      files.push({
+        time: parsed.time,
+        file: {
+          path: file,
+          reason: parsed.reason,
+          created_at: formatTime(parsed.time),
+          size: Number((yield* fs.stat(file)).size),
+        },
+      });
+    }
+    return files.toSorted((a, b) => b.time - a.time).map(({ file }) => file);
+  }).pipe(Effect.mapError(failure(`backup: read directory ${backups}`)));
 
 /** Whether `error`, or what caused it, is SQLite refusing to `VACUUM INTO` a path that exists. */
 const outputExists = (error: unknown) =>
@@ -119,26 +119,30 @@ export const writeStamped = <E, R>(
   label: string,
   now: number,
   vacuumInto: (path: string) => Effect.Effect<unknown, E, R>,
-): Effect.Effect<{ readonly path: string; readonly time: number }, E | BackupError, R> =>
+): Effect.Effect<
+  { readonly path: string; readonly time: number },
+  E | BackupError,
+  R | FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* () {
-    yield* Effect.try({
-      try: () => mkdirSync(folder, { recursive: true, mode: 0o700 }),
-      catch: failure(`backup: create directory ${folder}`),
-    });
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs
+      .makeDirectory(folder, { recursive: true, mode: 0o700 })
+      .pipe(Effect.mapError(failure(`backup: create directory ${folder}`)));
     for (let offset = 0; offset < 60; offset++) {
       const time = truncateToSecond(now) + offset * 1000;
-      const path = join(folder, stampedName(time, label));
-      if (existsSync(path)) continue;
-      const written = yield* Effect.result(vacuumInto(path));
+      const file = path.join(folder, stampedName(time, label));
+      if (yield* exists(file)) continue;
+      const written = yield* Effect.result(vacuumInto(file));
       if (Result.isFailure(written)) {
         if (outputExists(written.failure)) continue;
         return yield* Effect.fail(written.failure);
       }
-      yield* Effect.try({
-        try: () => chmodSync(path, 0o600),
-        catch: failure(`backup: set the mode of ${path}`),
-      });
-      return { path, time };
+      yield* fs
+        .chmod(file, 0o600)
+        .pipe(Effect.mapError(failure(`backup: set the mode of ${file}`)));
+      return { path: file, time };
     }
     return yield* new BackupError({ message: `no available timestamped path in ${folder}` });
   });
@@ -156,11 +160,12 @@ export const create = (
   backups: string,
   reason: Reason,
   now: number,
-): Effect.Effect<BackupFile, BackupError> =>
+): Effect.Effect<BackupFile, BackupError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
     const wrap = failure(`backup: create in ${backups}`);
     // Opening would create a missing file.
-    if (!existsSync(database)) return yield* wrap(new Error(`no database at ${database}`));
+    if (!(yield* exists(database))) return yield* wrap(new Error(`no database at ${database}`));
     const { path, time } = yield* Effect.gen(function* () {
       const sql = yield* SqlClient;
       return yield* writeStamped(backups, reason, now, (path) => sql`VACUUM INTO ${path}`);
@@ -168,7 +173,8 @@ export const create = (
       Effect.provide(layerSqlite(database, { busyTimeout: 5000 })),
       Effect.mapError((cause) => (cause instanceof BackupError ? cause : wrap(cause))),
     );
-    return { path, reason, created_at: formatTime(time), size: statSync(path).size };
+    const { size } = yield* fs.stat(path).pipe(Effect.mapError(wrap));
+    return { path, reason, created_at: formatTime(time), size: Number(size) };
   });
 
 /**
@@ -180,46 +186,34 @@ export const create = (
 export const prune = (
   backups: string,
   now: number,
-): Effect.Effect<ReadonlyArray<BackupFile>, BackupError> =>
-  Effect.flatMap(list(backups), (newestFirst) =>
-    Effect.try({
-      try: () => {
-        const oldestFirst = newestFirst
-          .filter((file) => file.reason !== "prepull")
-          .toSorted(
-            (a, b) =>
-              Date.parse(a.created_at) - Date.parse(b.created_at) || a.path.localeCompare(b.path),
-          );
-        const age = (file: BackupFile) => now - Date.parse(file.created_at);
-        const keep = new Set<string>();
-        const newestByDay = new Map<string, BackupFile>();
-        for (const file of oldestFirst) {
-          if (age(file) < 24 * hour) {
-            keep.add(file.path);
-            continue;
-          }
-          // Oldest first, so the last one seen for a day is its newest.
-          newestByDay.set(file.created_at.slice(0, 10), file);
-        }
-        for (const file of newestByDay.values()) {
-          if (age(file) < 72 * hour) keep.add(file.path);
-        }
-        const deleted: Array<BackupFile> = [];
-        for (const file of oldestFirst) {
-          if (keep.has(file.path)) continue;
-          try {
-            rmSync(file.path);
-          } catch (error) {
-            throw new BackupError({
-              message: `backup: remove ${file.path}: ${String(error)}`,
-              cause: error,
-            });
-          }
-          deleted.push(file);
-        }
-        return deleted;
-      },
-      catch: (error) =>
-        error instanceof BackupError ? error : failure(`backup: prune ${backups}`)(error),
-    }),
-  );
+): Effect.Effect<ReadonlyArray<BackupFile>, BackupError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const oldestFirst = (yield* list(backups))
+      .filter((file) => file.reason !== "prepull")
+      .toSorted(
+        (a, b) =>
+          Date.parse(a.created_at) - Date.parse(b.created_at) || a.path.localeCompare(b.path),
+      );
+    const age = (file: BackupFile) => now - Date.parse(file.created_at);
+    const keep = new Set<string>();
+    const newestByDay = new Map<string, BackupFile>();
+    for (const file of oldestFirst) {
+      if (age(file) < 24 * hour) {
+        keep.add(file.path);
+        continue;
+      }
+      // Oldest first, so the last one seen for a day is its newest.
+      newestByDay.set(file.created_at.slice(0, 10), file);
+    }
+    for (const file of newestByDay.values()) {
+      if (age(file) < 72 * hour) keep.add(file.path);
+    }
+    const deleted: Array<BackupFile> = [];
+    for (const file of oldestFirst) {
+      if (keep.has(file.path)) continue;
+      yield* fs.remove(file.path).pipe(Effect.mapError(failure(`backup: remove ${file.path}`)));
+      deleted.push(file);
+    }
+    return deleted;
+  });

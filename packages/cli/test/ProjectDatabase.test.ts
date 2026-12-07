@@ -6,13 +6,19 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { list } from "../src/backup.ts";
-import {
-  DatabaseOpenError,
-  layerDirectoryDatabase,
-  layerEmptyDatabase,
-  layerProjectDatabase,
-} from "../src/ProjectDatabase.ts";
+import * as Backup from "../src/backup.ts";
+import * as ProjectDatabase from "../src/ProjectDatabase.ts";
+import { DatabaseOpenError, layerEmptyDatabase } from "../src/ProjectDatabase.ts";
+import { layerWithServices, withServices } from "./services.ts";
+
+const layerProjectDatabase = (...args: Parameters<typeof ProjectDatabase.layerProjectDatabase>) =>
+  layerWithServices(ProjectDatabase.layerProjectDatabase(...args));
+
+const layerDirectoryDatabase = (
+  ...args: Parameters<typeof ProjectDatabase.layerDirectoryDatabase>
+) => layerWithServices(ProjectDatabase.layerDirectoryDatabase(...args));
+
+const list = (backups: string) => withServices(Backup.list(backups));
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-db-"))),

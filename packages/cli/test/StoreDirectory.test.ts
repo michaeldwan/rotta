@@ -19,18 +19,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, vi } from "vitest";
 import { developmentStore, type Environment } from "../src/environment.ts";
-import { layerProjectDatabase } from "../src/ProjectDatabase.ts";
-import {
-  listProjects,
-  openDirectory,
-  paths,
-  projectFileName,
-  projectFromFileName,
-  resolveDirectory,
-  resolveProjectName,
-  writeProject,
-} from "../src/StoreDirectory.ts";
-import { withServices } from "./services.ts";
+import * as ProjectDatabase from "../src/ProjectDatabase.ts";
+import * as StoreDirectory from "../src/StoreDirectory.ts";
+import { projectFileName, projectFromFileName, resolveDirectory } from "../src/StoreDirectory.ts";
+import { layerWithServices, withServices } from "./services.ts";
+import { storePaths } from "./stores.ts";
+
+const layerProjectDatabase = (...args: Parameters<typeof ProjectDatabase.layerProjectDatabase>) =>
+  layerWithServices(ProjectDatabase.layerProjectDatabase(...args));
+const listProjects = (dir: string) => withServices(StoreDirectory.listProjects(dir));
+const openDirectory = (...args: Parameters<typeof StoreDirectory.openDirectory>) =>
+  withServices(StoreDirectory.openDirectory(...args));
+const resolveProjectName = (dir: string, name: string) =>
+  withServices(StoreDirectory.resolveProjectName(dir, name));
+const writeProject = <A, E, R>(dir: string, name: string, write: Effect.Effect<A, E, R>) =>
+  withServices(StoreDirectory.writeProject(dir, name, write));
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-store-"))),
@@ -76,7 +79,7 @@ describe("project file names", () => {
   });
 
   it("puts a project's database and backups at its file name", () => {
-    const store = paths("/store");
+    const store = storePaths("/store");
     assert.strictEqual(store.database("things"), "/store/projects/things.db");
     assert.strictEqual(store.backups("things"), "/store/backups/things");
     assert.strictEqual(store.database("scratch/demo"), "/store/projects/scratch+demo.db");

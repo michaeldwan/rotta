@@ -2,9 +2,9 @@
 // its file name (`projectFileName`).
 import { projectNameError } from "@rotta/core";
 import { StoreError } from "@rotta/server";
-import { Effect } from "effect";
-import { existsSync } from "node:fs";
+import { Effect, type FileSystem, type Path } from "effect";
 import { type BackupError, type BackupFile, create, prune } from "./backup.ts";
+import { exists } from "./exists.ts";
 import { paths } from "./StoreDirectory.ts";
 
 /**
@@ -16,15 +16,16 @@ export const createBackup = (
   dir: string,
   project: string,
   now: number,
-): Effect.Effect<BackupFile, BackupError | StoreError> =>
+): Effect.Effect<BackupFile, BackupError | StoreError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const invalid = projectNameError(project);
     if (invalid !== undefined) return yield* new StoreError({ message: invalid });
-    if (!existsSync(paths(dir).database(project))) {
+    const store = yield* paths(dir);
+    if (!(yield* exists(store.database(project)))) {
       return yield* new StoreError({ message: `no project ${project} in ${dir}` });
     }
-    const backups = paths(dir).backups(project);
-    const file = yield* create(paths(dir).database(project), backups, "manual", now);
+    const backups = store.backups(project);
+    const file = yield* create(store.database(project), backups, "manual", now);
     yield* prune(backups, now);
     return file;
   });

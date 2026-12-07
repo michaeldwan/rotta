@@ -17,12 +17,11 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, assert, beforeAll, describe, it } from "vitest";
 import cli from "../package.json" with { type: "json" };
-import { paths } from "../src/StoreDirectory.ts";
 import { readSkills, skillsPath } from "../src/skills.ts";
 import { startHostedFake } from "./hostedFake.ts";
 import { scratchHome } from "./home.ts";
 import { runProgram, type SpawnOptions } from "./processes.ts";
-import { emptyStore, fileRows, projectRows, storeWith } from "./stores.ts";
+import { emptyStore, fileRows, projectRows, storePaths, storeWith } from "./stores.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -120,7 +119,7 @@ describe("the compiled CLI", () => {
     const other = await emptyStore();
     const pulled = await run(["pull", "alpha", fake.origin, "--dir", other]);
     assert.strictEqual(pulled.code, 0, pulled.stderr);
-    assert.strictEqual(JSON.parse(pulled.stdout).database, paths(other).database("alpha"));
+    assert.strictEqual(JSON.parse(pulled.stdout).database, storePaths(other).database("alpha"));
     assert.deepStrictEqual(await projectRows(other, "alpha"), local);
 
     // Replacing the rows backs them up first, with VACUUM INTO.

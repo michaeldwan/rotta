@@ -73,8 +73,7 @@ exceptions:
 - Pure helpers and constants that do no I/O stay plain functions.
 
 Some modules still predate this: the relay, setup and the harness adapters
-run these Effects where they call them, and push, pull, backups and the
-store directory still use `node:fs` and `node:path`.
+run these Effects where they call them.
 
 ## Stores and safety
 

@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Directory, migrations, type Snapshot, snapshotState } from "@rotta/core";
 import { Effect, Fiber } from "effect";
 import { assert, describe, it } from "vitest";
-import { openDirectory, paths } from "../src/StoreDirectory.ts";
+import { openDirectory } from "../src/StoreDirectory.ts";
 import { list, prune } from "../src/backup.ts";
 import { createBackup } from "../src/storeBackups.ts";
 import {
@@ -24,7 +24,7 @@ import {
 } from "../src/transfer.ts";
 import { type HostedFake, startHostedFake } from "./hostedFake.ts";
 import { runCli as run, spawnCli } from "./processes.ts";
-import { runEffect } from "./services.ts";
+import { runEffect, withServices } from "./services.ts";
 import {
   emptyStore,
   fileRows,
@@ -32,6 +32,7 @@ import {
   projectRows,
   retitle,
   seedProject,
+  storePaths,
   storeWith,
   titleOf,
 } from "./stores.ts";
@@ -61,19 +62,18 @@ const counts = (snapshot: Snapshot) =>
 
 /** The store's projects as its directory lists them. */
 const registered = (dir: string) =>
-  Effect.runPromise(
+  runEffect(
     Effect.scoped(
       Effect.flatMap(openDirectory(dir), (directory) => directory(Directory.listProjects)),
     ),
   ).then((projects) => projects.map((project) => project.name));
 
 /** The store's backups of a project, newest first. */
-const backups = (dir: string, project: string) =>
-  Effect.runPromise(list(paths(dir).backups(project)));
+const backups = (dir: string, project: string) => runEffect(list(storePaths(dir).backups(project)));
 
 /** The files `push --replace` has saved for a hosted project. */
 const savedFor = (dir: string, project: string) => {
-  const folder = paths(dir).hostedBackups(project);
+  const folder = storePaths(dir).hostedBackups(project);
   return existsSync(folder) ? readdirSync(folder) : [];
 };
 
@@ -140,7 +140,7 @@ describe("rotta push", () => {
 
   it("names the hosted project by the local one's own name, or as --as says", async () => {
     const dir = await storeWith("alpha");
-    await Effect.runPromise(
+    await runEffect(
       Effect.scoped(
         Effect.flatMap(openDirectory(dir), (directory) =>
           directory(Directory.addAlias("alpha", "first")),
@@ -183,7 +183,7 @@ describe("rotta push", () => {
     assert.match(saved, /things-\d{8}T\d{6}Z-replaced\.db$/);
     // One file, with nothing beside it, holding exactly the rows replaced.
     assert.deepStrictEqual(
-      savedFor(dir, "alpha").map((name) => join(paths(dir).hostedBackups("alpha"), name)),
+      savedFor(dir, "alpha").map((name) => join(storePaths(dir).hostedBackups("alpha"), name)),
       [saved],
     );
     assert.deepStrictEqual(await fileRows(saved), before);
@@ -195,7 +195,7 @@ describe("rotta push", () => {
       saved,
     );
     const year = 365 * 24 * 60 * 60 * 1000;
-    await Effect.runPromise(prune(paths(dir).backups("alpha"), Date.now() + year));
+    await runEffect(prune(storePaths(dir).backups("alpha"), Date.now() + year));
     assert.isTrue(existsSync(saved));
 
     // From a store with no project by the name: the file is the whole source.
@@ -296,7 +296,7 @@ describe("rotta push", () => {
       assert.include(await refusal(push(options)), message);
     }
     assert.deepStrictEqual(fake.requests, []);
-    assert.isFalse(existsSync(paths(dir).backups("alpha")));
+    assert.isFalse(existsSync(storePaths(dir).backups("alpha")));
   });
 
   it("refuses a snapshot that is a live database wherever it is, a missing one and a file that isn't a project's, before any request", async () => {
@@ -305,7 +305,7 @@ describe("rotta push", () => {
     // A copy of a live database is one too: its rows may be in the -wal file
     // it was copied without.
     const copy = join(dir, "copy.db");
-    copyFileSync(paths(dir).database("alpha"), copy);
+    copyFileSync(storePaths(dir).database("alpha"), copy);
     const other = join(dir, "other.db");
     const database = new DatabaseSync(other);
     database.exec("CREATE TABLE unrelated (id INTEGER)");
@@ -313,7 +313,7 @@ describe("rotta push", () => {
     const text = join(dir, "notes.db");
     await writeFile(text, "not a database, though long enough to be read as one's header");
     for (const [snapshot, message] of [
-      [paths(dir).database("alpha"), "is a live database, not a backup"],
+      [storePaths(dir).database("alpha"), "is a live database, not a backup"],
       [copy, "is a live database, not a backup"],
       [join(dir, "missing.db"), "no snapshot at"],
       [other, "isn't a rotta project database"],
@@ -330,7 +330,7 @@ describe("rotta push", () => {
 
   it("sends a backup from a directory named projects, and leaves the file as it was", async () => {
     const dir = await storeWith("alpha");
-    const backup = await Effect.runPromise(createBackup(dir, "alpha", Date.now()));
+    const backup = await runEffect(createBackup(dir, "alpha", Date.now()));
     const folder = join(await emptyStore(), "projects");
     const elsewhere = join(folder, "things-backup.db");
     copyFileSync(backup.path, elsewhere);
@@ -353,9 +353,9 @@ describe("rotta push", () => {
     );
     assert.include(refused, `POST ${fake.origin}/_/import: no answer within 0.2 seconds`);
     const [saved] = savedFor(dir, "alpha");
-    assert.include(refused, join(paths(dir).hostedBackups("alpha"), saved!));
+    assert.include(refused, join(storePaths(dir).hostedBackups("alpha"), saved!));
     assert.strictEqual(
-      titleOf(await fileRows(join(paths(dir).hostedBackups("alpha"), saved!))),
+      titleOf(await fileRows(join(storePaths(dir).hostedBackups("alpha"), saved!))),
       "theirs",
     );
   });
@@ -383,7 +383,7 @@ describe("rotta push", () => {
     assert.include(refused, "HTTP 200");
     assert.include(refused, "isn't known");
     const [saved] = savedFor(dir, "alpha");
-    assert.include(refused, join(paths(dir).hostedBackups("alpha"), saved!));
+    assert.include(refused, join(storePaths(dir).hostedBackups("alpha"), saved!));
     assert.strictEqual(titleOf(await projectRows(fake.store, "alpha")), "ours");
   });
 
@@ -400,7 +400,7 @@ describe("rotta push", () => {
     assert.strictEqual(await pushing.exited, 1);
     const [saved] = savedFor(dir, "alpha");
     assert.include(pushing.stderr(), "rotta: interrupted.");
-    assert.include(pushing.stderr(), join(paths(dir).hostedBackups("alpha"), saved!));
+    assert.include(pushing.stderr(), join(storePaths(dir).hostedBackups("alpha"), saved!));
     assert.strictEqual(pushing.stdout(), "");
   });
 });
@@ -414,7 +414,7 @@ describe("a file saved for a replace", () => {
 
   it("is removed when the replace left the rows unchanged, and the failure passed on", async () => {
     const saved = await savedFile();
-    const failed = await Effect.runPromise(
+    const failed = await runEffect(
       Effect.flip(
         settlingSave(
           saved,
@@ -430,7 +430,7 @@ describe("a file saved for a replace", () => {
 
   it("is kept, and named in the failure, when how the replace left the rows isn't known", async () => {
     const saved = await savedFile();
-    const failed = await Effect.runPromise(
+    const failed = await runEffect(
       Effect.flip(
         settlingSave(
           saved,
@@ -451,8 +451,10 @@ describe("a file saved for a replace", () => {
 
   it("is removed when the replace is interrupted before it began", async () => {
     const saved = await savedFile();
-    const fiber = Effect.runFork(settlingSave(saved, "local", Effect.never, () => "unchanged"));
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    const fiber = Effect.runFork(
+      withServices(settlingSave(saved, "local", Effect.never, () => "unchanged")),
+    );
+    await runEffect(Fiber.interrupt(fiber));
     assert.isFalse(existsSync(saved));
   });
 });
@@ -468,7 +470,7 @@ describe("rotta pull", () => {
       project: "alpha",
       server: fake.origin,
       from: "alpha",
-      database: paths(dir).database("alpha"),
+      database: storePaths(dir).database("alpha"),
       created: true,
       rows: counts(hosted),
     });
@@ -491,7 +493,7 @@ describe("rotta pull", () => {
     assert.deepInclude(await pull(given), { project: "alpha", from: "alpha", created: true });
     // The new project's database is whole where it is, with no file beside
     // it, and backs up and pushes before anything else has opened it.
-    assert.deepStrictEqual(readdirSync(paths(dir).projects), ["alpha.db", "empty.db"]);
+    assert.deepStrictEqual(readdirSync(storePaths(dir).projects), ["alpha.db", "empty.db"]);
     await push({ dir, project: "alpha", server: fake.origin, as: "back" });
     assert.deepStrictEqual(
       await projectRows(fake.store, "back"),
@@ -506,7 +508,7 @@ describe("rotta pull", () => {
       assert.notProperty(pulled, "saved");
       assert.deepStrictEqual(await projectRows(dir, name), await projectRows(fake.store, "alpha"));
     }
-    assert.isFalse(existsSync(paths(dir).database("first")));
+    assert.isFalse(existsSync(storePaths(dir).database("first")));
     assert.deepStrictEqual(await registered(dir), ["alpha", "empty", "team/beta"]);
   });
 
@@ -518,7 +520,7 @@ describe("rotta pull", () => {
       `project alpha in ${dir} already has things: pass --replace to replace them`,
     );
     assert.strictEqual(titleOf(await projectRows(dir, "alpha")), "ours");
-    assert.isFalse(existsSync(paths(dir).backups("alpha")));
+    assert.isFalse(existsSync(storePaths(dir).backups("alpha")));
   });
 
   // A database the directory hasn't registered, named in another case: the
@@ -544,7 +546,7 @@ describe("rotta pull", () => {
     assert.strictEqual(titleOf(await projectRows(dir, "fresh")), "theirs");
 
     const before = await projectRows(dir, "alpha");
-    const reader = new DatabaseSync(paths(dir).database("alpha"), { readOnly: true });
+    const reader = new DatabaseSync(storePaths(dir).database("alpha"), { readOnly: true });
     try {
       const readTitle = () => reader.prepare("SELECT title FROM things").get()?.["title"];
       assert.strictEqual(readTitle(), "ours");
@@ -569,19 +571,17 @@ describe("rotta pull", () => {
   it("refuses to replace a project that changed after it was backed up", async () => {
     const dir = await storeWith("alpha", "ours");
     const theirs = await projectRows(await storeWith("alpha", "theirs"), "alpha");
-    const saved = await Effect.runPromise(saveProject(dir, "alpha", Date.now()));
+    const saved = await runEffect(saveProject(dir, "alpha", Date.now()));
     assert.strictEqual(saved.backup.reason, "prepull");
     await onProject(dir, "alpha", retitle("written since the backup"));
-    const refused = await Effect.runPromise(
-      Effect.flip(loadProject(dir, "alpha", theirs, saved.state)),
-    );
+    const refused = await runEffect(Effect.flip(loadProject(dir, "alpha", theirs, saved.state)));
     assert.deepInclude(refused, { _tag: "SnapshotRefused", reason: "changed" });
     assert.strictEqual(titleOf(await projectRows(dir, "alpha")), "written since the backup");
 
     // Backed up again, the rows are the ones to replace.
-    const again = await Effect.runPromise(saveProject(dir, "alpha", Date.now()));
+    const again = await runEffect(saveProject(dir, "alpha", Date.now()));
     assert.notStrictEqual(again.state, saved.state);
-    await Effect.runPromise(loadProject(dir, "alpha", theirs, again.state));
+    await runEffect(loadProject(dir, "alpha", theirs, again.state));
     assert.strictEqual(snapshotState(await projectRows(dir, "alpha")), snapshotState(theirs));
   });
 
@@ -592,7 +592,7 @@ describe("rotta pull", () => {
       await refusal(pull({ dir, project: "nope", server: fake.origin })),
       `no project nope on ${fake.origin}`,
     );
-    assert.deepStrictEqual(readdirSync(paths(dir).projects), []);
+    assert.deepStrictEqual(readdirSync(storePaths(dir).projects), []);
   });
 
   it("says which end is behind when the server has run other migrations, leaving no project", async () => {
@@ -611,7 +611,7 @@ describe("rotta pull", () => {
     assert.include(hosted, "Deploy the hosted server");
 
     // The project each pull created is gone again, and unregistered.
-    assert.deepStrictEqual(readdirSync(paths(dir).projects), []);
+    assert.deepStrictEqual(readdirSync(storePaths(dir).projects), []);
     assert.deepStrictEqual(await registered(dir), []);
   });
 

@@ -1,8 +1,8 @@
 import { Directory, IdCounter, makeMigrate, migrations as buildMigrations } from "@rotta/core";
 import { Clock, Data, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { existsSync } from "node:fs";
 import * as Backup from "./backup.ts";
+import { exists } from "./exists.ts";
 import { layerSqlite } from "./platform.ts";
 
 /**
@@ -106,9 +106,9 @@ export const layerProjectDatabase = (
   } = {},
 ) =>
   Layer.unwrap(
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const migrate = makeMigrate(options.migrations ?? buildMigrations, {
-        beforeMigrating: premigrateBackup(database, backups),
+        beforeMigrating: yield* premigrateBackup(database, backups),
       });
       return Layer.mergeAll(Layer.effectDiscard(migrate), IdCounter.layer).pipe(
         Layer.provideMerge(layerClient(database, options.minimumSqliteVersion)),
@@ -131,9 +131,9 @@ export const layerDirectoryDatabase = (
   } = {},
 ) =>
   Layer.unwrap(
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const migrate = Directory.makeMigrate(options.migrations ?? Directory.migrations, {
-        beforeMigrating: premigrateBackup(database, backups),
+        beforeMigrating: yield* premigrateBackup(database, backups),
       });
       return Layer.effectDiscard(migrate).pipe(Layer.provideMerge(layerClient(database)));
     }),
@@ -141,27 +141,28 @@ export const layerDirectoryDatabase = (
 
 /**
  * The `beforeMigrating` that backs `database` up into `backups` with reason
- * `premigrate` when it existed before this call: called before the client
+ * `premigrate` when it existed before this runs: run before the client
  * opens the file, which creates it.
  */
-const premigrateBackup = (database: string, backups: string) => {
-  const existed = existsSync(database);
-  return () =>
-    existed
-      ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          Backup.create(database, backups, "premigrate", now),
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new Backup.BackupError({
-                message: `back up ${database} before migrating it: ${cause.message}`,
-                cause,
-              }),
-          ),
-          Effect.asVoid,
-        )
-      : Effect.void;
-};
+const premigrateBackup = (database: string, backups: string) =>
+  Effect.map(
+    exists(database),
+    (existed) => () =>
+      existed
+        ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            Backup.create(database, backups, "premigrate", now),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new Backup.BackupError({
+                  message: `back up ${database} before migrating it: ${cause.message}`,
+                  cause,
+                }),
+            ),
+            Effect.asVoid,
+          )
+        : Effect.void,
+  );
 
 /**
  * A new database in memory, migrated: what a project with no database reads
