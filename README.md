@@ -1,8 +1,16 @@
 # rotta
 
+> **rotta** /ˈrot.ta/ ("ROHT-tah") · *noun, Italian* — a plotted course or route toward a destination.
+
 A planning and execution workflow for coding agents, optimized for human attention spans.
 
 It's a set of skills backed by an MCP server and dashboard deployed to your Cloudflare account.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-graph-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-graph-light.gif">
+  <img width="760" alt="Animated rotta dependency graph showing parallel agents executing subplans, capturing mid-run notes, adapting a bug note into a task wired into the graph, verifying goals, and landing in Needs review." src="docs/images/hero-graph-light.gif">
+</picture>
 
 Here's the TLDR process:
 
@@ -72,13 +80,16 @@ Every agent you run, on any machine, connects to the same server. It tracks:
   it so the agent knows what the work is for.
 - **Goals.** Each plan has goals pairing an outcome with a verification. Work
   under a plan can't start until its goals are approved, and the plan can't
-  close until every goal is achieved.
+  close until every goal is achieved. Approval is bound to the exact goal text:
+  editing a goal voids its approval and blocks execution until you re-approve.
 - **What's ready.** Tasks can block other tasks, and the server works out which
   ones are ready, blocked, or reviewable on every read. Unblocked tasks run in
   parallel. Notes never block a plan from closing.
 - **Claims and comments.** Agents claim the task they're building on a
-  30-minute lease and leave comments for each other, so multiple sessions can
-  work one plan safely.
+  30-minute lease and leave comments for each other. Because state and ancestor
+  context live on the server, compaction or a crashed session doesn't lose
+  progress, and different harnesses (Claude Code, Codex, pi) can work the same
+  plan safely.
 
 A live dashboard shows all of it and puts everything waiting on you at the top.
 
@@ -106,7 +117,9 @@ still cheap to fix.
 
 #### Execute
 
-Run `/rotta:execute T14` and walk away. That session coordinates the build:
+Run `/rotta:execute T14` and walk away. Your existing agent session coordinates
+the build using its native subagent tool and git worktrees — there's no separate
+daemon or agent wrapper:
 
 - Independent tasks run in parallel, each in a fresh subagent with its own git
   worktree, merging back into the run's branch as they finish.
@@ -119,14 +132,6 @@ Run `/rotta:execute T14` and walk away. That session coordinates the build:
 
 The run commits to its branch and stops there. Landing or shipping it is up to
 you.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-graph-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-graph-light.png">
-  <img width="760" alt="The rotta graph view mid-execution showing parallel subplans, claimed and ready tasks, completed upstream work, a linked note, and downstream merge points." src="docs/images/dashboard-graph-light.png">
-</picture>
-
-*A plan mid-run in the graph view: completed foundation tasks fanning out across parallel subplans, with claimed and ready work converging on downstream merge points.*
 
 #### Review
 
@@ -153,8 +158,11 @@ like `T19` and `T20` above, pick one:
 Some work needs no review at all: if the goal was "upgrade dependency to v5",
 it's done or it isn't. When you're happy, merge or ship it and close the plan.
 
-See [How it works](docs/how-it-works.md) for the full walkthrough, including
-claims, triage, hooks, and model tiers.
+When loose notes pile up in the inbox, run `/rotta:triage` to walk through your
+backlog with your agent. You can also configure `after_task` and `after_run`
+hooks (for example, running a code-review skill after each task or over the full
+diff) and `small` / `standard` / `large` model tiers for subagents. See
+[How it works](docs/how-it-works.md) for the full walkthrough.
 
 ## Get started
 
@@ -251,85 +259,21 @@ saying what it did, and what to do next. Then every session, in any
 directory, reaches your server.
 
 Each agent works in a project. In a repo, the project is named after its
-`origin` remote unless you pick another name. The agent creates a project
-with `create_project` when you ask it to.
+`origin` remote unless you pick another name. Projects aren't auto-created: the
+first time you work in a repo, ask your agent to create the project (it calls
+`create_project`).
 
-#### Claude Code
+| Agent | Commands | After setup |
+| --- | --- | --- |
+| **Claude Code** | `/rotta:plan`, `/rotta:execute`, `/rotta:triage` | Restart Claude Code (`claude mcp list` shows `plugin:rotta:rotta`) |
+| **Codex** | `$rotta:plan`, `$rotta:execute`, `$rotta:triage` | Start a new thread (`codex mcp list` shows `rotta`) |
+| **pi** | `/rotta-plan`, `/rotta-execute`, `/rotta-triage` | Start a new session or `/reload` (`pi list` shows `npm:@michaeldwan/pi-rotta`) |
+| **Other MCP clients** | `rotta-plan`, `rotta-execute`, `rotta-triage` skills or MCP prompts | Run `rotta setup generic --skills-dir <dir>` and add the printed stdio entry |
 
-Setup installs the `rotta@rotta` plugin from this repo's marketplace. The
-plugin starts rotta's MCP server and adds the `/rotta:*` commands.
-
-Restart Claude Code. `claude mcp list` should show `plugin:rotta:rotta` as
-connected; in a session, `/mcp` shows it too. Then start Claude Code in a repo
-and run `/rotta:plan`.
-
-#### Codex
-
-Setup registers rotta's MCP server with `codex mcp add rotta`, and installs
-the `rotta@rotta` plugin for the `$rotta:*` skills.
-
-Start a new Codex thread. `codex mcp list` should show a `rotta` server. Then
-start Codex in a repo and run `$rotta:plan`.
-
-#### pi
-
-Setup installs the `@michaeldwan/pi-rotta` extension with `pi install`. The
-extension starts rotta's MCP server and adds the `/rotta-*` commands.
-
-Start a new pi session, or run `/reload` in one. `pi list` should show
-`npm:@michaeldwan/pi-rotta`. The extension adds the server itself, so
-`pi mcp list` doesn't show it. Then start pi in a repo and run `/rotta-plan`.
-
-#### Any other MCP client
-
-A client with no rotta plugin, such as Claude Desktop or your own agent, can
-start rotta's MCP server over stdio. Name the directory it loads skills from:
-
-```sh
-rotta setup generic --skills-dir ~/.my-agent/skills
-```
-
-Setup installs the `rotta-plan`, `rotta-execute` and `rotta-triage` skills
-there, and prints the server entry to add to the client's MCP config, with
-your own path:
-
-```json
-{
-  "mcpServers": {
-    "rotta": {
-      "type": "stdio",
-      "command": "/Users/you/.local/share/rotta/bin/rotta",
-      "args": ["mcp", "--harness", "generic"],
-      "env": { "ROTTA_PROJECT": "acme/web" }
-    }
-  }
-}
-```
-
-The server takes its project from the directory the client starts it in, as
-it does in a repo. A client may start it somewhere else, so name the project:
-set `ROTTA_PROJECT` in the entry's `env`, as above, or have the agent pass a
-`project` argument on each call. A call that needs a project and has none is
-refused, with the fix.
-
-Restart the client, then use the `rotta-plan` skill, or the server's
-`planning` MCP prompt.
-
-#### Check and fix the connection
-
-```sh
-rotta status
-rotta doctor
-```
-
-`rotta status` shows what the current directory is connected to: the server
-and whether it answers, your sign-in, the project, and each agent's rotta
-integration. It changes nothing. `rotta doctor` runs more checks, says how to
-fix each problem, and offers to fix the ones it can. `rotta doctor --fix`
-fixes them without asking.
-
-See [Connect agents](docs/connect-agents.md) for each way to install the CLI,
-choosing projects, the config file, hooks, other MCP clients, and updates.
+Check or repair a machine's setup anytime with `rotta status` (read-only) or
+`rotta doctor` (`--fix` applies repairs automatically). See
+[Connect agents](docs/connect-agents.md) for install methods, choosing projects,
+hooks, generic MCP config, and troubleshooting.
 
 ## Upgrade
 
@@ -369,6 +313,41 @@ rotta doctor
 ```
 
 Start new agent sessions afterwards. Running sessions keep the old version.
+
+## FAQ
+
+### Can I mix Claude Code, Codex, and pi — or use this with a team?
+
+Yes. All three talk to the same MCP server, so they can claim sibling tasks
+under the same plan across one machine or several. Everyone on your Cloudflare
+Access allowlist shares the deployment, with writes attributed by user,
+machine, agent, and model.
+
+### Why a Cloudflare Worker instead of local markdown or SQLite?
+
+Local files break down once multiple worktrees, sessions, harnesses, or
+machines touch the same plan. A Worker gives every agent one source of truth, a
+live dashboard from anywhere, server-enforced goal locks and claim leases, and
+nightly R2 backups — all on Cloudflare's free tier behind Access.
+
+### What happens if an agent compacts or crashes mid-run?
+
+The graph, ancestor context, and comments live on the server. After compaction,
+the coordinator calls `ready` and picks up where it left off. Claims use a
+30-minute lease, so a dead worker releases its task automatically.
+
+### Can agents edit my goals or mark work done without verifying?
+
+No. Approvals are bound by digest to the exact goal and verification text, so
+any edit drops approval and blocks work. Plans can't close `done` until every
+goal is marked `achieved` with recorded evidence.
+
+### Is this an agent swarm / orchestrator?
+
+It's the state and workflow layer underneath one. rotta doesn't wrap your
+models or run a daemon; it gives the agents you already use a shared task
+graph, claim leases, and verifiable goals so parallel subagents can coordinate
+without stepping on each other.
 
 ## Docs
 
