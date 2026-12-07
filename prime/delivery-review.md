@@ -23,8 +23,8 @@ Before resolving a note, read it and its edges:
     show {"ids":[<note-id>]}
 
 Process nested notes before their parents unless the human resolves the whole branch together.
-Each note gets one outcome. A note the human hasn't ruled on by the time they accept the
-result is detached as separate work.
+Each note gets one outcome, and the human chooses it. Agreeing to your recommendations
+chooses them all.
 
 - **Fix now.** Make a small correction that doesn't change a goal. Close the note with the fix:
 
@@ -52,9 +52,11 @@ result is detached as separate work.
 If review changes the artifact, rerun every project check and verify every plan goal again with
 the `goal-verification` procedure. Keep fixing and rechecking until they pass before landing.
 
-The human merges, publishes, or otherwise lands the work, when they decide to. Once they
-accept the result or say it has landed, resolve the remaining notes and close the plan
-yourself:
+The human merges, publishes, or otherwise lands the work, when they decide to. While
+anything is still theirs, end each message with what remains: each undecided note with
+your recommendation, and any step the work still needs, such as a deploy to try it or a
+release. Once they accept the result or say it has landed, and every note has an outcome,
+close the plan yourself. A plan with no open notes closes on their acceptance alone:
 
     close {"id":<plan-id>,"status":"done","message":"<what the human accepted>"}
 

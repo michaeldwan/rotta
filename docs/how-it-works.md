@@ -287,8 +287,9 @@ and re-runs.
 
 Whenever review changes code, the project's checks and every goal's
 verification run again. When you're happy, merge or ship the branch yourself
-and say so. The agent moves out any note you didn't rule on and closes the
-plan. You can also close it from the dashboard.
+and say so. The agent asks for a decision on any note you haven't settled, then
+closes the plan. With no notes left, it closes the plan on your word. You can
+also close it from the dashboard.
 
 ## Capture and the inbox
 

@@ -8,7 +8,8 @@ Three rules hold for the whole run:
 
 - You close everything: work under a given plan as it merges, a given task after the end
   pass, and a given plan once the human accepts the result. The human's part is to
-  accept; getting the plan closed is yours.
+  accept the result and decide the deferred notes. Getting those answers and closing the
+  plan is yours.
 - The human owns the goals. You change tasks freely. A goal or check that is wrong or
   unreachable goes back to the human as written, with the exact conflict.
 - One claim token covers the run. Leave `token` out until your first `claim` returns one,
@@ -134,7 +135,10 @@ Run this pass once, over all given targets together.
 
 ### Notes
 
-Reassess every open note. Each one left open is deferred, with its reason recorded.
+Reassess every open note. Fix every note about the work this run delivered, such as a
+defect, a gap, a missing test or doc, or a cleanup the change calls for, so the result
+the human merges is complete. A note stays open only when it is separate work the human
+would request on its own, or when it needs their decision. Record the reason on it.
 
 ### Checks
 
@@ -175,13 +179,16 @@ it to one screen, about 250 words; the comment on each target holds the detail.
    separate work, or drop it, with a one-line reason.
 3. Checks: one line for the project checks and one for the goals. Say which of them didn't
    run on the final commit.
-4. What you need: the human's acceptance, and any choice that must be made before the
-   work can land, with your recommendation. A choice you can make inside the plan is
-   yours: make it and record it in the comment.
+4. What's next: every step between this report and a closed plan, in order, with who
+   acts. Include the human's acceptance, each note decision, and anything the work still
+   needs, such as a merge, a deploy to try it, or a release. Recommend an answer for each
+   choice. A choice you can make inside the plan is yours: make it and record it in the
+   comment.
 
 ### Close
 
 The run ends when the given plan is closed. When the human accepts the result, or says the
-work has merged or shipped, follow the `delivery-review` procedure in this session: settle
-every note as they answered, move out the ones they didn't rule on, and close the plan.
-Do this on their acceptance, without waiting to be asked.
+work has merged or shipped, follow the `delivery-review` procedure in this session. If
+nothing is left for them to decide, close the plan without being asked. Otherwise settle
+what they answered and ask again for the rest. Until the plan is closed, end each message
+with what remains and who acts.
