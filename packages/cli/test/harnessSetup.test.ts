@@ -39,6 +39,7 @@ import {
 } from "../src/setup.ts";
 import { type SignedIn, SignInError } from "../src/signIn.ts";
 import { readSkills } from "../src/skills.ts";
+import { runUninstall, type UninstallOptions } from "../src/uninstall.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
 import { runCli, tempDir } from "./processes.ts";
 import { withServices } from "./services.ts";
@@ -129,6 +130,10 @@ const setup = (s: ScratchHome, options: Partial<SetupOptions> = {}) =>
     log: () => {},
     ...options,
   });
+
+/** runUninstall in a scratch home, from source. */
+const uninstall = (s: ScratchHome, options: Partial<UninstallOptions> = {}) =>
+  runUninstall({ env: s.env, cli: fromSource, log: () => {}, ...options });
 
 const signedIn = (server: string): SignedIn => ({
   tokens: { access_token: "a1", token_type: "Bearer", expires_in: 300, refresh_token: "r1" },
@@ -351,25 +356,6 @@ describe("rotta setup", () => {
         status: "unchanged",
         detail: "already registered",
       });
-    }).pipe(withServices),
-  );
-
-  it.live("removes only the registrations with --remove, leaving the config file alone", () =>
-    Effect.gen(function* () {
-      const s = yield* scratch;
-      const one = fakeAdapter("one");
-      const report = yield* setup(s, { adapters: [one.adapter], remove: true });
-      assert.deepStrictEqual(
-        one.calls.map((call) => call.step),
-        ["remove"],
-      );
-      assert.strictEqual(report.url, undefined);
-      assert.strictEqual(report.relay, undefined);
-      assert.isFalse(existsSync(s.configFile));
-      // An invalid config file doesn't stand in the way of removing.
-      yield* promise(() => s.writeConfig("{not json"));
-      const again = yield* setup(s, { adapters: [one.adapter], remove: true });
-      assert.isTrue(again.ok);
     }).pipe(withServices),
   );
 
@@ -683,19 +669,6 @@ describe("rotta setup, checking the integrations' versions", () => {
         }
       }).pipe(withServices),
   );
-
-  it.live("checks no version when removing", () =>
-    Effect.gen(function* () {
-      const s = yield* withEarlierRecord;
-      const report = yield* setup(s, {
-        adapters: [fakeAdapter("behind", { version: "2026.12.2" }).adapter],
-        remove: true,
-        release: "2026.12.3",
-      });
-      assert.strictEqual(report.ok, true);
-      assert.deepStrictEqual(Object.keys(report.harnesses[0]?.steps ?? {}), ["remove"]);
-    }).pipe(withServices),
-  );
 });
 
 describe("rotta setup, run from the compiled binary", () => {
@@ -814,26 +787,20 @@ describe("rotta setup, run from the compiled binary", () => {
     }).pipe(withServices),
   );
 
-  it.live(
-    "puts the copy under ~/.local/share without an absolute XDG_DATA_HOME, and leaves it on --remove",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* scratch;
-        const env = { ...s.env, XDG_DATA_HOME: "relative" };
-        const fixed = join(s.home, ".local", "share", "rotta", "bin", "rotta");
-        assert.strictEqual(yield* installedBinary(env), fixed);
-        const one = fakeAdapter("one");
-        yield* setup(s, {
-          env,
-          url: "http://127.0.0.1:8787",
-          adapters: [],
-          cli: yield* binary("b"),
-        });
-        assert.strictEqual(yield* readText(fixed), "b");
-        const removed = yield* setup(s, { env, adapters: [one.adapter], remove: true });
-        assert.isTrue(removed.ok);
-        assert.isTrue(existsSync(fixed));
-      }).pipe(withServices),
+  it.live("puts the copy under ~/.local/share without an absolute XDG_DATA_HOME", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const env = { ...s.env, XDG_DATA_HOME: "relative" };
+      const fixed = join(s.home, ".local", "share", "rotta", "bin", "rotta");
+      assert.strictEqual(yield* installedBinary(env), fixed);
+      yield* setup(s, {
+        env,
+        url: "http://127.0.0.1:8787",
+        adapters: [],
+        cli: yield* binary("b"),
+      });
+      assert.strictEqual(yield* readText(fixed), "b");
+    }).pipe(withServices),
   );
 
   it.live("knows it's the compiled binary by its modules' URLs in Bun's embedded file system", () =>
@@ -902,7 +869,7 @@ describe("lastingPath", () => {
 
 describe("the generic adapter", () => {
   it.live(
-    "prints a stdio entry and installs the skills into --skills-dir, then finds them current",
+    "prints a stdio entry and installs the skills into --skills-dir, then finds them current, and uninstall removes them",
     () =>
       Effect.gen(function* () {
         const s = yield* scratch;
@@ -937,22 +904,20 @@ describe("the generic adapter", () => {
         // An edited skill is left in place.
         const edited = expected[0]!;
         yield* promise(() => writeFile(join(skills, edited.name, "SKILL.md"), "my own\n"));
-        const kept = yield* setup(s, {
+        const kept = yield* uninstall(s, {
           harnesses: ["generic"],
           adapters: [generic],
           skillsDir: skills,
-          remove: true,
         });
         assert.include(kept.harnesses[0]?.steps?.["remove"]?.detail ?? "", `left ${edited.name}`);
         assert.deepStrictEqual(yield* readSkills(skills), [
           { name: edited.name, content: "my own\n" },
         ]);
         yield* setup(s, { harnesses: ["generic"], adapters: [generic], skillsDir: skills });
-        const removed = yield* setup(s, {
+        const removed = yield* uninstall(s, {
           harnesses: ["generic"],
           adapters: [generic],
           skillsDir: skills,
-          remove: true,
         });
         assert.strictEqual(removed.harnesses[0]?.steps?.["remove"]?.status, "manual");
         assert.deepStrictEqual(yield* readSkills(skills), []);
@@ -960,12 +925,7 @@ describe("the generic adapter", () => {
         yield* setup(s, { harnesses: ["generic"], adapters: [generic], skillsDir: skills });
         const name = (yield* readSkills(skills))[0]!.name;
         yield* promise(() => writeFile(join(skills, name, "notes.md"), "mine\n"));
-        yield* setup(s, {
-          harnesses: ["generic"],
-          adapters: [generic],
-          skillsDir: skills,
-          remove: true,
-        });
+        yield* uninstall(s, { harnesses: ["generic"], adapters: [generic], skillsDir: skills });
         assert.deepStrictEqual(yield* promise(() => readdir(skills)), [name]);
         assert.deepStrictEqual(yield* promise(() => readdir(join(skills, name))), ["notes.md"]);
       }).pipe(withServices),

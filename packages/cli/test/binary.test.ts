@@ -10,7 +10,7 @@
 // that one instead of building, as CI does on each platform's own runner.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -113,6 +113,37 @@ describe("the compiled CLI", () => {
     });
     assert.strictEqual(again.code, 0, again.stderr);
     assert.deepStrictEqual(JSON.parse(again.stdout).relay, { command: fixed, changed: false });
+  });
+
+  it("uninstall removes the copy setup made, and leaves the binary it ran from", async () => {
+    const s = await scratchHome();
+    // A PATH with no harness program on it, so uninstall finds and runs none.
+    const env = { ...s.env, PATH: await s.directory("bin") };
+    const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
+    const setUp = async () => {
+      const result = await run(["--json", "setup", "--url", "http://127.0.0.1:8787", "generic"], {
+        cwd: s.home,
+        env,
+      });
+      assert.strictEqual(result.code, 0, result.stderr);
+      assert.isTrue(existsSync(fixed));
+    };
+    await setUp();
+    const elsewhere = await run(["--json", "uninstall"], { cwd: s.home, env });
+    assert.strictEqual(elsewhere.code, 0, elsewhere.stderr);
+    const report = JSON.parse(elsewhere.stdout);
+    assert.deepInclude(report.removed, { what: "binary", path: fixed });
+    assert.deepInclude(report.removed, { what: "config", path: s.configFile });
+    assert.strictEqual(report.cli_left.path, binary);
+    assert.isFalse(existsSync(fixed));
+    assert.isFalse(existsSync(s.configFile));
+    assert.isTrue(existsSync(binary));
+    // Run from the copy, it removes the file it runs from and leaves nothing to report.
+    await setUp();
+    const own = await runProgram(fixed, ["--json", "uninstall"], { cwd: s.home, env });
+    assert.strictEqual(own.code, 0, own.stderr);
+    assert.strictEqual(JSON.parse(own.stdout).cli_left, undefined);
+    assert.isFalse(existsSync(fixed));
   });
 
   it("pushes a project and pulls it back", async () => {

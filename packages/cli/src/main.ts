@@ -3,7 +3,8 @@
 // with setup; shows what they're connected to, and whether it works, with
 // status; finds and fixes what's broken with doctor; signs in to a server for the relay with login and logout; edits
 // the config file that decides a directory's server, project and
-// hooks with config; and copies whole projects between local SQLite files
+// hooks with config; takes rotta off the machine, or out of some agents,
+// with uninstall; and copies whole projects between local SQLite files
 // and a rotta Worker with push and pull. Two commands are for agents and
 // harnesses, and stay out of help: identify says which server, project and
 // hooks a directory uses, and mcp runs the relay a harness starts in each
@@ -30,12 +31,14 @@ import {
   pushText,
   setupText,
   statusText,
+  uninstallText,
 } from "./readable.ts";
 import { runRelay } from "./relay.ts";
 import { runningCli, runSetup } from "./setup.ts";
 import { runStatus } from "./status.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
+import { runUninstall } from "./uninstall.ts";
 import { version } from "./version.ts";
 
 /** A config, sign-in or setup failure, reported as its message alone. */
@@ -59,7 +62,7 @@ const unfinishedWhenInterrupted = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 // ---------------------------------------------------------------------------
-// Set up: setup, login, logout and config
+// Set up: setup, login, logout, config and uninstall
 
 const setupCommand = Command.make(
   "setup",
@@ -79,10 +82,6 @@ const setupCommand = Command.make(
       Flag.withDescription("Where generic installs the skills"),
       Flag.optional,
     ),
-    remove: Flag.Boolean("remove").pipe(
-      Flag.withDescription("Take rotta out of the agents instead"),
-      Flag.withDefault(false),
-    ),
     harnesses: Argument.String("harness").pipe(
       Argument.withDescription(
         "claude-code, codex, pi, antigravity or generic. Default: every one installed",
@@ -90,14 +89,13 @@ const setupCommand = Command.make(
       Argument.variadic(),
     ),
   },
-  ({ url, from, skillsDir, remove, harnesses }) =>
+  ({ url, from, skillsDir, harnesses }) =>
     Effect.flatMap(runningCli(), (cli) =>
       runSetup({
         harnesses,
         url: Option.getOrUndefined(url),
         from: Option.getOrUndefined(from),
         skillsDir: Option.getOrUndefined(skillsDir),
-        remove,
         cli,
       }),
     ).pipe(
@@ -123,7 +121,51 @@ const setupCommand = Command.make(
       command: "rotta setup generic --skills-dir ~/.my-agent/skills",
       description: "Print an MCP server entry for any other agent, and install the skills",
     },
-    { command: "rotta setup --remove codex", description: "Take rotta out of Codex" },
+  ]),
+);
+
+const uninstallCommand = Command.make(
+  "uninstall",
+  {
+    skillsDir: Flag.String("skills-dir").pipe(
+      Flag.withMetavar("<dir>"),
+      Flag.withDescription("Also remove the skills `setup generic --skills-dir` put there"),
+      Flag.optional,
+    ),
+    harnesses: Argument.String("harness").pipe(
+      Argument.withDescription(
+        "claude-code, codex, pi, antigravity or generic, to take rotta out of those agents only. Default: every one installed, and rotta's files",
+      ),
+      Argument.variadic(),
+    ),
+  },
+  ({ skillsDir, harnesses }) =>
+    Effect.flatMap(runningCli(), (cli) =>
+      runUninstall({ harnesses, skillsDir: Option.getOrUndefined(skillsDir), cli }),
+    ).pipe(
+      Effect.mapError(cliError),
+      Effect.tap((report) =>
+        Effect.sync(() => {
+          if (!report.ok) successExit = 1;
+        }),
+      ),
+      Effect.flatMap((report) => printResult(report, uninstallText, { indent: true })),
+    ),
+).pipe(
+  Command.withShortDescription("Remove rotta from this machine"),
+  Command.withDescription(
+    "Remove rotta from this machine without asking: every agent's rotta integration, the config file, the sign-ins, and the rotta binary that setup or install.sh put in place. A CLI that npm, pnpm or mise installed is left, with the command that removes it. Name agents to take rotta out of those only, keeping the rest.",
+  ),
+  Command.withExamples([
+    { command: "rotta uninstall", description: "Remove rotta from every agent and this machine" },
+    {
+      command: "rotta uninstall codex",
+      description: "Take rotta out of Codex, keeping the config file, sign-ins and binary",
+    },
+    {
+      command: "rotta uninstall generic --skills-dir ~/.my-agent/skills",
+      description: "Remove the skills setup copied for another agent",
+    },
   ]),
 );
 
@@ -606,6 +648,7 @@ const rotta = Command.make("rotta").pipe(
         loginCommand,
         logoutCommand,
         configCommand,
+        uninstallCommand,
       ],
     },
     { group: "PROJECTS", commands: [pushCommand, pullCommand] },

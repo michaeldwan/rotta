@@ -28,6 +28,7 @@ describe("rotta --help", () => {
       "login",
       "logout",
       "config",
+      "uninstall",
     ]);
     assert.deepStrictEqual(commands("PROJECTS"), ["push", "pull"]);
     assert.deepStrictEqual(commands("FLAGS"), ["-h,", "-v,", "--completions", "--json"]);
