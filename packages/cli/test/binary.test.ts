@@ -21,6 +21,7 @@ import { readSkills, skillsPath } from "../src/skills.ts";
 import { startHostedFake } from "./hostedFake.ts";
 import { scratchHome } from "./home.ts";
 import { runProgram, type SpawnOptions } from "./processes.ts";
+import { runEffect } from "./services.ts";
 import { emptyStore, fileRows, projectRows, storePaths, storeWith } from "./stores.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -80,7 +81,10 @@ describe("the compiled CLI", () => {
       { cwd: s.home, env: s.env },
     );
     assert.strictEqual(result.code, 0, result.stderr);
-    assert.deepStrictEqual(readSkills(skills), readSkills(join(root, ...skillsPath)));
+    assert.deepStrictEqual(
+      await runEffect(readSkills(skills)),
+      await runEffect(readSkills(join(root, ...skillsPath))),
+    );
   });
 
   it("copies itself to the fixed path, replacing an older copy, and records that copy, which runs", async () => {

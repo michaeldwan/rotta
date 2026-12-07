@@ -7,61 +7,47 @@
 // script, from a checkout, it records the runtime and the script. Running it
 // again changes only what's out of date.
 import { isLoopbackHost } from "@rotta/server";
-import { Effect, type Layer } from "effect";
+import { Data, Effect, FileSystem, Path } from "effect";
+import type { PlatformError } from "effect/PlatformError";
 import {
-  chmodSync,
-  closeSync,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import {
+  type ConfigError,
   configFile,
   editConfig,
   homeOf,
   readConfig,
+  real,
   recordRelay,
   relayError,
   type RelayRecord,
   urlError,
   withMcpPath,
 } from "./config.ts";
-import { authorize, loginFix, originOf, saveSignIn } from "./credentials.ts";
+import { type Authorization, authorize, loginFix, originOf, saveSignIn } from "./credentials.ts";
+import { exists } from "./exists.ts";
 import {
   type AdapterContext,
+  type AdapterServices,
   type Detection,
   findOnPath,
   type HarnessAdapter,
   type IntegrationSource,
   packageName,
-  real,
   relayCommand,
   type RunCommand,
   runWith,
+  type Step,
   type StepResult,
 } from "./harnesses/adapter.ts";
 import { adapters as knownAdapters } from "./harnesses/index.ts";
 import { identify } from "./identify.ts";
-import { layerServices } from "./platform.ts";
 import type { SignedIn } from "./signIn.ts";
 import { send } from "./upstream.ts";
 
-/** Runs one of the Effects this module's Promise code calls, with the platform's services. */
-const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layerServices>>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(layerServices)));
-
 /** A setup that can't start: an unknown harness, a bad URL or checkout, an unreadable config file. */
-export class SetupError extends Error {
-  readonly _tag = "SetupError";
-}
+export class SetupError extends Data.TaggedError("SetupError")<{ readonly message: string }> {}
+
+/** What setup does its file, path and process work with: the services adapters use. */
+export type SetupServices = AdapterServices;
 
 export interface SetupOptions {
   /** The harnesses to set up, by name. Default: every installed one. */
@@ -83,7 +69,9 @@ export interface SetupOptions {
   /** Runs the harnesses' programs. Default: with `env`. */
   readonly run?: RunCommand | undefined;
   /** Signs in in the browser. Default: signIn.ts. */
-  readonly signIn?: ((origin: string) => Promise<SignedIn>) | undefined;
+  readonly signIn?:
+    | ((origin: string) => Effect.Effect<SignedIn, { readonly message: string }, SetupServices>)
+    | undefined;
   /** For checking a stored sign-in with the server and renewing it. Default: fetch. */
   readonly fetchFn?: typeof fetch | undefined;
   /** Progress, a line at a time. Default: stderr. */
@@ -137,24 +125,32 @@ export interface SetupReport {
  * The server's MCP URL as setup saves it: the URL given, with `/mcp` as its
  * path when it names only the server, such as `https://rotta.example.com`.
  */
-export const mcpUrl = (url: string): string => {
+export const mcpUrl = (url: string): Effect.Effect<string, SetupError> => {
   const problem = urlError(url);
-  if (problem) throw new SetupError(problem);
-  return withMcpPath(url);
+  return problem
+    ? Effect.fail(new SetupError({ message: problem }))
+    : Effect.succeed(withMcpPath(url));
 };
 
 /** A rotta checkout's root, checked: the root of a repository with the CLI package and `harness/`. */
-export const checkoutSource = (dir: string): IntegrationSource => {
-  const root = real(resolve(dir));
-  const name = packageName(join(root, "packages", "cli"));
-  const harness = join(root, "harness");
-  if (name !== "rotta" || !existsSync(harness) || !statSync(harness).isDirectory()) {
-    throw new SetupError(
-      `${root} isn't a rotta checkout's root: it needs packages/cli (the rotta package) and harness/`,
-    );
-  }
-  return { kind: "checkout", root };
-};
+export const checkoutSource = (
+  dir: string,
+): Effect.Effect<IntegrationSource, SetupError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* real(path.resolve(dir));
+    const name = yield* packageName(path.join(root, "packages", "cli"));
+    const harness = yield* fs
+      .stat(path.join(root, "harness"))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (name !== "rotta" || harness?.type !== "Directory") {
+      return yield* new SetupError({
+        message: `${root} isn't a rotta checkout's root: it needs packages/cli (the rotta package) and harness/`,
+      });
+    }
+    return { kind: "checkout", root } as const;
+  });
 
 /**
  * How the CLI runs: as a binary scripts/build-cli.ts compiled, at `path`, or
@@ -174,66 +170,91 @@ export type RunningCli =
 export const runningCli = (
   moduleUrl: string = import.meta.url,
   script: string | undefined = process.argv[1],
-): RunningCli => {
-  if (moduleUrl.startsWith("file:///$bunfs/")) return { kind: "binary", path: process.execPath };
-  if (script === undefined) throw new SetupError("can't tell which script this CLI runs from");
-  return { kind: "script", runtime: lastingPath(process.execPath), script: real(resolve(script)) };
-};
+): Effect.Effect<RunningCli, SetupError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    if (moduleUrl.startsWith("file:///$bunfs/")) {
+      return { kind: "binary", path: process.execPath } as const;
+    }
+    if (script === undefined) {
+      return yield* new SetupError({ message: "can't tell which script this CLI runs from" });
+    }
+    const path = yield* Path.Path;
+    return {
+      kind: "script",
+      runtime: yield* lastingPath(process.execPath),
+      script: yield* real(path.resolve(script)),
+    } as const;
+  });
 
 /**
  * Where setup copies the compiled CLI: `$XDG_DATA_HOME/rotta/bin/rotta`, else
  * `~/.local/share/rotta/bin/rotta`. The install script puts it there too.
  */
-export const installedBinary = (env: NodeJS.ProcessEnv = process.env): string => {
-  const xdg = env["XDG_DATA_HOME"];
-  const base = xdg && isAbsolute(xdg) ? xdg : join(homeOf(env), ".local", "share");
-  return join(base, "rotta", "bin", "rotta");
-};
+export const installedBinary = (
+  env: NodeJS.ProcessEnv = process.env,
+): Effect.Effect<string, never, Path.Path> =>
+  Effect.map(Path.Path, (path) => {
+    const xdg = env["XDG_DATA_HOME"];
+    const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(homeOf(env), ".local", "share");
+    return path.join(base, "rotta", "bin", "rotta");
+  });
 
 /**
  * The relay command to record for `cli`: the binary at its fixed path
  * (`installedBinary`), or the runtime and the script.
  */
-const relayRecord = (cli: RunningCli, env: NodeJS.ProcessEnv): RelayRecord =>
+const relayRecord = (
+  cli: RunningCli,
+  env: NodeJS.ProcessEnv,
+): Effect.Effect<RelayRecord, never, Path.Path> =>
   cli.kind === "binary"
-    ? { command: installedBinary(env) }
-    : { command: cli.runtime, args: [cli.script] };
+    ? Effect.map(installedBinary(env), (command) => ({ command }))
+    : Effect.succeed({ command: cli.runtime, args: [cli.script] });
 
-/** Whether the files at `a` and `b` hold the same bytes; false when either can't be read. */
-const sameBytes = (a: string, b: string): boolean => {
-  try {
-    if (statSync(a).size !== statSync(b).size) return false;
-  } catch {
-    return false;
-  }
-  const left = openSync(a, "r");
-  try {
-    const right = openSync(b, "r");
-    try {
-      const chunk = 1 << 20;
-      const one = Buffer.alloc(chunk);
-      const two = Buffer.alloc(chunk);
-      for (;;) {
-        const read = readSync(left, one, 0, chunk, null);
-        if (read !== readSync(right, two, 0, chunk, null)) return false;
-        if (read === 0) return true;
-        if (!one.subarray(0, read).equals(two.subarray(0, read))) return false;
-      }
-    } finally {
-      closeSync(right);
-    }
-  } finally {
-    closeSync(left);
-  }
+/** Whether the first `length` bytes of `a` and `b` are the same. */
+const sameChunk = (a: Uint8Array, b: Uint8Array, length: number): boolean => {
+  for (let index = 0; index < length; index++) if (a[index] !== b[index]) return false;
+  return true;
 };
 
-const isSymlink = (path: string): boolean => {
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return false;
-  }
-};
+/**
+ * Whether the files at `a` and `b` hold the same bytes; false when either
+ * can't be found. Fails when one can be found but not read.
+ */
+const sameBytes = (
+  a: string,
+  b: string,
+): Effect.Effect<boolean, PlatformError, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const sizes = yield* Effect.all([fs.stat(a), fs.stat(b)]).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (sizes === undefined || sizes[0].size !== sizes[1].size) return false;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const left = yield* fs.open(a, { flag: "r" });
+        const right = yield* fs.open(b, { flag: "r" });
+        const chunk = 1 << 20;
+        const one = new Uint8Array(chunk);
+        const two = new Uint8Array(chunk);
+        for (;;) {
+          const read = yield* left.read(one);
+          if (read !== (yield* right.read(two))) return false;
+          if (read === 0) return true;
+          if (!sameChunk(one, two, read)) return false;
+        }
+      }),
+    );
+  });
+
+const isSymlink = (path: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
+  FileSystem.FileSystem.use((fs) =>
+    fs.lstat(path).pipe(
+      Effect.map((info) => info.type === "SymbolicLink"),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
 
 /**
  * Copies the binary at `source` to `target` and returns what it did: copied
@@ -246,27 +267,31 @@ const isSymlink = (path: string): boolean => {
 const installBinary = (
   source: string,
   target: string,
-): "copied" | "made executable" | undefined => {
-  if (!isSymlink(target)) {
-    if (real(source) === real(target)) return undefined;
-    if (sameBytes(source, target)) {
-      if ((statSync(target).mode & 0o111) === 0o111) return undefined;
-      chmodSync(target, 0o755);
-      return "made executable";
+): Effect.Effect<
+  "copied" | "made executable" | undefined,
+  PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    if (!(yield* isSymlink(target))) {
+      if ((yield* real(source)) === (yield* real(target))) return undefined;
+      if (yield* sameBytes(source, target)) {
+        if (((yield* fs.stat(target)).mode & 0o111) === 0o111) return undefined;
+        yield* fs.chmod(target, 0o755);
+        return "made executable" as const;
+      }
     }
-  }
-  mkdirSync(dirname(target), { recursive: true });
-  const partial = `${target}.${process.pid}.tmp`;
-  try {
-    copyFileSync(source, partial);
-    chmodSync(partial, 0o755);
-    renameSync(partial, target);
-  } catch (error) {
-    rmSync(partial, { force: true });
-    throw error;
-  }
-  return "copied";
-};
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    const partial = `${target}.${process.pid}.tmp`;
+    yield* Effect.gen(function* () {
+      yield* fs.copyFile(source, partial);
+      yield* fs.chmod(partial, 0o755);
+      yield* fs.rename(partial, target);
+    }).pipe(Effect.onError(() => Effect.ignore(fs.remove(partial, { force: true }))));
+    return "copied" as const;
+  });
 
 /**
  * The runtime at `path` through a link that outlasts an upgrade, when one
@@ -277,269 +302,288 @@ const installBinary = (
  * directory, so a patch or minor upgrade, which moves the link, keeps the
  * recorded command working.
  */
-export const lastingPath = (path: string): string => {
-  const runtime = real(path);
-  if (basename(dirname(runtime)) !== "bin") return path;
-  // The version's directory, holding bin/node.
-  const installed = dirname(dirname(runtime));
-  const link = versionLink(installed) ?? homebrewLink(installed);
-  if (link === undefined) return path;
-  const lasting = join(link, relative(installed, runtime));
-  return real(lasting) === runtime ? lasting : path;
-};
+export const lastingPath = (
+  file: string,
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const runtime = yield* real(file);
+    if (path.basename(path.dirname(runtime)) !== "bin") return file;
+    // The version's directory, holding bin/node.
+    const installed = path.dirname(path.dirname(runtime));
+    const link = (yield* versionLink(installed)) ?? (yield* homebrewLink(installed));
+    if (link === undefined) return file;
+    const lasting = path.join(link, path.relative(installed, runtime));
+    return (yield* real(lasting)) === runtime ? lasting : file;
+  });
 
 /** The shortest link beside `installed` named by a prefix of its version, such as `24` for `24.23.0`. */
-const versionLink = (installed: string): string | undefined => {
-  const parent = dirname(installed);
-  const version = basename(installed);
-  let names: ReadonlyArray<string>;
-  try {
-    names = readdirSync(parent);
-  } catch {
-    return undefined;
-  }
-  const [shortest] = names
-    .filter((name) => version.startsWith(`${name}.`) && real(join(parent, name)) === installed)
-    .toSorted((a, b) => a.length - b.length);
-  return shortest === undefined ? undefined : join(parent, shortest);
-};
+const versionLink = (
+  installed: string,
+): Effect.Effect<string | undefined, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = path.dirname(installed);
+    const version = path.basename(installed);
+    const names = yield* fs.readDirectory(parent).pipe(Effect.orElseSucceed(() => undefined));
+    if (names === undefined) return undefined;
+    const links = yield* Effect.filter(
+      names.filter((name) => version.startsWith(`${name}.`)),
+      (name) => Effect.map(real(path.join(parent, name)), (target) => target === installed),
+    );
+    const [shortest] = links.toSorted((a, b) => a.length - b.length);
+    return shortest === undefined ? undefined : path.join(parent, shortest);
+  });
 
 /** Homebrew's `<prefix>/opt/<formula>` for `<prefix>/Cellar/<formula>/<version>`. */
-const homebrewLink = (installed: string): string | undefined => {
-  const formula = dirname(installed);
-  const cellar = dirname(formula);
-  if (basename(cellar) !== "Cellar") return undefined;
-  const link = join(dirname(cellar), "opt", basename(formula));
-  return real(link) === installed ? link : undefined;
-};
+const homebrewLink = (
+  installed: string,
+): Effect.Effect<string | undefined, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const formula = path.dirname(installed);
+    const cellar = path.dirname(formula);
+    if (path.basename(cellar) !== "Cellar") return undefined;
+    const link = path.join(path.dirname(cellar), "opt", path.basename(formula));
+    return (yield* real(link)) === installed ? link : undefined;
+  });
 
 /** Picks the adapters to run: the named ones, else every installed one setup may choose. */
 const choose = (
   all: ReadonlyArray<HarnessAdapter>,
   named: ReadonlyArray<string>,
-): ReadonlyArray<HarnessAdapter> => {
-  if (named.length === 0) return all.filter((adapter) => adapter.onlyWhenNamed !== true);
+): Effect.Effect<ReadonlyArray<HarnessAdapter>, SetupError> => {
+  if (named.length === 0) {
+    return Effect.succeed(all.filter((adapter) => adapter.onlyWhenNamed !== true));
+  }
   const unknown = named.filter((name) => !all.some((adapter) => adapter.name === name));
   if (unknown.length > 0) {
-    throw new SetupError(
-      `no harness named ${unknown.map((name) => JSON.stringify(name)).join(", ")}: rotta sets up ${all.map((adapter) => adapter.name).join(", ")}`,
+    return Effect.fail(
+      new SetupError({
+        message: `no harness named ${unknown.map((name) => JSON.stringify(name)).join(", ")}: rotta sets up ${all.map((adapter) => adapter.name).join(", ")}`,
+      }),
     );
   }
-  return all.filter((adapter) => named.includes(adapter.name));
+  return Effect.succeed(all.filter((adapter) => named.includes(adapter.name)));
 };
 
 /** Signs in to the server at `url` unless a stored sign-in works or it needs none. */
-const ensureSignIn = async (
+const ensureSignIn = (
   url: string,
   env: NodeJS.ProcessEnv,
   log: (line: string) => void,
-  signIn: (origin: string) => Promise<SignedIn>,
+  signIn: NonNullable<SetupOptions["signIn"]>,
   fetchFn?: typeof fetch,
-): Promise<SignInReport> => {
-  const server = originOf(url);
-  if (isLoopbackHost(new URL(url).host)) return { status: "not_needed", server };
-  let authorization = await run(authorize(url, { env, fetchFn }));
-  // A token that hasn't expired by its own clock may still have been revoked:
-  // ask the server, and renew it once if the server refuses it. A server that
-  // can't be reached leaves the stored sign-in as it is. Once the server has
-  // refused it, a renewal that fails for any reason means signing in again.
-  let refused = false;
-  for (let attempt = 0; authorization.kind === "bearer"; attempt++) {
-    const checked = await run(
-      send({
+): Effect.Effect<SignInReport, never, SetupServices> =>
+  Effect.gen(function* () {
+    const server = originOf(url);
+    if (isLoopbackHost(new URL(url).host)) return { status: "not_needed", server } as const;
+    let authorization: Authorization = yield* authorize(url, { env, fetchFn });
+    // A token that hasn't expired by its own clock may still have been revoked:
+    // ask the server, and renew it once if the server refuses it. A server that
+    // can't be reached leaves the stored sign-in as it is. Once the server has
+    // refused it, a renewal that fails for any reason means signing in again.
+    let refused = false;
+    for (let attempt = 0; authorization.kind === "bearer"; attempt++) {
+      const checked = yield* send({
         url,
         method: "server/discover",
         params: {},
         authorization: `Bearer ${authorization.token}`,
         timeoutMs: 10_000,
         fetchFn,
-      }),
+      });
+      if (checked.kind !== "unauthorized") return { status: "signed_in", server } as const;
+      refused = true;
+      if (attempt > 0) break;
+      authorization = yield* authorize(url, { env, stale: authorization.token, fetchFn });
+    }
+    if (authorization.kind === "none") return { status: "signed_in", server } as const;
+    if (authorization.kind === "unavailable" && !refused) {
+      return {
+        status: "failed",
+        server,
+        reason: authorization.reason,
+        fix: `check the network, then run \`rotta setup\` again or ${loginFix(url)}`,
+      } as const;
+    }
+    yield* Effect.sync(() => log(`signing in to ${server} in the browser`));
+    return yield* signIn(server).pipe(
+      Effect.flatMap((signedIn) => saveSignIn(url, signedIn, env)),
+      Effect.as<SignInReport>({ status: "new", server }),
+      Effect.catch((error) =>
+        Effect.succeed<SignInReport>({
+          status: "failed",
+          server,
+          reason: `sign-in failed: ${error.message}`,
+          fix: `${loginFix(url)} to try again`,
+        }),
+      ),
     );
-    if (checked.kind !== "unauthorized") return { status: "signed_in", server };
-    refused = true;
-    if (attempt > 0) break;
-    authorization = await run(authorize(url, { env, stale: authorization.token, fetchFn }));
-  }
-  if (authorization.kind === "none") return { status: "signed_in", server };
-  if (authorization.kind === "unavailable" && !refused) {
-    return {
-      status: "failed",
-      server,
-      reason: authorization.reason,
-      fix: `check the network, then run \`rotta setup\` again or ${loginFix(url)}`,
-    };
-  }
-  log(`signing in to ${server} in the browser`);
-  try {
-    const signedIn = await signIn(server);
-    await run(saveSignIn(url, signedIn, env));
-    return { status: "new", server };
-  } catch (error) {
-    return {
-      status: "failed",
-      server,
-      reason: `sign-in failed: ${(error as Error).message}`,
-      fix: `${loginFix(url)} to try again`,
-    };
-  }
-};
+  });
 
-/** Runs one adapter step, turning a thrown error into a failed step. */
-const attempt = async (
-  step: (context: AdapterContext) => Promise<StepResult>,
+/** Runs one adapter step, turning a failure into a failed step. */
+const attempt = (
+  step: Step,
   context: AdapterContext,
-): Promise<StepResult> => {
-  try {
-    return await step(context);
-  } catch (error) {
-    return { status: "failed", detail: (error as Error).message };
-  }
-};
+): Effect.Effect<StepResult, never, SetupServices> =>
+  step(context).pipe(
+    Effect.catch((error) =>
+      Effect.succeed<StepResult>({ status: "failed", detail: error.message }),
+    ),
+  );
 
 /**
  * Sets up (or, with `remove`, takes out) the named harnesses, or every
- * installed one. Throws `SetupError` when it can't start, before changing
+ * installed one. Fails with `SetupError` when it can't start, before changing
  * anything but a `relay` in the config file that isn't a record, which it
  * replaces anyway; otherwise reports each part, with `ok` false when one
  * failed. `remove` leaves the config file and the copied binary in place.
  */
-export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
-  const env = options.env ?? process.env;
-  const log = options.log ?? ((line: string) => process.stderr.write(`rotta setup: ${line}\n`));
-  const all = options.adapters ?? knownAdapters;
-  const chosen = choose(all, options.harnesses ?? []);
-  const named = (options.harnesses ?? []).length > 0;
-  const source: IntegrationSource =
-    options.from === undefined ? { kind: "published" } : checkoutSource(options.from);
-  const file = await run(configFile(env));
-  const { cli } = options;
-  const record = relayRecord(cli, env);
-  const context: AdapterContext = {
-    env,
-    source,
-    relay: (harness) => relayCommand(record, harness, env),
-    which: (program) => findOnPath(program, env),
-    run: options.run ?? runWith(env),
-    skillsDir: options.skillsDir,
-  };
+export const runSetup = (
+  options: SetupOptions,
+): Effect.Effect<SetupReport, SetupError | ConfigError | PlatformError, SetupServices> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const env = options.env ?? process.env;
+    const log = options.log ?? ((line: string) => process.stderr.write(`rotta setup: ${line}\n`));
+    const all = options.adapters ?? knownAdapters;
+    const chosen = yield* choose(all, options.harnesses ?? []);
+    const named = (options.harnesses ?? []).length > 0;
+    const source: IntegrationSource =
+      options.from === undefined ? { kind: "published" } : yield* checkoutSource(options.from);
+    const file = yield* configFile(env);
+    const { cli } = options;
+    const record = yield* relayRecord(cli, env);
+    const context: AdapterContext = {
+      env,
+      source,
+      relay: (harness) => relayCommand(record, harness, env, path),
+      which: (program) => findOnPath(program, env),
+      run: options.run ?? runWith(env),
+      skillsDir: options.skillsDir,
+    };
 
-  let url: SetupReport["url"];
-  let signIn: SignInReport | undefined;
-  let relay: SetupReport["relay"];
-  if (options.remove !== true) {
-    // Removing needs only each harness's own registration, not the config file.
-    const given = options.url === undefined ? undefined : mcpUrl(options.url);
-    if (cli.kind === "script" && !existsSync(cli.script)) {
-      throw new SetupError(`the CLI script ${cli.script} doesn't exist`);
-    }
-    const { config, error } = await run(readConfig(file));
-    if (error) throw new SetupError(`${file} ${error}; fix or remove it first`);
-    // Every harness's integration reads the one relay record, and those of
-    // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
-    // that record while setting up only some harnesses would leave the
-    // others running an integration that can't read it.
-    if (
-      named &&
-      config.relay !== undefined &&
-      (await run(relayError(config.relay))) !== undefined
-    ) {
-      throw new SetupError(
-        `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
+    let url: SetupReport["url"];
+    let signIn: SignInReport | undefined;
+    let relay: SetupReport["relay"];
+    if (options.remove !== true) {
+      // Removing needs only each harness's own registration, not the config file.
+      const given = options.url === undefined ? undefined : yield* mcpUrl(options.url);
+      if (cli.kind === "script" && !(yield* exists(cli.script))) {
+        return yield* new SetupError({ message: `the CLI script ${cli.script} doesn't exist` });
+      }
+      const { config, error } = yield* readConfig(file);
+      if (error)
+        return yield* new SetupError({ message: `${file} ${error}; fix or remove it first` });
+      // Every harness's integration reads the one relay record, and those of
+      // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
+      // that record while setting up only some harnesses would leave the
+      // others running an integration that can't read it.
+      if (named && config.relay !== undefined && (yield* relayError(config.relay)) !== undefined) {
+        return yield* new SetupError({
+          message: `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
+        });
+      }
+      const found = yield* findUrl(given, env, options.cwd);
+      url = {
+        ...found,
+        changed: given !== undefined && (yield* editConfig("url", given, {}, env)).changed,
+      };
+      // The record changes last, so a setup that stops before it leaves the
+      // one the harnesses read in place.
+      const binary = cli.kind === "binary" ? cli.path : undefined;
+      const installed =
+        binary === undefined ? undefined : yield* installBinary(binary, record.command);
+      const recorded = yield* recordRelay(record, env);
+      relay = {
+        ...record,
+        changed: installed !== undefined || recorded.changed,
+        ...(installed === "copied" && binary !== undefined ? { copied_from: binary } : {}),
+      };
+      signIn = yield* ensureSignIn(
+        url.value,
+        env,
+        log,
+        options.signIn ??
+          ((origin) =>
+            Effect.flatMap(
+              Effect.promise(() => import("./signIn.ts")),
+              (module) => module.signIn(origin, { refresh: true }),
+            )),
+        options.fetchFn,
       );
     }
-    const found = await findUrl(given, env, options.cwd);
-    url = {
-      ...found,
-      changed: given !== undefined && (await run(editConfig("url", given, {}, env))).changed,
-    };
-    // The record changes last, so a setup that stops before it leaves the
-    // one the harnesses read in place.
-    const binary = cli.kind === "binary" ? cli.path : undefined;
-    const installed = binary === undefined ? undefined : installBinary(binary, record.command);
-    const recorded = await run(recordRelay(record, env));
-    relay = {
-      ...record,
-      changed: installed !== undefined || recorded.changed,
-      ...(installed === "copied" && binary !== undefined ? { copied_from: binary } : {}),
-    };
-    signIn = await ensureSignIn(
-      url.value,
-      env,
-      log,
-      options.signIn ??
-        (async (origin) => run((await import("./signIn.ts")).signIn(origin, { refresh: true }))),
-      options.fetchFn,
-    );
-  }
 
-  const harnesses: Array<HarnessReport> = [];
-  for (const adapter of chosen) {
-    const report = { name: adapter.name, title: adapter.title };
-    let detected: Detection;
-    try {
-      detected = adapter.detect(context);
-    } catch (error) {
-      detected = { installed: false, reason: (error as Error).message };
+    const harnesses: Array<HarnessReport> = [];
+    for (const adapter of chosen) {
+      const report = { name: adapter.name, title: adapter.title };
+      const detected: Detection = yield* adapter.detect(context);
+      if (!detected.installed) {
+        harnesses.push({ ...report, detected });
+        continue;
+      }
+      yield* Effect.sync(() =>
+        log(`${options.remove === true ? "removing" : "setting up"} ${adapter.name}`),
+      );
+      const steps: Record<string, StepResult> =
+        options.remove === true
+          ? { remove: yield* attempt(adapter.remove, context) }
+          : {
+              register: yield* attempt(adapter.register, context),
+              skills: yield* attempt(adapter.installSkills, context),
+            };
+      harnesses.push({ ...report, detected, steps });
     }
-    if (!detected.installed) {
-      harnesses.push({ ...report, detected });
-      continue;
-    }
-    log(`${options.remove === true ? "removing" : "setting up"} ${adapter.name}`);
-    const steps: Record<string, StepResult> =
-      options.remove === true
-        ? { remove: await attempt(adapter.remove, context) }
-        : {
-            register: await attempt(adapter.register, context),
-            skills: await attempt(adapter.installSkills, context),
-          };
-    harnesses.push({ ...report, detected, steps });
-  }
 
-  const ran = harnesses.filter((harness) => harness.steps !== undefined);
-  const failed =
-    signIn?.status === "failed" ||
-    // A harness named but not installed wasn't set up as asked.
-    (named && ran.length < harnesses.length) ||
-    ran.some((harness) => Object.values(harness.steps!).some((step) => step.status === "failed"));
-  const detectable = all
-    .filter((adapter) => adapter.onlyWhenNamed !== true)
-    .map((adapter) => adapter.title);
-  const note =
-    ran.length > 0
-      ? undefined
-      : named
-        ? "none of the named harnesses is installed"
-        : `no harness found: ${detectable.length > 0 ? `install ${detectable.join(", ")}, or ` : ""}run \`rotta setup generic\` for any other agent`;
-  return {
-    config: file,
-    ...(url ? { url } : {}),
-    ...(signIn ? { sign_in: signIn } : {}),
-    ...(relay ? { relay } : {}),
-    source,
-    harnesses,
-    ...(note ? { note } : {}),
-    ok: !failed,
-  };
-};
+    const ran = harnesses.filter((harness) => harness.steps !== undefined);
+    const failed =
+      signIn?.status === "failed" ||
+      // A harness named but not installed wasn't set up as asked.
+      (named && ran.length < harnesses.length) ||
+      ran.some((harness) => Object.values(harness.steps!).some((step) => step.status === "failed"));
+    const detectable = all
+      .filter((adapter) => adapter.onlyWhenNamed !== true)
+      .map((adapter) => adapter.title);
+    const note =
+      ran.length > 0
+        ? undefined
+        : named
+          ? "none of the named harnesses is installed"
+          : `no harness found: ${detectable.length > 0 ? `install ${detectable.join(", ")}, or ` : ""}run \`rotta setup generic\` for any other agent`;
+    return {
+      config: file,
+      ...(url ? { url } : {}),
+      ...(signIn ? { sign_in: signIn } : {}),
+      ...(relay ? { relay } : {}),
+      source,
+      harnesses,
+      ...(note ? { note } : {}),
+      ok: !failed,
+    };
+  });
 
 /** The URL given, else the one already configured, with a note when the config file doesn't hold it. */
-const findUrl = async (
+const findUrl = (
   given: string | undefined,
   env: NodeJS.ProcessEnv,
   cwd: string | undefined,
-): Promise<{ readonly value: string; readonly note?: string }> => {
-  if (given !== undefined) return { value: given };
-  const { url } = await run(identify({ cwd, env, processes: Effect.succeed(undefined) }));
-  if (url.value === undefined) {
-    throw new SetupError(`${url.missing}: pass --url <the server's MCP URL>`);
-  }
-  return {
-    value: url.value,
-    ...(url.source === "ROTTA_MCP_URL"
-      ? {
-          note: "the URL is ROTTA_MCP_URL's, which the config file doesn't hold; a harness that doesn't pass your shell's environment on, such as Codex, won't see it. Pass it with --url to save it.",
-        }
-      : {}),
-  };
-};
+): Effect.Effect<{ readonly value: string; readonly note?: string }, SetupError, SetupServices> =>
+  Effect.gen(function* () {
+    if (given !== undefined) return { value: given };
+    const { url } = yield* identify({ cwd, env, processes: Effect.succeed(undefined) });
+    if (url.value === undefined) {
+      return yield* new SetupError({
+        message: `${url.missing}: pass --url <the server's MCP URL>`,
+      });
+    }
+    return {
+      value: url.value,
+      ...(url.source === "ROTTA_MCP_URL"
+        ? {
+            note: "the URL is ROTTA_MCP_URL's, which the config file doesn't hold; a harness that doesn't pass your shell's environment on, such as Codex, won't see it. Pass it with --url to save it.",
+          }
+        : {}),
+    };
+  });

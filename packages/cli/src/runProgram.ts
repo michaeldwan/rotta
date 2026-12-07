@@ -6,10 +6,12 @@ import { type Cause, type Duration, Effect, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 
-/** How a program exited, and what it printed on stdout. */
+/** How a program exited, and what it printed. */
 export interface ProgramOutput {
   readonly exitCode: number;
   readonly stdout: string;
+  /** What it printed on stderr, with `captureStderr`; else empty. */
+  readonly stderr: string;
 }
 
 export interface RunProgramOptions {
@@ -22,12 +24,14 @@ export interface RunProgramOptions {
    * `TimeoutError`. Default: no limit.
    */
   readonly timeout?: Duration.Input | undefined;
+  /** Read what it prints on stderr, for `stderr`. Default: stderr is ignored. */
+  readonly captureStderr?: boolean | undefined;
 }
 
 /**
- * Runs `program` with `args`, its stdin and stderr ignored, and returns its
- * exit code and stdout. Fails when it can't be started, as when it isn't
- * installed, but not when it exits non-zero.
+ * Runs `program` with `args`, its stdin ignored, and returns its exit code
+ * and output. Fails when it can't be started, as when it isn't installed, or
+ * when a signal ends it, but not when it exits non-zero.
  */
 export const runProgram = (
   program: string,
@@ -44,14 +48,20 @@ export const runProgram = (
         cwd: options.cwd,
         env: options.env,
         stdin: "ignore",
-        stderr: "ignore",
+        stderr: options.captureStderr === true ? "pipe" : "ignore",
         forceKillAfter: "1 second",
       });
-      const [stdout, exitCode] = yield* Effect.all(
-        [Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode],
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          Stream.mkString(Stream.decodeText(handle.stdout)),
+          options.captureStderr === true
+            ? Stream.mkString(Stream.decodeText(handle.stderr))
+            : Effect.succeed(""),
+          handle.exitCode,
+        ],
         { concurrency: "unbounded" },
       );
-      return { exitCode, stdout };
+      return { exitCode, stdout, stderr };
     }),
   );
   return options.timeout === undefined ? run : Effect.timeout(run, options.timeout);

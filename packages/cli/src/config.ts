@@ -502,7 +502,7 @@ export const writeFileAtomic = (
   });
 
 /** A file's text, or undefined when it can't be read. */
-const readOrUndefined = (file: string) =>
+export const readOrUndefined = (file: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));

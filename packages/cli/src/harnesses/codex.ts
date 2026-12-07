@@ -10,9 +10,10 @@
 // `rotta` marketplace on GitHub, or from a checkout added as a local
 // marketplace. Codex installs a plugin by copying it into its cache, so the
 // plugin is added again on every run to pick up changes.
+import { Effect, FileSystem, Path } from "effect";
+import type { PlatformError } from "effect/PlatformError";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
@@ -23,17 +24,18 @@ import {
   marketplace,
   marketplaceSource,
   plugin,
-  real,
   type RelayCommand,
-  runOrThrow,
+  runOrFail,
+  type Step,
   type StepResult,
 } from "./adapter.ts";
 
 const name = "codex";
 const server = "rotta";
 
-const codex = (context: AdapterContext, args: ReadonlyArray<string>): string =>
-  runOrThrow(context, "codex", args).stdout;
+/** Runs `codex` with `args`, for what it prints. */
+const codex = (context: AdapterContext, args: ReadonlyArray<string>) =>
+  Effect.map(runOrFail(context, "codex", args), (result) => result.stdout);
 
 // ---------------------------------------------------------------------------
 // The MCP server
@@ -52,9 +54,10 @@ interface McpServer {
 }
 
 /** The `rotta` server in Codex's config, or undefined. */
-const rottaServer = (context: AdapterContext): McpServer | undefined =>
-  jsonListing<McpServer>(context, "codex", ["mcp", "list", "--json"], "name").find(
-    (entry) => entry.name === server,
+const rottaServer = (context: AdapterContext) =>
+  Effect.map(
+    jsonListing<McpServer>(context, "codex", ["mcp", "list", "--json"], "name"),
+    (servers): McpServer | undefined => servers.find((entry) => entry.name === server),
   );
 
 const sameEnv = (
@@ -94,24 +97,31 @@ export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
   ...relay.args,
 ];
 
-const register = async (context: AdapterContext): Promise<StepResult> => {
-  const relay = context.relay(name);
-  const existing = rottaServer(context);
-  const command = [relay.command, ...relay.args].join(" ");
-  if (existing !== undefined && runsRelay(existing, relay)) {
-    return { status: "unchanged", detail: `Codex's rotta server runs \`${command}\`` };
-  }
-  // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
-  // older entry's url, headers helper or env goes with it.
-  codex(context, mcpAddArguments(relay));
-  const was =
-    existing === undefined
-      ? "registered Codex's rotta server:"
-      : runsRelay({ ...existing, enabled: true }, relay)
-        ? "enabled Codex's rotta server:"
-        : `replaced Codex's rotta server, ${describeServer(existing)}, with`;
-  return { status: "changed", detail: `${was} \`${command}\`; new Codex threads start it` };
-};
+const register: Step = (context) =>
+  Effect.gen(function* () {
+    const relay = context.relay(name);
+    const existing = yield* rottaServer(context);
+    const command = [relay.command, ...relay.args].join(" ");
+    if (existing !== undefined && runsRelay(existing, relay)) {
+      return {
+        status: "unchanged",
+        detail: `Codex's rotta server runs \`${command}\``,
+      } satisfies StepResult;
+    }
+    // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
+    // older entry's url, headers helper or env goes with it.
+    yield* codex(context, mcpAddArguments(relay));
+    const was =
+      existing === undefined
+        ? "registered Codex's rotta server:"
+        : runsRelay({ ...existing, enabled: true }, relay)
+          ? "enabled Codex's rotta server:"
+          : `replaced Codex's rotta server, ${describeServer(existing)}, with`;
+    return {
+      status: "changed",
+      detail: `${was} \`${command}\`; new Codex threads start it`,
+    } satisfies StepResult;
+  });
 
 // ---------------------------------------------------------------------------
 // The plugin
@@ -123,7 +133,7 @@ interface Marketplace {
   readonly marketplaceSource?: { readonly sourceType?: string; readonly source?: string };
 }
 
-const marketplaces = (context: AdapterContext): ReadonlyArray<Marketplace> =>
+const marketplaces = (context: AdapterContext) =>
   jsonListing<Marketplace>(
     context,
     "codex",
@@ -140,25 +150,27 @@ interface Plugin {
 }
 
 /** The rotta plugin Codex has installed, or undefined. */
-const installedPlugin = (context: AdapterContext): Plugin | undefined =>
-  jsonListing<Plugin>(context, "codex", ["plugin", "list", "--json"], "pluginId", "installed").find(
-    (entry) => entry.pluginId === plugin,
+const installedPlugin = (context: AdapterContext) =>
+  Effect.map(
+    jsonListing<Plugin>(context, "codex", ["plugin", "list", "--json"], "pluginId", "installed"),
+    (plugins): Plugin | undefined => plugins.find((entry) => entry.pluginId === plugin),
   );
 
 /** Whether the listed marketplace is the one `source` names. */
-const isFrom = (entry: Marketplace, source: IntegrationSource): boolean => {
+const isFrom = (
+  entry: Marketplace,
+  source: IntegrationSource,
+): Effect.Effect<boolean, never, FileSystem.FileSystem> => {
   const listed = entry.marketplaceSource;
   if (source.kind === "checkout") {
-    return (
-      listed?.sourceType === "local" &&
-      listed.source !== undefined &&
-      real(listed.source) === source.root
-    );
+    return listed?.sourceType === "local" && listed.source !== undefined
+      ? Effect.map(real(listed.source), (path) => path === source.root)
+      : Effect.succeed(false);
   }
-  return (
+  return Effect.succeed(
     listed?.sourceType === "git" &&
-    listed.source !== undefined &&
-    isPublishedRepositoryUrl(listed.source)
+      listed.source !== undefined &&
+      isPublishedRepositoryUrl(listed.source),
   );
 };
 
@@ -166,11 +178,11 @@ const describeMarketplace = (entry: Marketplace): string =>
   entry.marketplaceSource?.source ?? entry.root ?? "an unknown source";
 
 /** Codex's home: CODEX_HOME when it's absolute, else ~/.codex. */
-const codexHome = (env: NodeJS.ProcessEnv): string | undefined => {
+const codexHome = (env: NodeJS.ProcessEnv, path: Path.Path): string | undefined => {
   const configured = env["CODEX_HOME"];
-  if (configured && isAbsolute(configured)) return configured;
+  if (configured && path.isAbsolute(configured)) return configured;
   const home = env["HOME"];
-  return home && isAbsolute(home) ? join(home, ".codex") : undefined;
+  return home && path.isAbsolute(home) ? path.join(home, ".codex") : undefined;
 };
 
 /**
@@ -179,36 +191,41 @@ const codexHome = (env: NodeJS.ProcessEnv): string | undefined => {
  * content, or "" when there's no file. Comparing it before and after
  * `codex plugin add` tells whether the add changed anything.
  */
-export const installedDigest = (env: NodeJS.ProcessEnv): string => {
-  const home = codexHome(env);
-  if (home === undefined) return "";
-  const root = join(home, "plugins", "cache", marketplace, "rotta");
-  const hash = createHash("sha256");
-  let files = 0;
-  const walk = (dir: string, relative: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const path = join(dir, entry.name);
-      const at = `${relative}/${entry.name}`;
-      if (entry.isDirectory()) {
-        hash.update(`d ${at}\n`);
-        walk(path, at);
-      } else if (entry.isFile()) {
-        files++;
-        hash.update(`f ${at} ${statSync(path).mode.toString(8)}\n`);
-        hash.update(readFileSync(path));
-        hash.update("\n");
-      }
-    }
-  };
-  walk(root, "");
-  return files === 0 ? "" : hash.digest("hex");
-};
+export const installedDigest = (
+  env: NodeJS.ProcessEnv,
+): Effect.Effect<string, PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = codexHome(env, path);
+    if (home === undefined) return "";
+    const root = path.join(home, "plugins", "cache", marketplace, "rotta");
+    const hash = createHash("sha256");
+    let files = 0;
+    const walk = (dir: string, relative: string): Effect.Effect<void, PlatformError> =>
+      Effect.gen(function* () {
+        const entries = yield* fs
+          .readDirectoryEntries(dir)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (entries === undefined) return;
+        for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
+          const at = `${relative}/${entry.name}`;
+          const file = path.join(dir, entry.name);
+          if (entry.type === "Directory") {
+            hash.update(`d ${at}\n`);
+            yield* walk(file, at);
+          } else if (entry.type === "File") {
+            files++;
+            const { mode } = yield* fs.stat(file);
+            hash.update(`f ${at} ${mode.toString(8)}\n`);
+            hash.update(yield* fs.readFile(file));
+            hash.update("\n");
+          }
+        }
+      });
+    yield* walk(root, "");
+    return files === 0 ? "" : hash.digest("hex");
+  });
 
 const restart = "start a new Codex thread to load it";
 
@@ -217,57 +234,67 @@ const restart = "start a new Codex thread to load it";
  * plugin from it again, which refreshes Codex's copy. A marketplace named
  * rotta from elsewhere is replaced, after uninstalling its plugin.
  */
-const installSkills = async (context: AdapterContext): Promise<StepResult> => {
-  const source = marketplaceSource(context.source);
-  const done: Array<string> = [];
-  const existing = marketplaces(context).find((entry) => entry.name === marketplace);
-  const current = existing !== undefined && isFrom(existing, context.source);
-  if (existing !== undefined && !current) {
-    // Removing the marketplace alone leaves the plugin enabled in the config.
-    codex(context, ["plugin", "remove", plugin]);
-    codex(context, ["plugin", "marketplace", "remove", marketplace]);
-    done.push(`removed the rotta marketplace from ${describeMarketplace(existing)}`);
-  }
-  if (!current) {
-    codex(context, ["plugin", "marketplace", "add", source]);
-    done.push(`added the rotta marketplace from ${source}`);
-  } else if (context.source.kind === "published") {
-    // A checkout's marketplace is read in place; GitHub's is a clone to refresh.
-    codex(context, ["plugin", "marketplace", "upgrade", marketplace]);
-  }
-  const before = installedPlugin(context);
-  const digest = installedDigest(context.env);
-  codex(context, ["plugin", "add", plugin]);
-  if (before === undefined || done.length > 0) done.push(`installed ${plugin}`);
-  else if (before.enabled === false) done.push(`enabled ${plugin}`);
-  else if (installedDigest(context.env) !== digest) done.push(`updated ${plugin}`);
-  if (done.length > 0) return { status: "changed", detail: `${done.join("; ")}; ${restart}` };
-  const version = before?.version === undefined ? "" : ` ${before.version}`;
-  return {
-    status: "unchanged",
-    detail: `${plugin}${version}, with the rotta:plan, rotta:execute and rotta:triage skills, is installed and current from ${source}`,
-  };
-};
+const installSkills: Step = (context) =>
+  Effect.gen(function* () {
+    const source = marketplaceSource(context.source);
+    const done: Array<string> = [];
+    const existing = (yield* marketplaces(context)).find((entry) => entry.name === marketplace);
+    const current = existing !== undefined && (yield* isFrom(existing, context.source));
+    if (existing !== undefined && !current) {
+      // Removing the marketplace alone leaves the plugin enabled in the config.
+      yield* codex(context, ["plugin", "remove", plugin]);
+      yield* codex(context, ["plugin", "marketplace", "remove", marketplace]);
+      done.push(`removed the rotta marketplace from ${describeMarketplace(existing)}`);
+    }
+    if (!current) {
+      yield* codex(context, ["plugin", "marketplace", "add", source]);
+      done.push(`added the rotta marketplace from ${source}`);
+    } else if (context.source.kind === "published") {
+      // A checkout's marketplace is read in place; GitHub's is a clone to refresh.
+      yield* codex(context, ["plugin", "marketplace", "upgrade", marketplace]);
+    }
+    const before = yield* installedPlugin(context);
+    const digest = yield* installedDigest(context.env);
+    yield* codex(context, ["plugin", "add", plugin]);
+    if (before === undefined || done.length > 0) done.push(`installed ${plugin}`);
+    else if (before.enabled === false) done.push(`enabled ${plugin}`);
+    else if ((yield* installedDigest(context.env)) !== digest) done.push(`updated ${plugin}`);
+    if (done.length > 0) {
+      return { status: "changed", detail: `${done.join("; ")}; ${restart}` } satisfies StepResult;
+    }
+    const version = before?.version === undefined ? "" : ` ${before.version}`;
+    return {
+      status: "unchanged",
+      detail: `${plugin}${version}, with the rotta:plan, rotta:execute and rotta:triage skills, is installed and current from ${source}`,
+    } satisfies StepResult;
+  });
 
-const remove = async (context: AdapterContext): Promise<StepResult> => {
-  const done: Array<string> = [];
-  if (rottaServer(context) !== undefined) {
-    codex(context, ["mcp", "remove", server]);
-    done.push("removed Codex's rotta server");
-  }
-  // A plugin whose marketplace is gone isn't listed, but its copy is still cached.
-  if (installedPlugin(context) !== undefined || installedDigest(context.env) !== "") {
-    codex(context, ["plugin", "remove", plugin]);
-    done.push(`uninstalled ${plugin}`);
-  }
-  if (marketplaces(context).some((entry) => entry.name === marketplace)) {
-    codex(context, ["plugin", "marketplace", "remove", marketplace]);
-    done.push("removed the rotta marketplace");
-  }
-  return done.length > 0
-    ? { status: "changed", detail: `${done.join("; ")}; start a new Codex thread` }
-    : { status: "unchanged", detail: `no rotta server, ${plugin} plugin or rotta marketplace` };
-};
+const remove: Step = (context) =>
+  Effect.gen(function* () {
+    const done: Array<string> = [];
+    if ((yield* rottaServer(context)) !== undefined) {
+      yield* codex(context, ["mcp", "remove", server]);
+      done.push("removed Codex's rotta server");
+    }
+    // A plugin whose marketplace is gone isn't listed, but its copy is still cached.
+    if (
+      (yield* installedPlugin(context)) !== undefined ||
+      (yield* installedDigest(context.env)) !== ""
+    ) {
+      yield* codex(context, ["plugin", "remove", plugin]);
+      done.push(`uninstalled ${plugin}`);
+    }
+    if ((yield* marketplaces(context)).some((entry) => entry.name === marketplace)) {
+      yield* codex(context, ["plugin", "marketplace", "remove", marketplace]);
+      done.push("removed the rotta marketplace");
+    }
+    return done.length > 0
+      ? ({ status: "changed", detail: `${done.join("; ")}; start a new Codex thread` } as const)
+      : ({
+          status: "unchanged",
+          detail: `no rotta server, ${plugin} plugin or rotta marketplace`,
+        } as const);
+  });
 
 export const codexAdapter: HarnessAdapter = {
   name,

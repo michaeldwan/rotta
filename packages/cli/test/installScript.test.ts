@@ -13,6 +13,7 @@ import { binaryName, platforms } from "../../../scripts/platforms.ts";
 import { installedBinary } from "../src/setup.ts";
 import { scratchHome } from "./home.ts";
 import { onCleanup, runProgram, tempDir } from "./processes.ts";
+import { runEffect } from "./services.ts";
 
 const script = fileURLToPath(new URL("../../../install.sh", import.meta.url));
 
@@ -69,7 +70,7 @@ const setUp = async () => {
   const url = await serve(releases);
   const data = join(s.home, "data");
   // Where `rotta setup` puts and records the binary.
-  const target = installedBinary({ ...s.env, XDG_DATA_HOME: data });
+  const target = await runEffect(installedBinary({ ...s.env, XDG_DATA_HOME: data }));
   assert.strictEqual(target, join(data, "rotta", "bin", "rotta"));
   const link = join(s.home, ".local", "bin", "rotta");
   const install = (env: Record<string, string> = {}) =>
@@ -215,7 +216,10 @@ describe("install.sh", () => {
     const result = await install({ XDG_DATA_HOME: "relative" });
     assert.strictEqual(result.code, 0, result.stderr);
     const fixed = join(s.home, ".local", "share", "rotta", "bin", "rotta");
-    assert.strictEqual(installedBinary({ ...s.env, XDG_DATA_HOME: "relative" }), fixed);
+    assert.strictEqual(
+      await runEffect(installedBinary({ ...s.env, XDG_DATA_HOME: "relative" })),
+      fixed,
+    );
     assert.strictEqual(await readlink(link), fixed);
   });
 });

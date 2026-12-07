@@ -72,8 +72,8 @@ exceptions:
 - Run `os.hostname()` and `os.userInfo()` in `Effect.sync`.
 - Pure helpers and constants that do no I/O stay plain functions.
 
-Some modules still predate this: the relay, setup and the harness adapters
-run these Effects where they call them.
+One module still predates this: the relay runs these Effects where it calls
+them.
 
 ## Stores and safety
 

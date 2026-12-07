@@ -409,18 +409,17 @@ const setupCommand = Command.make(
     ),
   },
   ({ url, from, skillsDir, remove, harnesses }) =>
-    Effect.tryPromise({
-      try: () =>
-        runSetup({
-          harnesses,
-          url: Option.getOrUndefined(url),
-          from: Option.getOrUndefined(from),
-          skillsDir: Option.getOrUndefined(skillsDir),
-          remove,
-          cli: runningCli(),
-        }),
-      catch: cliError,
-    }).pipe(
+    Effect.flatMap(runningCli(), (cli) =>
+      runSetup({
+        harnesses,
+        url: Option.getOrUndefined(url),
+        from: Option.getOrUndefined(from),
+        skillsDir: Option.getOrUndefined(skillsDir),
+        remove,
+        cli,
+      }),
+    ).pipe(
+      Effect.mapError(cliError),
       Effect.flatMap((report) =>
         Effect.sync(() => {
           process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
