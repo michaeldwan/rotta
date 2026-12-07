@@ -292,6 +292,8 @@ curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh |
 rotta setup --url https://rotta.example.com
 ```
 
+If the shell can't find `rotta`, add `~/.local/bin` to your `PATH` with
+`export PATH="$HOME/.local/bin:$PATH"` in your shell's profile, then run setup.
 Setup signs you in through Access in your browser once, and connects Claude
 Code, Codex and pi. See [Connect agents](connect-agents.md) for the other ways
 to install the CLI, choosing projects, hooks and the config file.
@@ -518,18 +520,42 @@ npx rotta push acme/web https://rotta-team.example.com --dir ~/rotta-scratch
 
 Key rules:
 
-- `--dir` is required (`npx rotta --help` lists all flags; `--version` prints
-  the CLI version).
-- Every ID, plan, task, note, goal, comment, history entry, and summary moves
-  intact. Project aliases stay behind.
+- `--dir` is required (`npx rotta --help` lists the commands,
+  `npx rotta push --help` a command's flags, and `--version` prints the CLI
+  version). It's a store directory: one SQLite database per project in
+  `projects/<project>.db`, with a `/` in the name written as `+`, backups in
+  `backups/<project>/`, and the projects' names and aliases in
+  `directory.db`. Run from a checkout (`bin/rotta-dev`), it defaults to the
+  checkout's `storage/dev`.
+- Every ID, plan, task, note, goal, comment, history entry, claim, and
+  summary moves intact, and nothing is merged. Project aliases stay behind.
+- The destination takes the source project's own name, whichever alias or
+  case named it, unless `--as` names another. On a pull, a name or alias the
+  store already has, in any case, is that project.
+- A push sends a fresh backup of the project, taken into
+  `<dir>/backups/<project>/`. `push --snapshot <file>` sends that backup
+  file instead, and then `<project>` names the server's project unless `--as`
+  does. A live
+  database is refused: one in WAL mode, as a database in a store's
+  `projects/` is once a command has opened it.
 - Writing over an existing non-empty destination requires `--replace`.
   `push --replace` first saves the server's current rows under
   `<dir>/backups/@hosted/` and prints the path; push that file back with
-  `--snapshot --replace` to undo.
+  `--snapshot --replace` to undo. `pull --replace` first backs up the local
+  project into its `backups/<project>/`. Either replaces the rows only if
+  they haven't changed since they were saved, and nothing deletes those
+  saved files: they stay until you delete them.
 - Both ends must be on the same database version (use `npx rotta@<version>` to
-  match an older deployment).
+  match an older deployment). The refusal says which end is behind.
 - Remote servers authenticate via browser OAuth through Access (5-minute
-  timeout); servers on `http://127.0.0.1` require no sign-in.
+  timeout) on every run, and no token is kept; servers on `http://127.0.0.1`
+  require no sign-in. A request the server doesn't answer within 10 minutes
+  is given up on.
+- Each command says what it copied. With `--json` it prints one line instead:
+  `project`, the destination by its own name; `server`; `from`, the source
+  project (a push of a `--snapshot` has none); `rows`, the count per table;
+  `saved`, the file holding the rows a `--replace` replaced; for a push,
+  `snapshot`, the file sent; and for a pull, `database` and `created`.
 
 ## Run the deployment repo locally
 

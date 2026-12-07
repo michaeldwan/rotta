@@ -8,11 +8,12 @@
 // `index.ts`, plus an entry in identify.ts's `harnesses` table for the
 // harness's session and model variables and its process detection, which the
 // relay reads.
-import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
 import { isObject } from "@rotta/core";
+import { Data, Effect, FileSystem, Path } from "effect";
+import type { PlatformError } from "effect/PlatformError";
+import type { ChildProcessSpawner } from "effect/process";
 import type { RelayRecord } from "../config.ts";
+import { runProgram } from "../runProgram.ts";
 
 /** The GitHub repository whose root marketplace files publish the Claude Code and Codex plugins. */
 export const publishedRepository = "michaeldwan/rotta";
@@ -61,21 +62,25 @@ export interface CommandResult {
   readonly stdout: string;
   readonly stderr: string;
   /** Why it couldn't start, such as ENOENT. */
-  readonly error?: Error;
+  readonly error?: string;
 }
 
 export interface RunOptions {
   readonly cwd?: string;
-  /** Text for its stdin. Default: none (stdin is closed). */
-  readonly input?: string;
 }
+
+/** What adapters do their file, path and process work with. */
+export type AdapterServices =
+  | FileSystem.FileSystem
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner;
 
 /** Runs a program to completion with the setup's environment. Tests pass a fake. */
 export type RunCommand = (
   program: string,
   args: ReadonlyArray<string>,
   options?: RunOptions,
-) => CommandResult;
+) => Effect.Effect<CommandResult, never, AdapterServices>;
 
 /** What setup gives an adapter for every call. */
 export interface AdapterContext {
@@ -85,7 +90,7 @@ export interface AdapterContext {
   /** The relay command for a harness, registered with `--harness <harness>`. */
   readonly relay: (harness: string) => RelayCommand;
   /** The executable `program` on the environment's PATH, absolute, or undefined. */
-  readonly which: (program: string) => string | undefined;
+  readonly which: (program: string) => Effect.Effect<string | undefined, never, AdapterServices>;
   readonly run: RunCommand;
   /**
    * Where to install skills, when the user said (`--skills-dir`). The
@@ -121,8 +126,39 @@ export type StepStatus = "changed" | "unchanged" | "manual" | "skipped" | "faile
 export interface StepResult {
   readonly status: StepStatus;
   readonly detail: string;
+  /**
+   * What the step did in a few words, such as "installed rotta@rotta", for
+   * setup's readable report. Without it, the report names the step's
+   * change in general terms, or leaves out a step that changed nothing.
+   */
+  readonly summary?: string;
+  /** How to fix a `failed` step, when it's known apart from `detail`. */
+  readonly fix?: string;
   /** A configuration entry for the user to apply, for a `manual` step. */
   readonly entry?: unknown;
+}
+
+/** A harness program that couldn't run or failed, or printed what an adapter can't read. */
+export class HarnessError extends Data.TaggedError("HarnessError")<{ readonly message: string }> {}
+
+/** Why an adapter's step failed: a harness program, or a file it read or wrote. */
+export type StepError = HarnessError | PlatformError;
+
+/** An adapter's step, run by setup with the platform's services. */
+export type Step = (
+  context: AdapterContext,
+) => Effect.Effect<StepResult, StepError, AdapterServices>;
+
+/** The version of a harness's rotta integration that's installed, as the harness reports it. */
+export interface InstalledVersion {
+  /** The integration, as people know it: `rotta@rotta`, `@michaeldwan/pi-rotta`. */
+  readonly integration: string;
+  /** The version its manifest gives. */
+  readonly version: string;
+  /** Installed but turned off in the harness, which then doesn't load it. */
+  readonly disabled?: boolean;
+  /** How to bring it up to a newer `expected` version, for a report's fix. */
+  readonly updateFix: (expected: string) => string;
 }
 
 export interface HarnessAdapter {
@@ -131,18 +167,48 @@ export interface HarnessAdapter {
   /** The harness's name for people, such as "Claude Code". */
   readonly title: string;
   /**
+   * What a person does after setup, for its readable report: how to start a
+   * session that loads a changed integration, such as "restart Claude
+   * Code", and the planning command, such as "/rotta:plan".
+   */
+  readonly next?: { readonly restart: string; readonly plan: string };
+  /**
    * Set up only when named: never chosen because it's detected, as the
    * generic adapter, which has no harness to detect.
    */
   readonly onlyWhenNamed?: boolean;
   /** Whether the harness is installed. Reads only; changes nothing. */
-  readonly detect: (context: AdapterContext) => Detection;
+  readonly detect: (context: AdapterContext) => Effect.Effect<Detection, never, AdapterServices>;
   /** Registers the relay with the harness, replacing an older registration. */
-  readonly register: (context: AdapterContext) => Promise<StepResult>;
+  readonly register: Step;
   /** Installs or updates the harness's skills or commands, from `context.source`. */
-  readonly installSkills: (context: AdapterContext) => Promise<StepResult>;
+  readonly installSkills: Step;
   /** Takes out what `register` and `installSkills` added, so the harness no longer starts the relay. */
-  readonly remove: (context: AdapterContext) => Promise<StepResult>;
+  readonly remove: Step;
+  /**
+   * The installed version of the integration `register` and `installSkills`
+   * install, or undefined when none is installed. Reads only; changes
+   * nothing. Absent for an adapter with no integration of its own to check.
+   */
+  readonly installedVersion?: (
+    context: AdapterContext,
+  ) => Effect.Effect<InstalledVersion | undefined, StepError, AdapterServices>;
+  /**
+   * Whether the command the harness has registered for rotta is the relay
+   * `context.relay` gives, for a harness whose own configuration holds the
+   * command, as Codex's does; `register` makes it so. Reads only; changes
+   * nothing. Absent for a harness whose integration reads the relay record
+   * itself.
+   */
+  readonly registration?: (
+    context: AdapterContext,
+  ) => Effect.Effect<Registration, StepError, AdapterServices>;
+}
+
+/** Whether a harness's registered command is the relay, and what it is. */
+export interface Registration {
+  readonly matches: boolean;
+  readonly detail: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,49 +219,59 @@ export const relayCommand = (
   relay: RelayRecord,
   harness: string,
   env: NodeJS.ProcessEnv,
+  path: Path.Path,
 ): RelayCommand => {
   const xdg = env["XDG_CONFIG_HOME"];
   return {
     command: relay.command,
     args: [...(relay.args ?? []), "mcp", "--harness", harness],
-    env: xdg && isAbsolute(xdg) ? { XDG_CONFIG_HOME: xdg } : {},
+    env: xdg && path.isAbsolute(xdg) ? { XDG_CONFIG_HOME: xdg } : {},
   };
 };
 
-/** The executable `program` on `env`'s PATH, or undefined. */
-export const findOnPath = (program: string, env: NodeJS.ProcessEnv): string | undefined => {
-  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
-    const candidate = join(dir, program);
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Not here.
+/**
+ * The executable `program` on `env`'s PATH, or undefined: the first entry
+ * with an execute permission bit set, following symlinks.
+ */
+export const findOnPath = (
+  program: string,
+  env: NodeJS.ProcessEnv,
+): Effect.Effect<string | undefined, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // PATH's delimiter: `;` on Windows, whose separator is `\`, else `:`.
+    for (const dir of (env["PATH"] ?? "").split(path.sep === "\\" ? ";" : ":")) {
+      if (!path.isAbsolute(dir)) continue;
+      const candidate = path.join(dir, program);
+      const info = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => undefined));
+      if (info !== undefined && (info.mode & 0o111) !== 0) return candidate;
     }
-  }
-  return undefined;
-};
+    return undefined;
+  });
 
-/** A `RunCommand` that runs programs with `env`, capturing their output. */
+/**
+ * A `RunCommand` that runs programs with `env`, capturing their output,
+ * through the platform's process service.
+ */
 export const runWith =
   (env: NodeJS.ProcessEnv): RunCommand =>
-  (program, args, options = {}) => {
-    const result = spawnSync(program, args, {
-      env,
-      cwd: options.cwd,
-      input: options.input,
-      stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    return {
-      status: result.status,
-      stdout: result.stdout ?? "",
-      stderr: result.stderr ?? "",
-      ...(result.error ? { error: result.error } : {}),
-    };
-  };
+  (program, args, options = {}) =>
+    runProgram(program, args, { cwd: options.cwd, env, captureStderr: true }).pipe(
+      Effect.map(({ exitCode, stdout, stderr }): CommandResult => ({
+        status: exitCode,
+        stdout,
+        stderr,
+      })),
+      Effect.catch((error) =>
+        Effect.succeed<CommandResult>(
+          // Once it has started, the exit code fails only when a signal ended it.
+          error._tag === "PlatformError" && error.reason.method === "exitCode"
+            ? { status: null, stdout: "", stderr: "" }
+            : { status: null, stdout: "", stderr: "", error: error.message },
+        ),
+      ),
+    );
 
 /** How a run that didn't exit 0 reads in a step's detail: the command and its output. */
 export const describeFailure = (
@@ -204,7 +280,7 @@ export const describeFailure = (
   result: CommandResult,
 ): string => {
   const command = [program, ...args].join(" ");
-  if (result.error) return `${command} couldn't run: ${result.error.message}`;
+  if (result.error !== undefined) return `${command} couldn't run: ${result.error}`;
   const output = `${result.stderr}\n${result.stdout}`.trim();
   const ended = result.status === null ? "was killed" : `exited ${result.status}`;
   return `${command} ${ended}${output ? `: ${output}` : ""}`;
@@ -213,26 +289,29 @@ export const describeFailure = (
 /** A `detect` that finds the harness's `program` on PATH. */
 export const detectProgram =
   (program: string): HarnessAdapter["detect"] =>
-  (context) => {
-    const found = context.which(program);
-    return found === undefined
-      ? { installed: false, reason: `no ${program} on PATH` }
-      : { installed: true, detail: found };
-  };
+  (context) =>
+    Effect.map(context.which(program), (found): Detection =>
+      found === undefined
+        ? { installed: false, reason: `no ${program} on PATH` }
+        : { installed: true, detail: found },
+    );
 
-/** Runs `program` from PATH with `args`, throwing with its output unless it exits 0. */
-export const runOrThrow = (
+/** Runs `program` from PATH with `args`, failing with its output unless it exits 0. */
+export const runOrFail = (
   context: AdapterContext,
   program: string,
   args: ReadonlyArray<string>,
   options?: RunOptions,
-): CommandResult => {
-  const found = context.which(program);
-  if (found === undefined) throw new Error(`no ${program} on PATH`);
-  const result = context.run(found, args, options);
-  if (result.status !== 0) throw new Error(describeFailure(program, args, result));
-  return result;
-};
+): Effect.Effect<CommandResult, HarnessError, AdapterServices> =>
+  Effect.gen(function* () {
+    const found = yield* context.which(program);
+    if (found === undefined) return yield* new HarnessError({ message: `no ${program} on PATH` });
+    const result = yield* context.run(found, args, options);
+    if (result.status !== 0) {
+      return yield* new HarnessError({ message: describeFailure(program, args, result) });
+    }
+    return result;
+  });
 
 /**
  * The listing a `<program> ... --json` command prints: its output, or the
@@ -244,35 +323,60 @@ export const jsonListing = <T>(
   args: ReadonlyArray<string>,
   key: string,
   field?: string,
-): ReadonlyArray<T> => {
-  const { stdout } = runOrThrow(context, program, args);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    parsed = undefined;
-  }
-  const items = field === undefined ? parsed : isObject(parsed) ? parsed[field] : undefined;
-  if (
-    !Array.isArray(items) ||
-    !items.every((item) => isObject(item) && typeof item[key] === "string")
-  ) {
-    throw new Error(
-      `${program} ${args.join(" ")} printed a listing rotta can't read: ${stdout.trim()}`,
-    );
-  }
-  return items as ReadonlyArray<T>;
-};
+): Effect.Effect<ReadonlyArray<T>, HarnessError, AdapterServices> =>
+  Effect.gen(function* () {
+    const { stdout } = yield* runOrFail(context, program, args);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stdout);
+    } catch {
+      parsed = undefined;
+    }
+    const items = field === undefined ? parsed : isObject(parsed) ? parsed[field] : undefined;
+    if (
+      !Array.isArray(items) ||
+      !items.every((item) => isObject(item) && typeof item[key] === "string")
+    ) {
+      return yield* new HarnessError({
+        message: `${program} ${args.join(" ")} printed a listing rotta can't read: ${stdout.trim()}`,
+      });
+    }
+    return items as ReadonlyArray<T>;
+  });
+
+/** A field of the package.json at `dir`, or undefined. */
+const packageField = (
+  dir: string | undefined,
+  field: "name" | "version",
+): Effect.Effect<unknown, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    if (dir === undefined) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const text = yield* fs
+      .readFileString(path.join(dir, "package.json"))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (text === undefined) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return isObject(parsed) ? parsed[field] : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 
 /** The `name` in the package.json at `dir`, or undefined. */
-export const packageName = (dir: string | undefined): unknown => {
-  if (dir === undefined) return undefined;
-  try {
-    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name;
-  } catch {
-    return undefined;
-  }
-};
+export const packageName = (
+  dir: string | undefined,
+): Effect.Effect<unknown, never, FileSystem.FileSystem | Path.Path> => packageField(dir, "name");
+
+/** The `version` in the package.json at `dir`, when it's a string, or undefined. */
+export const packageVersion = (
+  dir: string | undefined,
+): Effect.Effect<string | undefined, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.map(packageField(dir, "version"), (version) =>
+    typeof version === "string" ? version : undefined,
+  );
 
 /** The marketplace the Claude Code and Codex plugins are published in, and the plugin's id in it. */
 export const marketplace = "rotta";

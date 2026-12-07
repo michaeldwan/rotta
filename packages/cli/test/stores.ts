@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { layerProjectDatabase, layerReadOnlyDatabase } from "../src/ProjectDatabase.ts";
 import { paths } from "../src/StoreDirectory.ts";
 import { tempDir } from "./processes.ts";
+import { layerWithServices, withServices } from "./services.ts";
+
+/** The paths of the store directory `dir`'s files (`paths`). */
+export const storePaths = (dir: string) => Effect.runSync(withServices(paths(dir)));
 
 /** Migrations to run in place of this build's, as `layerProjectDatabase` takes them. */
 export type Migrations = Record<string, Effect.Effect<void, unknown, SqlClient>>;
@@ -18,7 +22,7 @@ export type Migrations = Record<string, Effect.Effect<void, unknown, SqlClient>>
 export const emptyStore = async () => {
   const dir = await tempDir("rotta-store-");
   await writeFile(join(dir, "config.json"), JSON.stringify({ owner: "tester" }));
-  await mkdir(paths(dir).projects);
+  await mkdir(storePaths(dir).projects);
   return dir;
 };
 
@@ -32,10 +36,12 @@ export const onProject = <A, E>(
   Effect.runPromise(
     Effect.provide(
       effect,
-      layerProjectDatabase(
-        paths(dir).database(project),
-        paths(dir).backups(project),
-        migrations === undefined ? {} : { migrations },
+      layerWithServices(
+        layerProjectDatabase(
+          storePaths(dir).database(project),
+          storePaths(dir).backups(project),
+          migrations === undefined ? {} : { migrations },
+        ),
       ),
     ),
   );

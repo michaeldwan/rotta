@@ -5,15 +5,20 @@
 // is installing that extension as a pi package: from npm, or with `--from`,
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the
 // extension is removed, so a session loads only the one asked for.
-import { join } from "node:path";
+import { Effect, FileSystem, Path } from "effect";
 import { real } from "../config.ts";
+import { exists } from "../exists.ts";
 import {
   type AdapterContext,
   detectProgram,
+  HarnessError,
   type HarnessAdapter,
+  type InstalledVersion,
   isPublishedRepositoryUrl,
   packageName,
-  runOrThrow,
+  packageVersion,
+  runOrFail,
+  type StepResult,
 } from "./adapter.ts";
 
 const name = "pi";
@@ -58,24 +63,33 @@ const isNpmRotta = (source: string) => source === npmSource || source.startsWith
  * `pi install https://github.com/michaeldwan/rotta` installs it, or a checkout.
  */
 const isRepository = (installed: PiPackage) =>
-  isPublishedRepositoryUrl(installed.source.replace(/@[^/@]*$/, "")) ||
-  packageName(installed.path) === "rotta-workspace";
+  isPublishedRepositoryUrl(installed.source.replace(/@[^/@]*$/, ""))
+    ? Effect.succeed(true)
+    : Effect.map(packageName(installed.path), (name) => name === "rotta-workspace");
 
 /** Whether the package is a copy of the rotta extension, from npm, GitHub or a directory. */
 const isRotta = (installed: PiPackage) =>
-  isNpmRotta(installed.source) ||
-  packageName(installed.path) === piPackage ||
-  isRepository(installed);
+  Effect.gen(function* () {
+    if (isNpmRotta(installed.source)) return true;
+    if ((yield* packageName(installed.path)) === piPackage) return true;
+    return yield* isRepository(installed);
+  });
 
 /** What `pi install` takes for the extension setup installs. */
-const wantedSource = (context: AdapterContext): string =>
-  context.source.kind === "checkout" ? join(context.source.root, "harness", "pi") : npmSource;
+const wantedSource = (context: AdapterContext, path: Path.Path): string =>
+  context.source.kind === "checkout" ? path.join(context.source.root, "harness", "pi") : npmSource;
 
 /** Whether the installed copy is the one setup installs. */
-const isWanted = (context: AdapterContext, installed: PiPackage): boolean =>
-  context.source.kind === "checkout"
-    ? installed.path !== undefined && real(installed.path) === real(wantedSource(context))
-    : isNpmRotta(installed.source);
+const isWanted = (
+  context: AdapterContext,
+  installed: PiPackage,
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    if (context.source.kind !== "checkout") return isNpmRotta(installed.source);
+    if (installed.path === undefined) return false;
+    const path = yield* Path.Path;
+    return (yield* real(installed.path)) === (yield* real(wantedSource(context, path)));
+  });
 
 /** What `pi remove` takes for an installed copy: npm's source, or a directory's path. */
 const removeArgument = (installed: PiPackage): string =>
@@ -92,65 +106,149 @@ const reload = "start a new pi session or run /reload to load it";
 const outsideProjects = { cwd: "/" };
 
 const piCommand = (context: AdapterContext, args: ReadonlyArray<string>) =>
-  runOrThrow(context, "pi", args, outsideProjects);
+  runOrFail(context, "pi", args, outsideProjects);
 
 /** The rotta copies pi has installed. */
-const installedCopies = (context: AdapterContext): ReadonlyArray<PiPackage> =>
-  parsePiList(piCommand(context, ["list"]).stdout).filter(isRotta);
+const installedCopies = (context: AdapterContext) =>
+  Effect.flatMap(piCommand(context, ["list"]), ({ stdout }) =>
+    Effect.filter(parsePiList(stdout), isRotta),
+  );
 
 /** Removes each copy, returning what `pi remove` was given for each. */
-const removeCopies = (
-  context: AdapterContext,
-  copies: ReadonlyArray<PiPackage>,
-): ReadonlyArray<string> =>
-  copies.map((copy) => {
+const removeCopies = (context: AdapterContext, copies: ReadonlyArray<PiPackage>) =>
+  Effect.forEach(copies, (copy) => {
     const argument = removeArgument(copy);
-    piCommand(context, ["remove", argument]);
-    return argument;
+    return Effect.as(piCommand(context, ["remove", argument]), argument);
+  });
+
+/**
+ * How to bring the extension pi installed at `path` up to `expected`. pi
+ * installs npm packages into its own directory (`~/.pi/agent/npm`), with npm
+ * or the `npmCommand` in its settings. pnpm holds back a version published
+ * less than a day ago, and `pi update` succeeds without moving past it.
+ */
+const updateFix = (
+  path: string | undefined,
+): Effect.Effect<(expected: string) => string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const paths = yield* Path.Path;
+    const again = "then run `rotta setup` again";
+    const packageDir = paths.join("node_modules", piPackage);
+    if (path === undefined || !path.endsWith(`${paths.sep}${packageDir}`)) {
+      return () => `run \`pi install ${npmSource}\`, ${again}`;
+    }
+    const dir = path.slice(0, -packageDir.length - 1);
+    if (yield* exists(paths.join(dir, "pnpm-lock.yaml"))) {
+      return () =>
+        `pi's pnpm holds back a version published less than a day ago: run \`pnpm update ${piPackage} --config.minimum-release-age=0\` in ${dir}, ${again}, or run \`rotta setup\` again a day after the release`;
+    }
+    return (expected: string) => `run \`npm install ${piPackage}@${expected}\` in ${dir}, ${again}`;
+  });
+
+/**
+ * The extension's version: the copy setup installs when pi has it, else the
+ * first copy pi lists, read from the package.json pi loads it from.
+ */
+const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (context) =>
+  Effect.gen(function* () {
+    const copies = yield* installedCopies(context);
+    const wanted = yield* Effect.filter(copies, (copy) => isWanted(context, copy));
+    const copy = wanted[0] ?? copies[0];
+    if (copy === undefined) return undefined;
+    const version = yield* packageVersion(copy.path);
+    if (version === undefined) {
+      return yield* new HarnessError({
+        message: `pi lists ${copy.source}, but no version can be read from ${copy.path === undefined ? "it" : `${copy.path}/package.json`}`,
+      });
+    }
+    return {
+      integration: piPackage,
+      version,
+      updateFix: yield* updateFix(copy.path),
+    } satisfies InstalledVersion;
   });
 
 export const pi: HarnessAdapter = {
   name,
   title: "pi",
+  next: { restart: "start a new pi session or run /reload", plan: "/rotta-plan" },
   detect: detectProgram("pi"),
-  register: async (context) => {
-    const source = wantedSource(context);
-    if (context.source.kind === "checkout" && packageName(source) !== piPackage) {
-      return { status: "failed", detail: `${source} isn't the rotta extension for pi` };
-    }
-    const copies = installedCopies(context);
-    const removed = removeCopies(
-      context,
-      copies.filter((copy) => !isWanted(context, copy)),
-    );
-    const replaced = removed.length > 0 ? `; removed ${removed.join(", ")}` : "";
-
-    if (copies.some((copy) => isWanted(context, copy))) {
-      if (context.source.kind === "checkout") {
+  register: (context) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const source = wantedSource(context, path);
+      if (context.source.kind === "checkout" && (yield* packageName(source)) !== piPackage) {
         return {
-          status: removed.length > 0 ? "changed" : "unchanged",
-          detail: `the extension is installed from ${source}, which pi loads in place${replaced}`,
-        };
+          status: "failed",
+          detail: `${source} isn't the rotta extension for pi`,
+        } satisfies StepResult;
       }
-      const updated = piCommand(context, ["update", npmSource]);
-      const current = /already up to date/i.test(`${updated.stdout}\n${updated.stderr}`);
-      return current && removed.length === 0
-        ? { status: "unchanged", detail: `${npmSource} is up to date` }
-        : { status: "changed", detail: `updated ${npmSource}${replaced}; ${reload}` };
-    }
+      const copies = yield* installedCopies(context);
+      const wanted = yield* Effect.filter(copies, (copy) => isWanted(context, copy));
+      const removed = yield* removeCopies(
+        context,
+        copies.filter((copy) => !wanted.includes(copy)),
+      );
+      const replaced = removed.length > 0 ? `; removed ${removed.join(", ")}` : "";
 
-    piCommand(context, ["install", source]);
-    return { status: "changed", detail: `installed ${source}${replaced}; ${reload}` };
-  },
-  installSkills: async () => ({
-    status: "skipped",
-    detail:
-      "the rotta extension adds the rotta-plan, rotta-execute and rotta-triage skills and their /rotta-* commands",
-  }),
-  remove: async (context) => {
-    const removed = removeCopies(context, installedCopies(context));
-    return removed.length > 0
-      ? { status: "changed", detail: `removed ${removed.join(", ")}` }
-      : { status: "unchanged", detail: "pi has no rotta extension installed" };
-  },
+      if (wanted.length > 0) {
+        if (context.source.kind === "checkout") {
+          return {
+            status: removed.length > 0 ? "changed" : "unchanged",
+            detail: `the extension is installed from ${source}, which pi loads in place${replaced}`,
+            ...(removed.length > 0 ? { summary: `removed ${removed.join(", ")}` } : {}),
+          } satisfies StepResult;
+        }
+        // pi's package manager may leave the version where it was, as pnpm
+        // does with one published less than a day ago, and still succeed:
+        // only a version that moved is an update.
+        const before = yield* packageVersion(wanted[0]!.path);
+        const updated = yield* piCommand(context, ["update", npmSource]);
+        const after = yield* packageVersion(wanted[0]!.path);
+        const current =
+          before !== undefined && after !== undefined
+            ? before === after
+            : /already up to date/i.test(`${updated.stdout}\n${updated.stderr}`);
+        if (current && removed.length === 0) {
+          return {
+            status: "unchanged",
+            detail: `\`pi update\` left ${npmSource}${after === undefined ? "" : ` at ${after}`}`,
+          } satisfies StepResult;
+        }
+        const moved =
+          !current && before !== undefined && after !== undefined
+            ? ` from ${before} to ${after}`
+            : "";
+        return {
+          status: "changed",
+          detail: `${current ? `kept ${npmSource}` : `updated ${npmSource}${moved}`}${replaced}; ${reload}`,
+          summary: current ? `removed ${removed.join(", ")}` : `updated ${npmSource}${moved}`,
+        } satisfies StepResult;
+      }
+
+      yield* piCommand(context, ["install", source]);
+      return {
+        status: "changed",
+        detail: `installed ${source}${replaced}; ${reload}`,
+        summary: `installed ${source}`,
+      } satisfies StepResult;
+    }),
+  installSkills: () =>
+    Effect.succeed({
+      status: "skipped",
+      detail:
+        "the rotta extension adds the rotta-plan, rotta-execute and rotta-triage skills and their /rotta-* commands",
+    }),
+  remove: (context) =>
+    Effect.gen(function* () {
+      const removed = yield* removeCopies(context, yield* installedCopies(context));
+      return removed.length > 0
+        ? ({
+            status: "changed",
+            detail: `removed ${removed.join(", ")}`,
+            summary: `removed ${removed.join(", ")}`,
+          } as const)
+        : ({ status: "unchanged", detail: "pi has no rotta extension installed" } as const);
+    }),
+  installedVersion,
 };

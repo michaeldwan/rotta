@@ -9,6 +9,7 @@
 // client. A stateless request is one POST, so it's written out here.
 import { isObject } from "@rotta/core";
 import { actorHeaders, hooksHeader, projectHeader } from "@rotta/server";
+import { Effect } from "effect";
 
 export const protocolVersion = "2026-07-28";
 
@@ -107,55 +108,68 @@ const describe = (error: unknown): string => {
 /** The relay's own `clientInfo`, for a request no harness client asked for. */
 const relayClient = { name: "rotta-relay", version: "0" };
 
-export const send = async (request: UpstreamRequest): Promise<UpstreamOutcome> => {
-  const id = ++nextId;
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-    "mcp-protocol-version": protocolVersion,
-    "mcp-method": request.method,
-  };
-  if (request.project !== undefined) headers[projectHeader] = request.project;
-  const name = request.params["name"];
-  if (typeof name === "string") headers["mcp-name"] = name;
-  for (const [part, header] of Object.entries(actorHeaders)) {
-    const value = headerValue(request.actor?.[part as keyof typeof actorHeaders]);
-    if (value) headers[header] = value;
-  }
-  if (request.hooks !== undefined && Object.keys(request.hooks).length > 0) {
-    headers[hooksHeader] = asciiJson(request.hooks);
-  }
-  if (request.authorization) headers["authorization"] = request.authorization;
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    id,
-    method: request.method,
-    params: {
-      ...request.params,
-      _meta: {
-        ...request.meta,
-        "io.modelcontextprotocol/protocolVersion": protocolVersion,
-        "io.modelcontextprotocol/clientInfo": request.clientInfo ?? relayClient,
-        "io.modelcontextprotocol/clientCapabilities": {},
+/**
+ * Sends one request and settles what came back. Never fails: a server that
+ * can't be reached, or doesn't answer in time, is the `unreachable` outcome.
+ */
+export const send = (request: UpstreamRequest): Effect.Effect<UpstreamOutcome> =>
+  Effect.suspend(() => {
+    const id = ++nextId;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": protocolVersion,
+      "mcp-method": request.method,
+    };
+    if (request.project !== undefined) headers[projectHeader] = request.project;
+    const name = request.params["name"];
+    if (typeof name === "string") headers["mcp-name"] = name;
+    for (const [part, header] of Object.entries(actorHeaders)) {
+      const value = headerValue(request.actor?.[part as keyof typeof actorHeaders]);
+      if (value) headers[header] = value;
+    }
+    if (request.hooks !== undefined && Object.keys(request.hooks).length > 0) {
+      headers[hooksHeader] = asciiJson(request.hooks);
+    }
+    if (request.authorization) headers["authorization"] = request.authorization;
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: request.method,
+      params: {
+        ...request.params,
+        _meta: {
+          ...request.meta,
+          "io.modelcontextprotocol/protocolVersion": protocolVersion,
+          "io.modelcontextprotocol/clientInfo": request.clientInfo ?? relayClient,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
       },
-    },
-  });
-  let response: Response;
-  let text: string;
-  try {
-    response = await (request.fetchFn ?? fetch)(request.url, {
-      method: "POST",
-      headers,
-      body,
-      // Access answers a request without a sign-in with a redirect to its
-      // login page, which is a refusal here, not a page to follow.
-      redirect: "manual",
-      signal: AbortSignal.timeout(request.timeoutMs ?? 120_000),
     });
-    text = await response.text();
-  } catch (error) {
-    return { kind: "unreachable", message: describe(error) };
-  }
+    return Effect.tryPromise({
+      try: async (interrupted) => {
+        const response = await (request.fetchFn ?? fetch)(request.url, {
+          method: "POST",
+          headers,
+          body,
+          // Access answers a request without a sign-in with a redirect to its
+          // login page, which is a refusal here, not a page to follow.
+          redirect: "manual",
+          signal: AbortSignal.any([interrupted, AbortSignal.timeout(request.timeoutMs ?? 120_000)]),
+        });
+        return { response, text: await response.text() };
+      },
+      catch: (error) => error,
+    }).pipe(
+      Effect.map(({ response, text }) => settle(response, text, id)),
+      Effect.catch((error) =>
+        Effect.succeed<UpstreamOutcome>({ kind: "unreachable", message: describe(error) }),
+      ),
+    );
+  });
+
+/** What the server's response to request `id` comes to. */
+const settle = (response: Response, text: string, id: number): UpstreamOutcome => {
   if (
     response.status === 401 ||
     response.type === "opaqueredirect" ||

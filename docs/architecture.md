@@ -632,7 +632,9 @@ file again after taking it. `rotta logout` removes the entry.
 `rotta mcp` (`packages/cli/src/relay.ts`) is the MCP server every agent
 integration runs: a stdio server the agent starts in the session's
 directory. For each request it calls `identify` again, so a config, sign-in
-or git change applies to the next call. It sends each `tools/call` and
+or git change applies to the next call. Requests are handled concurrently,
+and `identify` runs git as a child process, so a slow git holds up only the
+request it resolves. It sends each `tools/call` and
 `prompts/get` to the server as one stateless `2026-07-28` request
 (`upstream.ts`), with `X-Rotta-Project` set from the call's `project`
 argument or else the directory's project, the host, session and model
@@ -649,7 +651,7 @@ listed and a server of another version may have different ones. Each failure the
 meets comes back as the call's result, with a `code` and a `fix`.
 
 `rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
-records the command that starts the relay, and runs one adapter per harness.
+runs one adapter per harness, and records the command that starts the relay.
 The record (`RelayRecord` in `config.ts`) is a `command`, an absolute path,
 and optional `args` that come before `mcp`. `runningCli` tells how the CLI
 runs. In the compiled binary, a module's URL starts with `file:///$bunfs/`,
@@ -666,6 +668,11 @@ listed in `harnesses/index.ts`) detects its harness, registers
 `<command> [<args>...] mcp --harness <name>` with it (`relayCommand`),
 installs its skills or commands, and can remove both. `--from <checkout>`
 installs from a checkout's `harness/` instead of the published integrations.
+An adapter with an integration of its own also reads its installed version
+(`installedVersion`), which `src/integrationVersion.ts` compares with the
+CLI's release (`packedVersion`). Setup records the relay last, and keeps the
+record it found while an integration's version differs, since an
+integration of another release may not read this one's record.
 A new harness also needs an entry in `identify.ts`'s `harnesses` table, for its
 session and model variables and process detection, which the relay reads.
 
@@ -688,6 +695,32 @@ session and model variables and process detection, which the relay reads.
   warns once.
 - **generic** (`harnesses/generic.ts`): prints a stdio entry for any other
   agent and installs the skills into `--skills-dir`.
+
+## The CLI's help and output
+
+`packages/cli/src/main.ts` defines the commands with effect/cli. `help.ts`
+keeps the built-in `--help`, `--version` and `--completions` flags, dropping
+`--wizard` and `--log-level`, and lays out help: a command's subcommands by
+group (SET UP and PROJECTS at the top level), its flags and examples. Every
+description there is a few words; the detail is in
+[Connect agents](connect-agents.md). `identify` and `mcp` are unlisted.
+
+A command's result goes through `printResult` (`output.ts`): JSON with the
+global `--json` flag, or when `detectHarness` (`identify.ts`) finds Claude
+Code, Codex or pi running the command, else the readable text `readable.ts`
+makes of the same result. `--no-json` forces text. The decision never looks
+at whether stdout is a terminal. `identify` prints JSON always. Setup's
+readable report takes a short `summary` and a failure's `fix` from each
+adapter's step results, and an adapter's `next` for what to do afterwards.
+
+`rotta status` (`status.ts`) runs read-only checks: the server, with one
+`projects` call and `GET /_/me`; the stored sign-in, sent only while it
+hasn't expired, never renewed; the directory's project; the relay record;
+and each adapter's `installedVersion`. `inspect` returns the report with what
+the checks read. `rotta doctor` (`doctor.ts`) runs `inspect`, adds its own
+checks, and pairs each problem it can fix with an Effect that reruns one of
+setup's steps or makes `credentials.json` mode 600. It applies them with
+`--fix`, asks before each at a terminal, and checks again afterwards.
 
 ## Deploying and running locally
 

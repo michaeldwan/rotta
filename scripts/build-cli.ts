@@ -38,12 +38,12 @@
 // built to load neither.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import cli from "../packages/cli/package.json" with { type: "json" };
-import { readSkills, skillsPath } from "../packages/cli/src/skills.ts";
+import { type Skill, skillsPath } from "../packages/cli/src/skills.ts";
 import { binaryName, hostPlatform, type Platform, platforms } from "./platforms.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -64,6 +64,17 @@ const replaceModule = (path: string, contents: string): Change => ({
   contents: () => contents,
 });
 
+/**
+ * The checkout's skills, as src/skills.ts's `readSkills` reads them: each
+ * subdirectory's SKILL.md, by name.
+ */
+const readSkills = (dir: string): ReadonlyArray<Skill> =>
+  readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => ({ name, content: readFileSync(join(dir, name, "SKILL.md"), "utf8") }));
+
 const changes = (): ReadonlyArray<Change> => [
   replaceModule(
     join(source, "packed.ts"),
@@ -71,7 +82,7 @@ const changes = (): ReadonlyArray<Change> => [
   ),
   replaceModule(
     join(source, "bundledSkills.ts"),
-    `export const bundledSkills = () => ${JSON.stringify(readSkills(join(root, ...skillsPath)))};\n`,
+    `import { Effect } from "effect";\nexport const bundledSkills = Effect.succeed(${JSON.stringify(readSkills(join(root, ...skillsPath)))});\n`,
   ),
   replaceModule(
     join(source, "platform.ts"),

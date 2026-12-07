@@ -40,12 +40,11 @@ import {
   snapshotState,
 } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
-import { Data, Effect } from "effect";
+import { Data, Effect, FileSystem, Option, Path } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
 import * as Backup from "./backup.ts";
 import { describeCause } from "./describeCause.ts";
+import { exists } from "./exists.ts";
 import {
   layerEmptyDatabase,
   layerProjectDatabase,
@@ -144,17 +143,12 @@ const connect = (server: string, standIns: TransferStandIns) =>
     const origin = url.origin;
     const headers = loopback
       ? {}
-      : yield* Effect.tryPromise({
-          try: async (interrupted) => {
-            const { credentials } = await import("./signIn.ts");
-            const signal =
-              signIn.signal === undefined
-                ? interrupted
-                : AbortSignal.any([interrupted, signIn.signal]);
-            return credentials(origin, { ...signIn, signal });
-          },
-          catch: (cause) => refuse(`sign in to ${origin}: ${describeCause(cause)}`, cause),
-        });
+      : yield* Effect.promise(() => import("./signIn.ts")).pipe(
+          Effect.flatMap(({ credentials }) => credentials(origin, signIn)),
+          Effect.mapError((cause) =>
+            refuse(`sign in to ${origin}: ${describeCause(cause)}`, cause),
+          ),
+        );
     return {
       origin,
       headers,
@@ -338,19 +332,20 @@ interface Sent {
  * file format versions, bytes 18 and 19, are 2 then, and 1 in rollback-journal
  * mode.
  */
-const inWalMode = (file: string) => {
-  const header = Buffer.alloc(20);
-  const descriptor = openSync(file, "r");
-  try {
-    if (readSync(descriptor, header, 0, 20, 0) < 20) return false;
-  } finally {
-    closeSync(descriptor);
-  }
-  return (
-    header.toString("latin1", 0, 16) === "SQLite format 3\0" &&
-    (header[18] === 2 || header[19] === 2)
+const inWalMode = (file: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const opened = yield* fs.open(file, { flag: "r" });
+      const read = yield* opened.readAlloc(20, { position: 0n });
+      if (Option.isNone(read) || read.value.length < 20) return false;
+      const header = read.value;
+      return (
+        String.fromCharCode(...header.subarray(0, 16)) === "SQLite format 3\0" &&
+        (header[18] === 2 || header[19] === 2)
+      );
+    }),
   );
-};
 
 /**
  * The snapshot file `push` is to send, read. Refuses a database in WAL mode
@@ -363,12 +358,11 @@ const inWalMode = (file: string) => {
  */
 const snapshotFile = (path: string) =>
   Effect.gen(function* () {
-    const file = resolve(path);
-    if (!existsSync(file)) return yield* refuse(`no snapshot at ${file}`);
-    const live = yield* Effect.try({
-      try: () => inWalMode(file),
-      catch: (cause) => refuse(`read ${file}: ${describeCause(cause)}`, cause),
-    });
+    const file = (yield* Path.Path).resolve(path);
+    if (!(yield* exists(file))) return yield* refuse(`no snapshot at ${file}`);
+    const live = yield* inWalMode(file).pipe(
+      Effect.mapError((cause) => refuse(`read ${file}: ${describeCause(cause)}`, cause)),
+    );
     if (live) {
       return yield* refuse(
         `${file} is a live database, not a backup: push the project by its name, or a backup of it`,
@@ -381,7 +375,7 @@ const snapshotFile = (path: string) =>
 const localProject = (dir: string, name: string) =>
   Effect.gen(function* () {
     const project = yield* resolveProjectName(dir, name);
-    if (!existsSync(paths(dir).database(project))) {
+    if (!(yield* exists((yield* paths(dir)).database(project)))) {
       return yield* refuse(`no project ${project} in ${dir}`);
     }
     return project;
@@ -394,6 +388,10 @@ const freshBackup = (dir: string, project: string) =>
     return { file, snapshot: yield* readProjectFile(file) } satisfies Sent;
   });
 
+/** Removes `file` if it's there. A file that can't be removed is left. */
+const removeFile = (file: string) =>
+  FileSystem.FileSystem.use((fs) => Effect.ignore(fs.remove(file, { force: true })));
+
 /**
  * Runs a save, which calls `wrote` with the file it has written, and removes
  * that file again when the save then fails or is interrupted: no replace
@@ -405,13 +403,7 @@ const removingUnlessSaved = <A, E, R>(
   let written: string | undefined;
   return save((path) => {
     written = path;
-  }).pipe(
-    Effect.onError(() =>
-      Effect.sync(() => {
-        if (written !== undefined) rmSync(written, { force: true });
-      }),
-    ),
-  );
+  }).pipe(Effect.onError(() => (written === undefined ? Effect.void : removeFile(written))));
 };
 
 /**
@@ -427,7 +419,7 @@ const removingUnlessSaved = <A, E, R>(
 const saveHosted = (dir: string, hosted: Hosted, exported: Exported, now: number) =>
   removingUnlessSaved((wrote) =>
     Effect.gen(function* () {
-      const folder = paths(dir).hostedBackups(exported.project);
+      const folder = (yield* paths(dir)).hostedBackups(exported.project);
       // The rows are loaded into a database in memory, which leaves no scratch
       // file to remove, and written from there as a backup is.
       const { path } = yield* Effect.gen(function* () {
@@ -507,22 +499,24 @@ export const settlingSave = <A, E, R>(
   whose: "hosted" | "local",
   replace: Effect.Effect<A, Unreplaced<E>, R>,
   interrupted: () => Left,
-): Effect.Effect<A, E | TransferError, R> => {
-  const discard = () => {
-    if (saved !== undefined) rmSync(saved, { force: true });
-  };
+): Effect.Effect<A, E | TransferError, R | FileSystem.FileSystem> => {
+  const discard = saved === undefined ? Effect.void : removeFile(saved);
   return replace.pipe(
-    Effect.catch(({ left, error }): Effect.Effect<never, E | TransferError> => {
-      if (left === "unchanged") discard();
-      if (left === "unchanged" || saved === undefined) return Effect.fail(error);
-      const said = error instanceof TransferError ? error.message : describeCause(error);
-      return Effect.fail(refuse(`${said}. ${keptIn(whose, saved)}`, error));
-    }),
+    Effect.catch(
+      ({ left, error }): Effect.Effect<never, E | TransferError, FileSystem.FileSystem> => {
+        if (left === "unchanged") return Effect.andThen(discard, Effect.fail(error));
+        if (saved === undefined) return Effect.fail(error);
+        const said = error instanceof TransferError ? error.message : describeCause(error);
+        return Effect.fail(refuse(`${said}. ${keptIn(whose, saved)}`, error));
+      },
+    ),
     Effect.onInterrupt(() =>
-      Effect.sync(() => {
-        if (saved === undefined) return;
-        if (interrupted() === "unchanged") discard();
-        else process.stderr.write(`rotta: interrupted. ${keptIn(whose, saved)}\n`);
+      Effect.suspend(() => {
+        if (saved === undefined) return Effect.void;
+        if (interrupted() === "unchanged") return discard;
+        return Effect.sync(() =>
+          process.stderr.write(`rotta: interrupted. ${keptIn(whose, saved)}\n`),
+        );
       }),
     ),
   );
@@ -687,8 +681,9 @@ export interface PullResult {
 export const saveProject = (dir: string, project: string, now: number) =>
   removingUnlessSaved((wrote) =>
     Effect.gen(function* () {
-      const database = paths(dir).database(project);
-      const backups = paths(dir).backups(project);
+      const store = yield* paths(dir);
+      const database = store.database(project);
+      const backups = store.backups(project);
       yield* Effect.provide(Effect.void, layerProjectDatabase(database, backups));
       const backup = yield* Backup.create(database, backups, "prepull", now);
       wrote(backup.path);
@@ -772,10 +767,10 @@ export const pullProject = (options: PullOptions) =>
     // Through the directory, opened even when the store has none yet, since
     // opening registers the databases there: one in another case is this project's.
     const name = options.as ?? exported.project;
-    yield* Effect.try({
-      try: () => mkdirSync(dir, { recursive: true }),
-      catch: (cause) => refuse(`create ${dir}: ${String(cause)}`, cause),
-    });
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs
+      .makeDirectory(dir, { recursive: true })
+      .pipe(Effect.mapError((cause) => refuse(`create ${dir}: ${describeCause(cause)}`, cause)));
     const project = yield* Effect.scoped(
       Effect.flatMap(openDirectory(dir), (directory) =>
         directory(Effect.map(Directory.resolveProject(name), (found) => found ?? name)),
@@ -783,7 +778,7 @@ export const pullProject = (options: PullOptions) =>
     );
     const named = `project ${project} in ${dir}`;
     const saved =
-      options.replace && existsSync(paths(dir).database(project))
+      options.replace && (yield* exists((yield* paths(dir)).database(project)))
         ? yield* saveProject(dir, project, Date.now())
         : undefined;
     // Until the database is open and the load starts, nothing has changed;

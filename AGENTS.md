@@ -63,6 +63,15 @@ The dashboard's Stories, Scenes and Plays run in Node with no DOM under
 `mise run web-test`. The Durable Object and Worker suites run in workerd
 through `@cloudflare/vitest-plugin`.
 
+Write `packages/cli` code in Effect. Files, paths and processes go through
+the services `src/platform.ts` provides, Node's under Node and Bun's in the
+binary, never `node:fs`, `node:path` or `node:child_process` directly. Three
+exceptions:
+
+- Call the MCP SDK's OAuth client helpers through `Effect.tryPromise`.
+- Run `os.hostname()` and `os.userInfo()` in `Effect.sync`.
+- Pure helpers and constants that do no I/O stay plain functions.
+
 ## Stores and safety
 
 **Spec from live, behavior verified against a dev or scratch store.** This
@@ -247,7 +256,10 @@ loads the rotta extension from the scratch home and reaches the dev server.
   beside it (`src/credentials.ts`). `rotta mcp` (`src/relay.ts`) is the
   stdio relay every harness runs, and `rotta setup` (`src/setup.ts`)
   connects a machine's harnesses through one adapter each in
-  `src/harnesses/`. Tests of these run in a scratch home (`test/home.ts`).
+  `src/harnesses/`. `rotta status` (`src/status.ts`) reads what a directory
+  is connected to and changes nothing; `rotta doctor` (`src/doctor.ts`) runs
+  those checks and more, and fixes problems by rerunning setup's steps.
+  Tests of these run in a scratch home (`test/home.ts`).
   `scripts/build-cli.ts` (`mise run cli-build`) compiles it with Bun into
   one binary per platform, with the package's version (`src/packed.ts`) and
   the bundled skills (`src/bundledSkills.ts`) built in. It publishes as

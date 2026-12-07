@@ -1,6 +1,9 @@
 // How a checkout describes itself, for src/version.ts and the version the
 // Worker reports (packages/worker/scripts/primeModule.ts).
-import { execFileSync } from "node:child_process";
+import { Clock, Data, Effect } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
+import { describeCause } from "./describeCause.ts";
+import { runProgram } from "./runProgram.ts";
 
 /**
  * A release tag, `vYYYY.M.N` with an optional `-suffix` npm accepts as a
@@ -20,6 +23,24 @@ export interface BuildVersion {
   readonly time: string;
 }
 
+/** A release build that can't be described: its commit has more than one release tag, or git failed. */
+export class BuildVersionError extends Data.TaggedError("BuildVersionError")<{
+  readonly message: string;
+}> {}
+
+/** `git <args>` in `root`: its stdout, failing when git can't run or exits non-zero. */
+const git = (root: string, ...args: ReadonlyArray<string>) =>
+  runProgram("git", args, { cwd: root }).pipe(
+    Effect.mapError((cause) => new BuildVersionError({ message: describeCause(cause) })),
+    Effect.flatMap(({ exitCode, stdout }) =>
+      exitCode === 0
+        ? Effect.succeed(stdout)
+        : Effect.fail(
+            new BuildVersionError({ message: `git ${args.join(" ")} exited with ${exitCode}` }),
+          ),
+    ),
+  );
+
 /**
  * Describes a build of the checkout `root` made now. With `release`, a clean
  * tree on the exact commit of a release tag takes that tag's version; it
@@ -29,28 +50,28 @@ export interface BuildVersion {
 export const describeBuild = (
   root: string,
   options: { readonly release: boolean },
-): BuildVersion => {
-  const time = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-  const git = (...args: ReadonlyArray<string>) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  let sha: string;
-  let dirty: boolean;
-  try {
-    sha = git("rev-parse", "--short", "HEAD").trim();
-    dirty = git("status", "--porcelain").trim() !== "";
-  } catch {
-    return { release: undefined, commit: "unknown", time };
-  }
-  const commit = dirty ? `${sha}-dirty` : sha;
-  if (!options.release || dirty) return { release: undefined, commit, time };
-  const releases = git("tag", "--points-at", "HEAD")
-    .split("\n")
-    .flatMap((tag) => releaseTag.exec(tag.trim())?.[1] ?? []);
-  if (releases.length > 1) {
-    throw new Error(`commit ${sha} has more than one release tag: ${releases.join(", ")}`);
-  }
-  return { release: releases[0], commit, time };
-};
+): Effect.Effect<BuildVersion, BuildVersionError, ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.gen(function* () {
+    const time = new Date(yield* Clock.currentTimeMillis).toISOString().replace(/\.\d+Z$/, "Z");
+    const state = yield* Effect.option(
+      Effect.all([git(root, "rev-parse", "--short", "HEAD"), git(root, "status", "--porcelain")]),
+    );
+    if (state._tag === "None") return { release: undefined, commit: "unknown", time };
+    const [head, status] = state.value;
+    const sha = head.trim();
+    const dirty = status.trim() !== "";
+    const commit = dirty ? `${sha}-dirty` : sha;
+    if (!options.release || dirty) return { release: undefined, commit, time };
+    const releases = (yield* git(root, "tag", "--points-at", "HEAD"))
+      .split("\n")
+      .flatMap((tag) => releaseTag.exec(tag.trim())?.[1] ?? []);
+    if (releases.length > 1) {
+      return yield* new BuildVersionError({
+        message: `commit ${sha} has more than one release tag: ${releases.join(", ")}`,
+      });
+    }
+    return { release: releases[0], commit, time };
+  });
 
 /** The version `rotta --version` prints after `rotta `: the release's, or `dev <commit> <time>`. */
 export const formatVersion = (build: BuildVersion): string =>

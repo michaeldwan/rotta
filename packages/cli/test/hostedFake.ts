@@ -16,9 +16,8 @@ import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { existsSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
-import { paths } from "../src/StoreDirectory.ts";
 import { onCleanup } from "./processes.ts";
-import { emptyStore, type Migrations, onProject } from "./stores.ts";
+import { emptyStore, type Migrations, onProject, storePaths } from "./stores.ts";
 
 interface ExportReply {
   project: string;
@@ -58,7 +57,7 @@ const read = async (request: IncomingMessage) => {
 /** Starts the stand-in, at this build's migrations unless `migrations` gives others. */
 export const startHostedFake = async (migrations?: Migrations): Promise<HostedFake> => {
   const dir = await emptyStore();
-  const database = (project: string) => paths(dir).database(project);
+  const database = (project: string) => storePaths(dir).database(project);
   const has = (project: string) => existsSync(database(project));
   const run = <A, E>(project: string, effect: Effect.Effect<A, E, SqlClient | IdCounter>) =>
     onProject(dir, project, effect, migrations);

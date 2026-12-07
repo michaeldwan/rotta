@@ -110,10 +110,7 @@ Setup:
    your Access policy allows.
 3. Copies the binary it runs from to the
    [path agents run it from](#where-agents-run-it-from), unless it's already
-   running from there or the copy there is the same, and records that path as
-   `relay` in the config file and in a `relay` file beside it. Run from a
-   rotta checkout, it records Node and the checkout's script instead
-   ([The relay record](#the-relay-record)).
+   running from there or the copy there is the same.
 4. Sets up each agent it finds on your `PATH`:
    - **Claude Code:** installs the `rotta@rotta` plugin from the `rotta`
      marketplace on GitHub (`michaeldwan/rotta`). The plugin's MCP server
@@ -124,13 +121,72 @@ Setup:
    - **pi:** installs the extension with
      `pi install npm:@michaeldwan/pi-rotta`. It registers the relay and adds
      the `/rotta-*` commands and skills.
+5. Checks that each agent's rotta integration is on the CLI's version
+   ([Integration versions](#integration-versions)).
+6. Records the copied binary's path as `relay` in the config file and in a
+   `relay` file beside it, unless an integration's version differs. Run from
+   a rotta checkout, it records Node and the checkout's script instead
+   ([The relay record](#the-relay-record)).
 
-It prints a JSON report: the config file, the URL, the sign-in, the recorded
-relay command and the binary it copied, and for each agent whether it was
-found and what each step did
-(`changed`, `unchanged`, `manual`, `skipped` or `failed`, with a detail). It
-exits 1 when the sign-in or a step failed, or when an agent you named isn't
-installed.
+It prints a short report: the server and sign-in, a line for each agent
+saying what setup did, and what to do next. A failed step shows what went
+wrong, and the fix when it's known, in place of the ✓:
+
+```text
+Connected to https://rotta.example.com, signed in just now
+
+✓ Claude Code  installed rotta@rotta
+✓ Codex        registered the relay, installed rotta@rotta
+– pi           not installed
+
+Next: restart Claude Code and start a new Codex thread. Then, in a repo, run /rotta:plan in Claude Code or $rotta:plan in Codex.
+```
+
+With `--json` it prints the report as JSON ([Text or JSON](#text-or-json)):
+
+- `config`: the config file.
+- `url`: the server URL, whether setup `changed` the config file's, and a
+  `note` when the URL comes from `ROTTA_MCP_URL`.
+- `sign_in`: its `status`, `not_needed`, `signed_in`, `new` or `failed`,
+  with a failure's `reason` and `fix`.
+- `relay`: the `command` and `args` setup records, whether they or the
+  copied binary `changed`, and `copied_from`, the binary it copied. With
+  `not_recorded`, setup kept the record it found instead, and says why:
+  `command` and `args` are then the ones it would have recorded, and
+  config.json still holds the record that agents run.
+- `source`: where the integrations came from, `published` or a `checkout`.
+- `harnesses`: for each agent, whether it was found (`detected`), what each
+  of its `steps` did, and its integration's installed and `expected`
+  `version`. A step has a `status` (`changed`, `unchanged`, `manual`,
+  `skipped` or `failed`), a `detail`, a short `summary`, and for a failure
+  the `fix` when it's known.
+- `ok`: whether the sign-in and every step worked.
+
+It exits 1 when the sign-in or a step failed, or when an agent you named
+isn't installed.
+
+### Integration versions
+
+Each integration reads the relay record, and one from another release may
+not read the record this CLI writes. So after setting up the agents, setup
+reads the version of each one's integration: the `rotta@rotta` plugin that
+`claude plugin list` and `codex plugin list` report, and the
+`@michaeldwan/pi-rotta` that pi loads. When one differs from the CLI's
+release, setup leaves the record it found as it was and says so in the
+report's `relay.not_recorded`. That agent's `version` step fails with both
+versions and the fix, and setup exits 1. Fix it, then run `rotta setup`
+again.
+
+pi installs its packages with npm or the `npmCommand` in its settings, in
+`~/.pi/agent/npm`. pnpm holds back a version published less than a day ago,
+and `pi update` succeeds without moving past it. To take the release now, run
+`pnpm update @michaeldwan/pi-rotta --config.minimum-release-age=0` in
+`~/.pi/agent/npm`, or run `rotta setup` again a day after the release.
+
+With no record yet, setup writes one, since no integration reads an older
+one. A CLI that isn't a release build, run from a checkout's source, and
+setup with `--from`, which loads the checkout's integrations, report the
+installed versions without comparing them.
 
 Then start a new session: restart Claude Code, start a new Codex thread, or
 start a new pi session or run `/reload`.
@@ -161,6 +217,23 @@ rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<
   instead. The config file, your sign-in and the copied binary stay.
 - **`--skills-dir <dir>`:** for `generic`, where to install the skills.
 
+## Text or JSON
+
+Every command prints readable text for a person. It prints JSON instead
+with `--json`, or when Claude Code, Codex or pi runs it. The CLI looks for
+one of them among its parent processes, as
+[`rotta identify`](#see-what-a-session-uses) does. When it finds none
+there, as in Codex's sandbox, which can't read the process table, it goes by
+the agent whose session variables are set, if only one's are. `--no-json`
+prints text even under an agent.
+Whether the output goes to a terminal doesn't matter, since an agent may run
+commands in one. Scripts and agent procedures that read a command's output
+pass `--json`. `rotta identify` always prints JSON.
+
+`rotta --help` lists the commands people run. `rotta identify` and
+`rotta mcp`, which agents and harnesses run, are left out of it but work
+the same, with help of their own (`rotta identify --help`).
+
 ## Sign in
 
 Setup signs you in to the server it saves. To sign in again, or to another
@@ -177,6 +250,11 @@ by you, with a refresh token the relay uses to keep it current. One sign-in
 serves every session in every agent.
 
 `rotta logout [<url>]` forgets a server's stored sign-in.
+
+With `--json`, `rotta login` prints one line: `server`, `signed_in`, and
+either the `file` it saved the sign-in in, `expires_at` and `refreshable`,
+or the `reason` no sign-in was needed. `rotta logout` prints `server` and
+`removed`, whether there was a sign-in to forget.
 
 ## Choose a project
 
@@ -288,9 +366,9 @@ rotta config unset hook <after_task|after_run> [--harness <name> | --path <dir>]
 `--path` puts the value in that directory's `paths` rule. A `url` or hook
 without `--path` is the file's top-level one. A URL with no path gets `/mcp`,
 as with setup. A project is always set for a
-directory, the current one without `--path`. Each command prints one JSON
-line: `file`, `at` (where in the file, such as `paths["~/src/acme"].project`),
-`value` and `changed`.
+directory, the current one without `--path`. Each command says what it
+changed. With `--json`, it prints one line: `file`, `at` (where in the file,
+such as `paths["~/src/acme"].project`), `value` and `changed`.
 
 ### Hooks
 
@@ -373,16 +451,79 @@ current one) uses:
 A value it couldn't find has `missing`, what's missing, and `fix`, a command
 that supplies it. It reads only the config file, git, the environment and the
 process table, never the network, so it doesn't check the server or your
-sign-in. Agents run it too: when a session's directory has no project, the
+sign-in; [`rotta status`](#check-the-connection) does. Agents run it too: when a session's directory has no project, the
 server's instructions tell the agent to pass the project you name, or the
 `project.value` that `rotta identify` prints.
 
 ## Check the connection
 
-Start a new session in a repo and ask the agent to call the rotta `prime`
+```sh
+rotta status [<directory>]
+```
+
+`rotta status` shows, on one screen, what a directory (default: the current
+one) is connected to:
+
+- the CLI's version;
+- the server URL, whether the server answers, and its version;
+- whether you're signed in, who the server takes you to be, and when the
+  access token expires;
+- the directory's project, and whether the server has it, by name or alias;
+- the relay command setup recorded;
+- each agent's rotta integration: whether it's installed and turned on, and
+  whether its version matches the CLI's release. A dev build of the CLI
+  doesn't compare them. An agent whose CLI doesn't answer within 30 seconds
+  is reported as unknown.
+
+A problem has its fix under it. Status asks the server two quick questions,
+the `projects` tool and `/_/me`, and changes nothing: it doesn't renew an
+expired sign-in, since a renewal has to be saved to `credentials.json`. The
+relay renews it on its next call. With `--json` it prints each check as
+`{status, detail, fix?}` with its own fields, where `status` is `ok`,
+`problem`, `unknown` (couldn't be checked) or `none` (an agent that isn't
+installed), and `ok` is false when any check found a problem.
+
+To check from inside an agent, start a new session in a repo and ask the agent to call the rotta `prime`
 tool with the `reference` topic, then to `list` the project's things. `prime`
 answers whenever the server is reachable and you're signed in. `list` also
 needs a project the server has.
+
+## Fix problems
+
+```sh
+rotta doctor [<directory>] [--fix]
+```
+
+`rotta doctor` runs every check `rotta status` runs, and these:
+
+- the server and the CLI are on the same release. A dev build on either
+  side is shown but not compared;
+- the config file is valid;
+- `credentials.json` is readable only by you;
+- the relay command setup recorded still exists and prints rotta's version,
+  and the `relay` file holds the same command as `config.json`;
+- no `.mcp.json` in the directory, or a directory above it, registers a
+  `rotta` server other than the relay, or runs the relay with a
+  `ROTTA_MCP_URL` that names another server;
+- Codex's registered rotta server runs the recorded relay.
+
+Each problem says what's wrong and how to fix it. Doctor fixes some of them
+itself, by running one step of `rotta setup` again: it copies the CLI into
+place and records it as the relay, rewrites the `relay` file, registers the
+relay with Codex, installs, turns on or updates an agent's integration
+that's missing, turned off or behind the CLI, or makes `credentials.json`
+private. It leaves the relay record of an earlier rotta to `rotta setup`,
+which replaces it once every integration is on this release. It changes nothing
+else. You fix the rest by hand, such as signing in with `rotta login`, or
+removing a `rotta` server from a repository's `.mcp.json`, which belongs to
+the repository.
+
+At a terminal, doctor asks before each fix. `--fix` makes every fix it can
+without asking. Under an agent, or with `--json`, it only reports, unless
+you pass `--fix`. After fixing, it checks everything again and reports
+where things stand. It exits 1 while a problem is left. With `--json` it
+prints each check as `{name, title, group, status, detail, fix?, repair?}`,
+where `repair` says what `--fix` does, and the fixes it tried as `fixes`.
 
 ## When a call fails
 
@@ -509,8 +650,9 @@ the agent loads skills from:
 rotta setup generic --skills-dir ~/.my-agent/skills
 ```
 
-The entry is the `generic` harness's `steps.register.entry` in the report: a
-stdio server named `rotta` that runs the [recorded command](#the-relay-record)
+Setup prints the entry to add, which is the `generic` harness's
+`steps.register.entry` in the `--json` report. It's a stdio server named
+`rotta` that runs the [recorded command](#the-relay-record)
 and arguments, then `mcp --harness generic`, such as
 `/Users/alice/.local/share/rotta/bin/rotta mcp --harness generic`. It has
 `XDG_CONFIG_HOME` in its environment when that's set. The agent has to start

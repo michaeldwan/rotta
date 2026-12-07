@@ -1,12 +1,10 @@
 import { ConfigFile, Directory, projectNameError } from "@rotta/core";
 import { StoreError } from "@rotta/server";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import type { PlatformError } from "effect/PlatformError";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { join, resolve } from "node:path";
 import {
   layerDirectoryDatabase,
   layerEmptyDatabase,
@@ -14,6 +12,7 @@ import {
 } from "./ProjectDatabase.ts";
 import { describeCause } from "./describeCause.ts";
 import { developmentStore, environment, type Environment } from "./environment.ts";
+import { exists } from "./exists.ts";
 
 /**
  * A store directory:
@@ -34,17 +33,31 @@ import { developmentStore, environment, type Environment } from "./environment.t
  * exactly. No project's file name has an `@`, so the directory's backups and
  * the saved hosted rows are never taken for a project's.
  */
-export const paths = (dir: string) => ({
-  dir,
-  config: join(dir, "config.json"),
-  directory: join(dir, "directory.db"),
-  directoryBackups: join(dir, "backups", "@directory"),
-  projects: join(dir, "projects"),
-  database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
-  backupsRoot: join(dir, "backups"),
-  backups: (project: string) => join(dir, "backups", projectFileName(project)),
-  hostedBackups: (project: string) => join(dir, "backups", "@hosted", projectFileName(project)),
-});
+export const paths = (dir: string): Effect.Effect<StorePaths, never, Path.Path> =>
+  Path.Path.useSync(({ join }) => ({
+    dir,
+    config: join(dir, "config.json"),
+    directory: join(dir, "directory.db"),
+    directoryBackups: join(dir, "backups", "@directory"),
+    projects: join(dir, "projects"),
+    database: (project: string) => join(dir, "projects", `${projectFileName(project)}.db`),
+    backupsRoot: join(dir, "backups"),
+    backups: (project: string) => join(dir, "backups", projectFileName(project)),
+    hostedBackups: (project: string) => join(dir, "backups", "@hosted", projectFileName(project)),
+  }));
+
+/** Where a store directory's files are, as `paths` gives them. */
+export interface StorePaths {
+  readonly dir: string;
+  readonly config: string;
+  readonly directory: string;
+  readonly directoryBackups: string;
+  readonly projects: string;
+  readonly database: (project: string) => string;
+  readonly backupsRoot: string;
+  readonly backups: (project: string) => string;
+  readonly hostedBackups: (project: string) => string;
+}
 
 /**
  * The name a project's database (with `.db`) and backup directory take in the
@@ -73,11 +86,11 @@ export const projectFromFileName = (name: string): string | undefined => {
 export const resolveDirectory = (
   flag: string | undefined,
   env: Environment = environment,
-): Effect.Effect<string, StoreError> => {
-  if (flag !== undefined) return Effect.succeed(resolve(flag));
+): Effect.Effect<string, StoreError, Path.Path> => {
+  if (flag !== undefined) return Path.Path.useSync((path) => path.resolve(flag));
   switch (env) {
     case "development":
-      return Effect.succeed(developmentStore);
+      return developmentStore;
     case "test":
       return Effect.fail(
         new StoreError({
@@ -95,35 +108,38 @@ export const resolveDirectory = (
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(ConfigFile));
 
+/** `undefined` when `error` says the file or directory it was about isn't there, else `error`. */
+const notFound = (error: PlatformError) =>
+  error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error);
+
 /** Reads `config.json`; a missing file is an empty config. */
-export const readConfig = (dir: string): Effect.Effect<ConfigFile, StoreError> =>
-  Effect.tryPromise({
-    try: () => readFile(paths(dir).config, "utf8"),
-    catch: (cause) => cause,
-  }).pipe(
-    Effect.catch((cause) =>
-      (cause as NodeJS.ErrnoException).code === "ENOENT"
-        ? Effect.succeed("{}")
-        : Effect.fail(
-            new StoreError({ message: `read ${paths(dir).config}: ${String(cause)}`, cause }),
-          ),
-    ),
-    Effect.flatMap((text) =>
-      decodeConfig(text).pipe(
-        Effect.mapError(
-          (cause) =>
-            new StoreError({ message: `parse ${paths(dir).config}: ${cause.message}`, cause }),
-        ),
+export const readConfig = (
+  dir: string,
+): Effect.Effect<ConfigFile, StoreError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { config } = yield* paths(dir);
+    const text = yield* fs.readFileString(config).pipe(
+      Effect.catch(notFound),
+      Effect.mapError(
+        (cause) => new StoreError({ message: `read ${config}: ${describeCause(cause)}`, cause }),
       ),
-    ),
-  );
+    );
+    return yield* decodeConfig(text ?? "{}").pipe(
+      Effect.mapError(
+        (cause) => new StoreError({ message: `parse ${config}: ${cause.message}`, cause }),
+      ),
+    );
+  });
 
 /**
  * The store's owner, the user every write to it is recorded as:
  * `config.json`'s `owner`, or else `$USER`.
  */
-export const resolveOwner = (config: ConfigFile): string =>
-  config.owner ?? process.env["USER"] ?? userInfo().username;
+export const resolveOwner = (config: ConfigFile): Effect.Effect<string> => {
+  const owner = config.owner ?? process.env["USER"];
+  return owner === undefined ? Effect.sync(() => userInfo().username) : Effect.succeed(owner);
+};
 
 /**
  * The project databases in the store, by the project names their file names
@@ -131,23 +147,24 @@ export const resolveOwner = (config: ConfigFile): string =>
  * back to a usable project name. A store without `projects/` has none. On a
  * case-sensitive filesystem two can differ only in case.
  */
-export const listProjects = (dir: string): Effect.Effect<ReadonlyArray<string>, StoreError> =>
-  Effect.tryPromise({
-    try: () =>
-      readdir(paths(dir).projects).catch((error: NodeJS.ErrnoException) =>
-        error.code === "ENOENT" ? [] : Promise.reject(error),
+export const listProjects = (
+  dir: string,
+): Effect.Effect<ReadonlyArray<string>, StoreError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { projects } = yield* paths(dir);
+    const names = yield* fs.readDirectory(projects).pipe(
+      Effect.catch(notFound),
+      Effect.mapError(
+        (cause) => new StoreError({ message: `list ${projects}: ${describeCause(cause)}`, cause }),
       ),
-    catch: (cause) =>
-      new StoreError({ message: `list ${paths(dir).projects}: ${String(cause)}`, cause }),
-  }).pipe(
-    Effect.map((names) =>
-      names
-        .filter((name) => name.endsWith(".db"))
-        .map((name) => projectFromFileName(name.slice(0, -".db".length)))
-        .filter((project) => project !== undefined)
-        .toSorted(),
-    ),
-  );
+    );
+    return (names ?? [])
+      .filter((name) => name.endsWith(".db"))
+      .map((name) => projectFromFileName(name.slice(0, -".db".length)))
+      .filter((project) => project !== undefined)
+      .toSorted();
+  });
 
 /** Reports a problem that doesn't stop the store opening: by default, a line on stderr. */
 export type Warn = (message: string) => Effect.Effect<void>;
@@ -177,21 +194,22 @@ const warnOnStderr: Warn = (message) =>
 export const openDirectory = (dir: string, warn: Warn = warnOnStderr) =>
   Effect.gen(function* () {
     const config = yield* readConfig(dir);
+    const store = yield* paths(dir);
     const context = yield* Layer.build(
-      layerDirectoryDatabase(paths(dir).directory, paths(dir).directoryBackups),
+      layerDirectoryDatabase(store.directory, store.directoryBackups),
     );
     const run = <A, E>(operation: Effect.Effect<A, E, SqlClient>) =>
       Effect.provideContext(operation, context);
-    yield* run(Directory.registerUser(resolveOwner(config)));
+    yield* run(Directory.registerUser(yield* resolveOwner(config)));
     const { leftOut, refused } = yield* run(Directory.registerDatabases(yield* listProjects(dir)));
     for (const { database, error } of refused) {
       yield* warn(
-        `${paths(dir).database(database)} isn't registered in ${paths(dir).directory}: ${error.message}`,
+        `${store.database(database)} isn't registered in ${store.directory}: ${error.message}`,
       );
     }
     for (const { database, kept } of leftOut) {
       yield* warn(
-        `${paths(dir).database(database)} is left out: its name differs only in case from ${paths(dir).database(kept)}, project ${JSON.stringify(kept)}'s database`,
+        `${store.database(database)} is left out: its name differs only in case from ${store.database(kept)}, project ${JSON.stringify(kept)}'s database`,
       );
     }
     return run;
@@ -207,13 +225,15 @@ export const openDirectory = (dir: string, warn: Warn = warnOnStderr) =>
  * has registered no names.
  */
 export const resolveProjectName = (dir: string, name: string) =>
-  projectNameError(name) !== undefined || !existsSync(paths(dir).directory)
-    ? Effect.succeed(name)
-    : Effect.scoped(
-        Effect.flatMap(openDirectory(dir), (directory) =>
-          directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name)),
-        ),
-      );
+  Effect.gen(function* () {
+    if (projectNameError(name) !== undefined) return name;
+    if (!(yield* exists((yield* paths(dir)).directory))) return name;
+    return yield* Effect.scoped(
+      Effect.flatMap(openDirectory(dir), (directory) =>
+        directory(Effect.map(Directory.resolveProject(name), (project) => project ?? name)),
+      ),
+    );
+  });
 
 /**
  * Builds a new project's database and puts it at `database`, which must not
@@ -238,26 +258,29 @@ const createProjectDatabase = <A, E, R>(database: string, write: Effect.Effect<A
   const failure = (cause: unknown) =>
     new StoreError({ message: `create ${database}: ${describeCause(cause)}`, cause });
   return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
     const result = yield* Effect.gen(function* () {
       const result = yield* write;
       const sql = yield* SqlClient;
       yield* Effect.mapError(sql`VACUUM INTO ${temporary}`, failure);
       return result;
     }).pipe(Effect.provide(layerEmptyDatabase));
-    yield* Effect.try({
-      try: () => linkSync(temporary, database),
-      catch: (cause) =>
-        (cause as NodeJS.ErrnoException).code === "EEXIST"
+    yield* fs.link(temporary, database).pipe(
+      Effect.mapError((cause) =>
+        cause.reason._tag === "AlreadyExists"
           ? new StoreError({
               message: `${database} was created by another process while this ran, so nothing was written to it: run this again`,
               cause,
             })
           : failure(cause),
-    });
+      ),
+    );
     return result;
   }).pipe(
     // Nothing opens the temporary file, so it has no file beside it.
-    Effect.ensuring(Effect.sync(() => rmSync(temporary, { force: true }))),
+    Effect.ensuring(
+      FileSystem.FileSystem.use((fs) => Effect.ignore(fs.remove(temporary, { force: true }))),
+    ),
   );
 };
 
@@ -273,36 +296,49 @@ const createProjectDatabase = <A, E, R>(database: string, write: Effect.Effect<A
  * and `created` says this call made it. The project is registered first, so a name the directory refuses (an alias,
  * ignoring case) gets no database. If building the database then fails, the
  * registration this call added is removed again unless a database is at the
- * project's path by then.
+ * project's path by then. Only `write` and the build can be interrupted, so
+ * an interruption between the registration and the build leaves neither.
  */
 export const writeProject = <A, E, R>(dir: string, name: string, write: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    yield* Effect.try({
-      try: () => mkdirSync(paths(dir).projects, { recursive: true }),
-      catch: (cause) =>
-        new StoreError({ message: `create ${paths(dir).projects}: ${String(cause)}`, cause }),
-    });
+    const fs = yield* FileSystem.FileSystem;
+    const store = yield* paths(dir);
+    yield* fs
+      .makeDirectory(store.projects, { recursive: true })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new StoreError({ message: `create ${store.projects}: ${describeCause(cause)}`, cause }),
+        ),
+      );
     const onDirectory = <B, F>(operation: Effect.Effect<B, F, SqlClient>) =>
       Effect.scoped(Effect.flatMap(openDirectory(dir), (directory) => directory(operation)));
-    const { project, registered } = yield* onDirectory(Directory.registerProject(name)).pipe(
-      Effect.mapError(
-        (cause) =>
-          new StoreError({
-            message: `register ${name} in ${paths(dir).directory}: ${describeCause(cause)}`,
-            cause,
-          }),
-      ),
-    );
-    const database = paths(dir).database(project);
-    const created = !existsSync(database);
-    const result = created
-      ? yield* createProjectDatabase(database, write).pipe(
-          Effect.onError(() =>
-            registered && !existsSync(database)
-              ? onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore)
-              : Effect.void,
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { project, registered } = yield* onDirectory(Directory.registerProject(name)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new StoreError({
+                message: `register ${name} in ${store.directory}: ${describeCause(cause)}`,
+                cause,
+              }),
           ),
-        )
-      : yield* Effect.provide(write, layerProjectDatabase(database, paths(dir).backups(project)));
-    return { project, database, created, result };
+        );
+        const database = store.database(project);
+        const created = !(yield* exists(database));
+        const result = created
+          ? yield* restore(createProjectDatabase(database, write)).pipe(
+              Effect.onError(() =>
+                Effect.gen(function* () {
+                  if (!registered || (yield* exists(database))) return;
+                  yield* onDirectory(Directory.unregisterProject(project)).pipe(Effect.ignore);
+                }),
+              ),
+            )
+          : yield* restore(
+              Effect.provide(write, layerProjectDatabase(database, store.backups(project))),
+            );
+        return { project, database, created, result };
+      }),
+    );
   });

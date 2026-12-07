@@ -163,8 +163,9 @@ the Worker from `@michaeldwan/rotta-worker`, and connect your agents. Neither
 needs a clone of this repo.
 
 To deploy, you need [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io),
-git and a Cloudflare account. To connect, you need one of Claude Code, pi, or
-Codex on macOS or Linux. The `rotta` CLI that connects them doesn't need Node.
+git and a Cloudflare account. To connect, you need Claude Code, Codex, pi or
+another MCP client, on macOS or Linux. The `rotta` CLI that connects them
+doesn't need Node.
 
 <details>
 <summary><strong>Fastest path: paste this into your agent</strong></summary>
@@ -229,6 +230,14 @@ curl -fsSL https://raw.githubusercontent.com/michaeldwan/rotta/main/install.sh |
 rotta setup --url https://rotta.example.com
 ```
 
+If your shell then says `command not found: rotta`, `~/.local/bin` isn't on
+your `PATH` yet, as on a new Mac. Add it, then run setup again:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"
+```
+
 The CLI is a single binary. The install script downloads it from the latest
 GitHub release, checks its checksum, and links `~/.local/bin/rotta` to it. You
 can also install it with `npm install -g rotta`,
@@ -237,15 +246,90 @@ can also install it with `npm install -g rotta`,
 
 Setup saves the server's URL, signs you in through Cloudflare Access in your
 browser with an email your Access policy allows, and connects each of Claude
-Code, Codex and pi it finds on your `PATH`. Then every session, in any
+Code, Codex and pi it finds on your `PATH`. It prints a line for each agent
+saying what it did, and what to do next. Then every session, in any
 directory, reaches your server.
 
-Start your agent in a repo and run `/rotta:plan` (`$rotta:plan` in Codex,
-`/rotta-plan` in pi). A repo's project is named after its `origin` unless you
-pick another name, and the agent creates the project with `create_project`
-when you ask it to. See [Connect agents](docs/connect-agents.md) for each way
-to install the CLI, choosing projects, the config file, hooks, checking the
-connection, and updates.
+Each agent works in a project. In a repo, the project is named after its
+`origin` remote unless you pick another name. The agent creates a project
+with `create_project` when you ask it to.
+
+#### Claude Code
+
+Setup installs the `rotta@rotta` plugin from this repo's marketplace. The
+plugin starts rotta's MCP server and adds the `/rotta:*` commands.
+
+Restart Claude Code. `claude mcp list` should show `plugin:rotta:rotta` as
+connected; in a session, `/mcp` shows it too. Then start Claude Code in a repo
+and run `/rotta:plan`.
+
+#### Codex
+
+Setup registers rotta's MCP server with `codex mcp add rotta`, and installs
+the `rotta@rotta` plugin for the `$rotta:*` skills.
+
+Start a new Codex thread. `codex mcp list` should show a `rotta` server. Then
+start Codex in a repo and run `$rotta:plan`.
+
+#### pi
+
+Setup installs the `@michaeldwan/pi-rotta` extension with `pi install`. The
+extension starts rotta's MCP server and adds the `/rotta-*` commands.
+
+Start a new pi session, or run `/reload` in one. `pi list` should show
+`npm:@michaeldwan/pi-rotta`. The extension adds the server itself, so
+`pi mcp list` doesn't show it. Then start pi in a repo and run `/rotta-plan`.
+
+#### Any other MCP client
+
+A client with no rotta plugin, such as Claude Desktop or your own agent, can
+start rotta's MCP server over stdio. Name the directory it loads skills from:
+
+```sh
+rotta setup generic --skills-dir ~/.my-agent/skills
+```
+
+Setup installs the `rotta-plan`, `rotta-execute` and `rotta-triage` skills
+there, and prints the server entry to add to the client's MCP config, with
+your own path:
+
+```json
+{
+  "mcpServers": {
+    "rotta": {
+      "type": "stdio",
+      "command": "/Users/you/.local/share/rotta/bin/rotta",
+      "args": ["mcp", "--harness", "generic"],
+      "env": { "ROTTA_PROJECT": "acme/web" }
+    }
+  }
+}
+```
+
+The server takes its project from the directory the client starts it in, as
+it does in a repo. A client may start it somewhere else, so name the project:
+set `ROTTA_PROJECT` in the entry's `env`, as above, or have the agent pass a
+`project` argument on each call. A call that needs a project and has none is
+refused, with the fix.
+
+Restart the client, then use the `rotta-plan` skill, or the server's
+`planning` MCP prompt.
+
+#### Check and fix the connection
+
+```sh
+rotta status
+rotta doctor
+```
+
+`rotta status` shows what the current directory is connected to: the server
+and whether it answers, your sign-in, the project, and each agent's rotta
+integration. It changes nothing. `rotta doctor` runs more checks, says how to
+fix each problem, and offers to fix the ones it can. `rotta doctor --fix`
+fixes them without asking.
+
+See [Connect agents](docs/connect-agents.md) for each way to install the CLI,
+choosing projects, the config file, hooks, other MCP clients, and updates.
 
 ## Docs
 
@@ -253,7 +337,7 @@ connection, and updates.
 | ----------------------------------------- | ---------------------------------------- |
 | Understand plans, tasks, notes, and goals | [How it works](docs/how-it-works.md)     |
 | Deploy, configure, update, and back up    | [Cloudflare](docs/cloudflare.md)         |
-| Connect Claude Code, pi, or Codex         | [Connect agents](docs/connect-agents.md) |
+| Connect Claude Code, Codex, pi, or others | [Connect agents](docs/connect-agents.md) |
 | Find your way around the codebase         | [Architecture](docs/architecture.md)     |
 | Report a vulnerability                    | [Security](SECURITY.md)                  |
 

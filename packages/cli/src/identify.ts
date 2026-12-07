@@ -3,12 +3,13 @@
 // hooks apply. It reads only the config file (config.ts), git, the
 // environment and the process table, and never the network, so it works
 // offline and inside Codex's sandbox. `rotta identify` prints the result as
-// JSON; the relay calls `identify` in-process for each request.
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { hostname } from "node:os";
-import { resolve } from "node:path";
+// JSON; the relay calls `identify` in-process for each request. git and `ps`
+// run as child processes through the platform's ChildProcessSpawner, so a
+// relay waiting on them keeps answering other requests.
 import { projectNameError } from "@rotta/core/projectName";
+import { Effect, FileSystem, Path } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
+import { hostname } from "node:os";
 import {
   configFile,
   type Config,
@@ -20,9 +21,11 @@ import {
   type ResolvedHooks,
   resolveHooks,
   ruleFor,
+  shellPath,
   urlError,
   withMcpPath,
 } from "./config.ts";
+import { runProgram } from "./runProgram.ts";
 
 // ---------------------------------------------------------------------------
 // The result
@@ -114,11 +117,20 @@ export interface IdentifyOptions {
   /** The process to walk up from. Default: this process. */
   readonly pid?: number | undefined;
   /**
-   * The process table, or undefined when it can't be read. Default: `ps`.
-   * Codex's sandbox refuses `ps`.
+   * The process table, or undefined when it can't be read. Default: `ps`
+   * (`readProcessTable`). Codex's sandbox refuses `ps`.
    */
-  readonly processes?: (() => ReadonlyArray<ProcessEntry> | undefined) | undefined;
+  readonly processes?: Effect.Effect<ReadonlyArray<ProcessEntry> | undefined> | undefined;
 }
+
+/** What `identify` reads with: the config file, git and `ps`. */
+export type IdentifyServices =
+  | FileSystem.FileSystem
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner;
+
+/** How long git or `ps` may run before `identify` goes on without it. */
+const programTimeout = "5 seconds";
 
 // ---------------------------------------------------------------------------
 // URL, project and host
@@ -148,9 +160,10 @@ const resolveUrl = (
     }
     if (found.source === "config") return { missing: `\`url\` in ${file}: ${problem}`, fix };
     // The rule wins over the global `url`, so the fix is the rule's.
+    const rule = shellPath(found.path ?? "");
     return {
       missing: `\`paths[${JSON.stringify(found.path)}].url\` in ${file}: ${problem}`,
-      fix: `run \`rotta config set url <the server's MCP URL> --path ${found.path}\`, or \`rotta config unset url --path ${found.path}\` to use the global URL`,
+      fix: `run \`rotta config set url <the server's MCP URL> --path ${rule}\`, or \`rotta config unset url --path ${rule}\` to use the global URL`,
     };
   };
   const fromEnv = env["ROTTA_MCP_URL"];
@@ -162,20 +175,19 @@ const resolveUrl = (
   return { missing: "no server URL: ROTTA_MCP_URL is unset and the config file has none", fix };
 };
 
-/** The output of `git <args>` in `cwd`, trimmed, or empty when git fails. */
-const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv): string => {
-  try {
-    return execFileSync("git", args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    }).trim();
-  } catch {
-    return "";
-  }
-};
+/**
+ * The output of `git <args>` in `cwd`, trimmed, or empty when git fails,
+ * exits non-zero or takes longer than `programTimeout`.
+ */
+const git = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+): Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  runProgram("git", args, { cwd, env, timeout: programTimeout }).pipe(
+    Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout.trim() : "")),
+    Effect.orElseSucceed(() => ""),
+  );
 
 /**
  * The repository name in a remote URL: its last path segment without `.git`,
@@ -195,76 +207,78 @@ const resolveProject = (
   file: string,
   dir: string,
   configError: string | undefined,
-): Found<ProjectSource> | Missing => {
-  const forDirectory = `run \`rotta config set project <name> --path ${dir}\`, which adds a \`paths\` rule to ${file}`;
-  // The first source that names a project decides it: an unusable name there
-  // is no project, not a reason to try the next source.
-  const check = (
-    found: Found<ProjectSource>,
-    where: string,
-    fix: string,
-  ): Found<ProjectSource> | Missing => {
-    const problem = projectNameError(found.value);
-    return problem ? { missing: `${where}: ${problem}`, fix } : found;
-  };
-  const fromEnv = env["ROTTA_PROJECT"];
-  if (fromEnv) {
-    return check(
-      { value: fromEnv, source: "ROTTA_PROJECT" },
-      "ROTTA_PROJECT",
-      "set ROTTA_PROJECT to a usable name, or unset it",
-    );
-  }
-  if (configError !== undefined) return invalidConfig(file, configError);
-  const rule = ruleFor(rules, "project");
-  if (rule) {
-    return check(
-      { value: rule.value, source: "paths", file, path: rule.path },
-      `\`paths[${JSON.stringify(rule.path)}].project\` in ${file}`,
-      `run \`rotta config set project <name> --path ${rule.path}\` with a usable name`,
-    );
-  }
-  const inRepository = git(dir, ["rev-parse", "--is-inside-work-tree"], env) === "true";
-  if (!inRepository) {
+): Effect.Effect<Found<ProjectSource> | Missing, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.gen(function* () {
+    const forDirectory = `run \`rotta config set project <name> --path ${shellPath(dir)}\`, which adds a \`paths\` rule to ${file}`;
+    // The first source that names a project decides it: an unusable name there
+    // is no project, not a reason to try the next source.
+    const check = (
+      found: Found<ProjectSource>,
+      where: string,
+      fix: string,
+    ): Found<ProjectSource> | Missing => {
+      const problem = projectNameError(found.value);
+      return problem ? { missing: `${where}: ${problem}`, fix } : found;
+    };
+    const fromEnv = env["ROTTA_PROJECT"];
+    if (fromEnv) {
+      return check(
+        { value: fromEnv, source: "ROTTA_PROJECT" },
+        "ROTTA_PROJECT",
+        "set ROTTA_PROJECT to a usable name, or unset it",
+      );
+    }
+    if (configError !== undefined) return invalidConfig(file, configError);
+    const rule = ruleFor(rules, "project");
+    if (rule) {
+      return check(
+        { value: rule.value, source: "paths", file, path: rule.path },
+        `\`paths[${JSON.stringify(rule.path)}].project\` in ${file}`,
+        `run \`rotta config set project <name> --path ${shellPath(rule.path)}\` with a usable name`,
+      );
+    }
+    const inRepository = (yield* git(dir, ["rev-parse", "--is-inside-work-tree"], env)) === "true";
+    if (!inRepository) {
+      return {
+        missing:
+          "no project: ROTTA_PROJECT is unset, no `paths` rule in the config file names a project for this directory, and it isn't in a git repository",
+        fix: forDirectory,
+      };
+    }
+    const forRepository = `run \`git config rotta.project <name>\` in this repository (its worktrees share it), or ${forDirectory}`;
+    // `git config` reads the repository's config, which its worktrees share, and
+    // the user's global config.
+    const configured = yield* git(dir, ["config", "--get", "rotta.project"], env);
+    if (configured) {
+      return check(
+        { value: configured, source: "git config" },
+        "git config rotta.project",
+        "run `git config rotta.project <name>` with a usable name",
+      );
+    }
+    const remote = yield* git(dir, ["remote", "get-url", "origin"], env);
+    if (remote) {
+      const name = repositoryName(remote);
+      return check(
+        { value: name, source: "origin", remote },
+        `the repository name in the \`origin\` remote's URL, ${JSON.stringify(name)}`,
+        forRepository,
+      );
+    }
     return {
       missing:
-        "no project: ROTTA_PROJECT is unset, no `paths` rule in the config file names a project for this directory, and it isn't in a git repository",
-      fix: forDirectory,
+        "no project: ROTTA_PROJECT is unset, no `paths` rule in the config file names a project for this directory, and the repository has no rotta.project git config and no `origin` remote",
+      fix: forRepository,
     };
-  }
-  const forRepository = `run \`git config rotta.project <name>\` in this repository (its worktrees share it), or ${forDirectory}`;
-  // `git config` reads the repository's config, which its worktrees share, and
-  // the user's global config.
-  const configured = git(dir, ["config", "--get", "rotta.project"], env);
-  if (configured) {
-    return check(
-      { value: configured, source: "git config" },
-      "git config rotta.project",
-      "run `git config rotta.project <name>` with a usable name",
-    );
-  }
-  const remote = git(dir, ["remote", "get-url", "origin"], env);
-  if (remote) {
-    const name = repositoryName(remote);
-    return check(
-      { value: name, source: "origin", remote },
-      `the repository name in the \`origin\` remote's URL, ${JSON.stringify(name)}`,
-      forRepository,
-    );
-  }
-  return {
-    missing:
-      "no project: ROTTA_PROJECT is unset, no `paths` rule in the config file names a project for this directory, and the repository has no rotta.project git config and no `origin` remote",
-    fix: forRepository,
-  };
-};
+  });
 
-const resolveHost = (env: NodeJS.ProcessEnv): Found<HostSource> => {
-  const fromEnv = env["ROTTA_HOST"];
-  if (fromEnv) return { value: fromEnv, source: "ROTTA_HOST" };
-  // Up to the first dot: the domain can change with the network.
-  return { value: hostname().split(".")[0] ?? "", source: "hostname" };
-};
+const resolveHost = (env: NodeJS.ProcessEnv): Effect.Effect<Found<HostSource>> =>
+  Effect.sync(() => {
+    const fromEnv = env["ROTTA_HOST"];
+    if (fromEnv) return { value: fromEnv, source: "ROTTA_HOST" };
+    // Up to the first dot: the domain can change with the network.
+    return { value: hostname().split(".")[0] ?? "", source: "hostname" };
+  });
 
 // ---------------------------------------------------------------------------
 // The harness
@@ -344,27 +358,24 @@ export const harnessOfCommand = (args: string): HarnessName | undefined => {
 };
 
 /** The process table from `ps`, or undefined when `ps` fails, as in Codex's sandbox. */
-export const readProcessTable = (): ReadonlyArray<ProcessEntry> | undefined => {
-  let output: string;
-  try {
-    output = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch {
-    return undefined;
-  }
-  const entries: Array<ProcessEntry> = [];
-  for (const line of output.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
-    if (match) {
-      entries.push({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] ?? "" });
+export const readProcessTable: Effect.Effect<
+  ReadonlyArray<ProcessEntry> | undefined,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+> = runProgram("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], { timeout: programTimeout }).pipe(
+  Effect.map(({ exitCode, stdout }) => {
+    if (exitCode !== 0) return undefined;
+    const entries: Array<ProcessEntry> = [];
+    for (const line of stdout.split("\n")) {
+      const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+      if (match) {
+        entries.push({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] ?? "" });
+      }
     }
-  }
-  return entries;
-};
+    return entries;
+  }),
+  Effect.orElseSucceed(() => undefined),
+);
 
 /** The nearest harness among `pid`'s parent processes, `pid` itself excluded. */
 const nearestHarness = (
@@ -395,86 +406,110 @@ const variablesOf = (harness: HarnessVariables | undefined, env: NodeJS.ProcessE
   return { ...(session ? { session } : {}), ...(model ? { model } : {}) };
 };
 
-const resolveHarness = (
+const resolveHarness = <R>(
   env: NodeJS.ProcessEnv,
   given: string | undefined,
   pid: number,
-  processes: () => ReadonlyArray<ProcessEntry> | undefined,
-): KnownHarness | UnknownHarness => {
-  if (given) {
-    const harness = harnesses.find((candidate) => candidate.name === given);
-    return { name: given, source: "option", ...variablesOf(harness, env) };
-  }
-  const table = processes();
-  const nearest = table && nearestHarness(table, pid);
-  if (nearest) {
-    const harness = harnesses.find((candidate) => candidate.name === nearest.name)!;
-    // A harness's pid variable that names another process means its
-    // variables came from a different instance, so they aren't this one's.
-    // Except when the harness started this process itself, as it starts its
-    // MCP servers: Claude Code gives an MCP server its own session id but
-    // passes on the CLAUDE_PID it inherited.
-    const pidVariable = harness.pidVariable && env[harness.pidVariable];
-    const direct = table.find((entry) => entry.pid === pid)?.ppid === nearest.pid;
-    const own = direct || !pidVariable || Number(pidVariable) === nearest.pid;
+  processes: Effect.Effect<ReadonlyArray<ProcessEntry> | undefined, never, R>,
+): Effect.Effect<KnownHarness | UnknownHarness, never, R> =>
+  Effect.gen(function* () {
+    if (given) {
+      const harness = harnesses.find((candidate) => candidate.name === given);
+      return { name: given, source: "option", ...variablesOf(harness, env) };
+    }
+    const table = yield* processes;
+    const nearest = table && nearestHarness(table, pid);
+    if (nearest) {
+      const harness = harnesses.find((candidate) => candidate.name === nearest.name)!;
+      // A harness's pid variable that names another process means its
+      // variables came from a different instance, so they aren't this one's.
+      // Except when the harness started this process itself, as it starts its
+      // MCP servers: Claude Code gives an MCP server its own session id but
+      // passes on the CLAUDE_PID it inherited.
+      const pidVariable = harness.pidVariable && env[harness.pidVariable];
+      const direct = table.find((entry) => entry.pid === pid)?.ppid === nearest.pid;
+      const own = direct || !pidVariable || Number(pidVariable) === nearest.pid;
+      return {
+        name: harness.name,
+        source: "processes",
+        pid: nearest.pid,
+        ...(own ? variablesOf(harness, env) : {}),
+      };
+    }
+    const why = table
+      ? "no harness (Claude Code, Codex, pi) among the parent processes"
+      : "the process table can't be read (Codex's sandbox refuses `ps`)";
+    const present = harnesses.filter((harness) => sessionOf(harness, env));
+    if (present.length === 1) {
+      const harness = present[0]!;
+      return { name: harness.name, source: "environment", ...variablesOf(harness, env) };
+    }
     return {
-      name: harness.name,
-      source: "processes",
-      pid: nearest.pid,
-      ...(own ? variablesOf(harness, env) : {}),
+      name: "unknown",
+      reason:
+        present.length === 0
+          ? `${why}, and no harness's session variable is set`
+          : `${why}, and the variables of several harnesses are set (${present.map((harness) => harness.name).join(", ")}), inherited from one another`,
     };
-  }
-  const why = table
-    ? "no harness (Claude Code, Codex, pi) among the parent processes"
-    : "the process table can't be read (Codex's sandbox refuses `ps`)";
-  const present = harnesses.filter((harness) => sessionOf(harness, env));
-  if (present.length === 1) {
-    const harness = present[0]!;
-    return { name: harness.name, source: "environment", ...variablesOf(harness, env) };
-  }
-  return {
-    name: "unknown",
-    reason:
-      present.length === 0
-        ? `${why}, and no harness's session variable is set`
-        : `${why}, and the variables of several harnesses are set (${present.map((harness) => harness.name).join(", ")}), inherited from one another`,
-  };
-};
+  });
+
+/** What `detectHarness` reads, each defaulting as `IdentifyOptions` says. */
+export type DetectHarnessOptions = Pick<IdentifyOptions, "env" | "pid" | "processes">;
+
+/**
+ * The harness running this process, as `identify` detects it when no
+ * harness is given: the nearest one among the parent processes, else the
+ * one whose variables alone are set.
+ */
+export const detectHarness = (
+  options: DetectHarnessOptions = {},
+): Effect.Effect<KnownHarness | UnknownHarness, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  resolveHarness(
+    options.env ?? process.env,
+    undefined,
+    options.pid ?? process.pid,
+    options.processes ?? readProcessTable,
+  );
 
 // ---------------------------------------------------------------------------
 
 /**
  * Works out which server and project a directory uses, who is calling, and
- * which hooks apply. Synchronous and offline: it runs `git`, and `ps` unless
- * the harness is given, and reads the config file and the environment.
+ * which hooks apply. Offline: it runs `git`, and `ps` unless the harness is
+ * given, and reads the config file and the environment.
  */
-export const identify = (options: IdentifyOptions = {}): Identity => {
-  const env = options.env ?? process.env;
-  const directory = real(resolve(options.cwd ?? process.cwd()));
-  const file = configFile(env);
-  const { config, exists, error } = readConfig(file);
-  const rules = matchingRules(config, directory, homeOf(env));
-  const url = resolveUrl(env, config, rules, file, error);
-  const project = existsSync(directory)
-    ? resolveProject(env, rules, file, directory, error)
-    : {
-        missing: `no project: the directory ${directory} doesn't exist`,
-        fix: "run in an existing directory",
-      };
-  const harness = resolveHarness(
-    env,
-    options.harness,
-    options.pid ?? process.pid,
-    options.processes ?? readProcessTable,
-  );
-  return {
-    directory,
-    config: { file, exists, ...(error ? { error } : {}) },
-    url,
-    project,
-    host: resolveHost(env),
-    harness,
-    hooks: resolveHooks(config, rules, harness.name === "unknown" ? undefined : harness.name),
-    ready: url.value !== undefined && project.value !== undefined,
-  };
-};
+export const identify = (
+  options: IdentifyOptions = {},
+): Effect.Effect<Identity, never, IdentifyServices> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const env = options.env ?? process.env;
+    const directory = yield* real(path.resolve(options.cwd ?? "."));
+    const file = yield* configFile(env);
+    const { config, exists, error } = yield* readConfig(file);
+    const rules = yield* matchingRules(config, directory, homeOf(env));
+    const url = resolveUrl(env, config, rules, file, error);
+    const project = (yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => false)))
+      ? yield* resolveProject(env, rules, file, directory, error)
+      : {
+          missing: `no project: the directory ${directory} doesn't exist`,
+          fix: "run in an existing directory",
+        };
+    const harness = yield* resolveHarness(
+      env,
+      options.harness,
+      options.pid ?? process.pid,
+      options.processes ?? readProcessTable,
+    );
+    return {
+      directory,
+      config: { file, exists, ...(error ? { error } : {}) },
+      url,
+      project,
+      host: yield* resolveHost(env),
+      harness,
+      hooks: resolveHooks(config, rules, harness.name === "unknown" ? undefined : harness.name),
+      ready: url.value !== undefined && project.value !== undefined,
+    };
+  });

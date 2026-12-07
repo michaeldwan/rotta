@@ -2,11 +2,12 @@
 // marketplace and plugin in memory, as Codex 0.173.0 lists them, and copies
 // the plugin into a temporary CODEX_HOME's cache, as Codex does. No real
 // Codex is read or changed.
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assert, describe, it } from "vitest";
 import type {
   AdapterContext,
   CommandResult,
@@ -17,6 +18,9 @@ import { codexAdapter, installedDigest, mcpAddArguments } from "../src/harnesses
 import { runSetup } from "../src/setup.ts";
 import { scratchHome } from "./home.ts";
 import { tempDir } from "./processes.ts";
+import { withServices } from "./services.ts";
+
+const promise = <A>(run: () => Promise<A>) => Effect.promise(run);
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -98,7 +102,7 @@ const fakeCodex = async (
   const calls: Array<string> = [];
   let servers = state.servers ?? [];
   const ok = (stdout = ""): CommandResult => ({ status: 0, stdout, stderr: "" });
-  const run = (program: string, args: ReadonlyArray<string>): CommandResult => {
+  const answer = (program: string, args: ReadonlyArray<string>): CommandResult => {
     assert.strictEqual(program, "/fake/bin/codex");
     const command = args.join(" ");
     calls.push(command);
@@ -165,6 +169,8 @@ const fakeCodex = async (
     }
     throw new Error(`unexpected codex ${command}`);
   };
+  const run = (program: string, args: ReadonlyArray<string>) =>
+    Effect.sync(() => answer(program, args));
   return { state, calls, codexHome, run, servers: () => servers };
 };
 
@@ -178,7 +184,7 @@ const context = (
     assert.strictEqual(harness, "codex");
     return relay;
   },
-  which: (program) => (codex && program === "codex" ? "/fake/bin/codex" : undefined),
+  which: (program) => Effect.succeed(codex && program === "codex" ? "/fake/bin/codex" : undefined),
   run: codex?.run ?? (() => assert.fail("nothing to run")),
 });
 
@@ -186,16 +192,40 @@ const addRelay =
   "mcp add rotta --env XDG_CONFIG_HOME=/home/me/.config -- /fake/bin/node /fake/rotta/main.js mcp --harness codex";
 
 describe("the codex adapter", () => {
-  it("finds Codex on PATH", async () => {
-    assert.deepStrictEqual(codexAdapter.detect(context(undefined)), {
-      installed: false,
-      reason: "no codex on PATH",
-    });
-    assert.deepStrictEqual(codexAdapter.detect(context(await fakeCodex())), {
-      installed: true,
-      detail: "/fake/bin/codex",
-    });
-  });
+  it.live("reads the installed plugin's version from codex plugin list", () =>
+    Effect.gen(function* () {
+      const read = codexAdapter.installedVersion!;
+      assert.isUndefined(yield* read(context(yield* promise(() => fakeCodex()))));
+      const codex = yield* promise(() =>
+        fakeCodex({ marketplace: github, plugin: { enabled: true } }),
+      );
+      const found = yield* read(context(codex));
+      assert.strictEqual(found?.integration, "rotta@rotta");
+      assert.strictEqual(found?.version, "2026.12.1");
+      assert.include(found?.updateFix("2026.12.3"), "rotta@rotta 2026.12.3");
+      assert.isUndefined(found?.disabled);
+      const off = yield* read(
+        context(
+          yield* promise(() => fakeCodex({ marketplace: github, plugin: { enabled: false } })),
+        ),
+      );
+      assert.isTrue(off?.disabled);
+    }).pipe(withServices),
+  );
+
+  it.live("finds Codex on PATH", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* codexAdapter.detect(context(undefined)), {
+        installed: false,
+        reason: "no codex on PATH",
+      });
+      const codex = yield* promise(() => fakeCodex());
+      assert.deepStrictEqual(yield* codexAdapter.detect(context(codex)), {
+        installed: true,
+        detail: "/fake/bin/codex",
+      });
+    }).pipe(withServices),
+  );
 
   it("puts the relay's variables before its command", () => {
     assert.deepStrictEqual(mcpAddArguments({ ...relay, env: { A: "1", B: "x=y" } }), [
@@ -218,148 +248,189 @@ describe("the codex adapter", () => {
     ]);
   });
 
-  it("registers the relay, then leaves it alone", async () => {
-    const codex = await fakeCodex();
-    const first = await codexAdapter.register(context(codex));
-    assert.strictEqual(first.status, "changed");
-    assert.match(first.detail, /^registered/);
-    assert.deepStrictEqual(codex.calls, ["mcp list --json", addRelay]);
-
-    codex.calls.length = 0;
-    assert.strictEqual((await codexAdapter.register(context(codex))).status, "unchanged");
-    assert.deepStrictEqual(codex.calls, ["mcp list --json"]);
-  });
-
-  it("replaces the URL server install-codex wrote, and an out-of-date or disabled relay", async () => {
-    const fromUrl = await fakeCodex({ servers: [urlServer] });
-    const replaced = await codexAdapter.register(context(fromUrl));
-    assert.strictEqual(replaced.status, "changed");
-    assert.include(replaced.detail, "the server at https://rotta.example.com/mcp");
-    assert.deepStrictEqual(fromUrl.calls, ["mcp list --json", addRelay]);
-    assert.strictEqual(fromUrl.servers().length, 1);
-
-    for (const server of [
-      relayServer({ command: "/old/node" }),
-      relayServer({ env: null }),
-      relayServer({ args: [...relay.args.slice(0, -1), "pi"] }),
-    ]) {
-      const codex = await fakeCodex({ servers: [server] });
-      assert.strictEqual((await codexAdapter.register(context(codex))).status, "changed");
+  it.live("registers the relay, then leaves it alone", () =>
+    Effect.gen(function* () {
+      const codex = yield* promise(() => fakeCodex());
+      const first = yield* codexAdapter.register(context(codex));
+      assert.strictEqual(first.status, "changed");
+      assert.match(first.detail, /^registered/);
       assert.deepStrictEqual(codex.calls, ["mcp list --json", addRelay]);
-    }
 
-    const disabled = await fakeCodex({ servers: [relayServer({}, false)] });
-    const enabled = await codexAdapter.register(context(disabled));
-    assert.match(enabled.detail, /^enabled/);
-    assert.deepStrictEqual(disabled.calls, ["mcp list --json", addRelay]);
-  });
+      codex.calls.length = 0;
+      assert.strictEqual((yield* codexAdapter.register(context(codex))).status, "unchanged");
+      assert.deepStrictEqual(codex.calls, ["mcp list --json"]);
+    }).pipe(withServices),
+  );
 
-  it("installs the plugin from the GitHub marketplace, then refreshes it, reporting only a change", async () => {
-    const codex = await fakeCodex();
-    const fresh = await codexAdapter.installSkills(context(codex));
-    assert.strictEqual(fresh.status, "changed");
-    assert.deepStrictEqual(codex.calls, [
-      "plugin marketplace list --json",
-      "plugin marketplace add michaeldwan/rotta",
-      "plugin list --json",
-      "plugin add rotta@rotta",
-    ]);
+  it.live("says whether its rotta server runs the relay, reading only", () =>
+    Effect.gen(function* () {
+      const read = codexAdapter.registration!;
+      const cases: ReadonlyArray<readonly [Array<FakeServer>, boolean, string]> = [
+        [[relayServer()], true, "runs `/fake/bin/node"],
+        [[], false, "Codex has no rotta server"],
+        [[relayServer({ command: "/bin/false", args: [] })], false, "runs `/bin/false`, not"],
+        [[relayServer({}, false)], false, "is disabled"],
+        [[urlServer], false, "the server at https://rotta.example.com/mcp"],
+      ];
+      for (const [servers, matches, detail] of cases) {
+        const codex = yield* promise(() => fakeCodex({ servers }));
+        const found = yield* read(context(codex));
+        assert.strictEqual(found.matches, matches, detail);
+        assert.include(found.detail, detail);
+        assert.deepStrictEqual(codex.calls, ["mcp list --json"]);
+      }
+    }).pipe(withServices),
+  );
 
-    codex.calls.length = 0;
-    const again = await codexAdapter.installSkills(context(codex));
-    assert.strictEqual(again.status, "unchanged");
-    assert.deepStrictEqual(codex.calls, [
-      "plugin marketplace list --json",
-      "plugin marketplace upgrade rotta",
-      "plugin list --json",
-      "plugin add rotta@rotta",
-    ]);
+  it.live("replaces the URL server install-codex wrote, and an out-of-date or disabled relay", () =>
+    Effect.gen(function* () {
+      const fromUrl = yield* promise(() => fakeCodex({ servers: [urlServer] }));
+      const replaced = yield* codexAdapter.register(context(fromUrl));
+      assert.strictEqual(replaced.status, "changed");
+      assert.include(replaced.detail, "the server at https://rotta.example.com/mcp");
+      assert.deepStrictEqual(fromUrl.calls, ["mcp list --json", addRelay]);
+      assert.strictEqual(fromUrl.servers().length, 1);
 
-    codex.state.content = "skills, edited";
-    const updated = await codexAdapter.installSkills(context(codex));
-    assert.strictEqual(updated.status, "changed");
-    assert.match(updated.detail, /^updated rotta@rotta/);
-  });
+      for (const server of [
+        relayServer({ command: "/old/node" }),
+        relayServer({ env: null }),
+        relayServer({ args: [...relay.args.slice(0, -1), "pi"] }),
+      ]) {
+        const codex = yield* promise(() => fakeCodex({ servers: [server] }));
+        assert.strictEqual((yield* codexAdapter.register(context(codex))).status, "changed");
+        assert.deepStrictEqual(codex.calls, ["mcp list --json", addRelay]);
+      }
 
-  it("enables a disabled plugin by adding it again", async () => {
-    const codex = await fakeCodex({ marketplace: github, plugin: { enabled: false } });
-    const result = await codexAdapter.installSkills(context(codex));
-    assert.strictEqual(result.status, "changed");
-    assert.match(result.detail, /^enabled rotta@rotta/);
-  });
+      const disabled = yield* promise(() => fakeCodex({ servers: [relayServer({}, false)] }));
+      const enabled = yield* codexAdapter.register(context(disabled));
+      assert.match(enabled.detail, /^enabled/);
+      assert.deepStrictEqual(disabled.calls, ["mcp list --json", addRelay]);
+    }).pipe(withServices),
+  );
 
-  it("points the marketplace at a checkout, replacing the published one and its plugin", async () => {
-    const root = await tempDir("rotta-checkout-");
-    const codex = await fakeCodex({ marketplace: github, plugin: { enabled: true } });
-    const checkout: IntegrationSource = { kind: "checkout", root };
-    const switched = await codexAdapter.installSkills(context(codex, checkout));
-    assert.strictEqual(switched.status, "changed");
-    assert.deepStrictEqual(codex.calls, [
-      "plugin marketplace list --json",
-      "plugin remove rotta@rotta",
-      "plugin marketplace remove rotta",
-      `plugin marketplace add ${root}`,
-      "plugin list --json",
-      "plugin add rotta@rotta",
-    ]);
+  it.live(
+    "installs the plugin from the GitHub marketplace, then refreshes it, reporting only a change",
+    () =>
+      Effect.gen(function* () {
+        const codex = yield* promise(() => fakeCodex());
+        const fresh = yield* codexAdapter.installSkills(context(codex));
+        assert.strictEqual(fresh.status, "changed");
+        assert.deepStrictEqual(codex.calls, [
+          "plugin marketplace list --json",
+          "plugin marketplace add michaeldwan/rotta",
+          "plugin list --json",
+          "plugin add rotta@rotta",
+        ]);
 
-    codex.calls.length = 0;
-    assert.strictEqual(
-      (await codexAdapter.installSkills(context(codex, checkout))).status,
-      "unchanged",
-    );
-    // A checkout's marketplace is read in place: nothing to upgrade.
-    assert.deepStrictEqual(codex.calls, [
-      "plugin marketplace list --json",
-      "plugin list --json",
-      "plugin add rotta@rotta",
-    ]);
-  });
+        codex.calls.length = 0;
+        const again = yield* codexAdapter.installSkills(context(codex));
+        assert.strictEqual(again.status, "unchanged");
+        assert.deepStrictEqual(codex.calls, [
+          "plugin marketplace list --json",
+          "plugin marketplace upgrade rotta",
+          "plugin list --json",
+          "plugin add rotta@rotta",
+        ]);
 
-  it("fails with Codex's output when a command fails", async () => {
-    const codex = await fakeCodex({ fail: "plugin marketplace add michaeldwan/rotta" });
-    const failed = await codexAdapter.installSkills(context(codex)).then(
-      () => assert.fail("installed"),
-      (error: Error) => error.message,
-    );
-    assert.include(failed, "it broke");
-    const unreadable = await fakeCodex({ fail: "mcp list --json" });
-    await codexAdapter.register(context(unreadable)).then(
-      () => assert.fail("registered"),
-      (error: Error) => assert.include(error.message, "codex mcp list --json exited 1"),
-    );
-  });
+        codex.state.content = "skills, edited";
+        const updated = yield* codexAdapter.installSkills(context(codex));
+        assert.strictEqual(updated.status, "changed");
+        assert.match(updated.detail, /^updated rotta@rotta/);
+      }).pipe(withServices),
+  );
 
-  it("removes the server, the plugin and the marketplace, once", async () => {
-    const codex = await fakeCodex({
-      servers: [relayServer()],
-      marketplace: github,
-      plugin: { enabled: true },
-    });
-    const removed = await codexAdapter.remove(context(codex));
-    assert.strictEqual(removed.status, "changed");
-    assert.deepStrictEqual(codex.calls, [
-      "mcp list --json",
-      "mcp remove rotta",
-      "plugin list --json",
-      "plugin remove rotta@rotta",
-      "plugin marketplace list --json",
-      "plugin marketplace remove rotta",
-    ]);
-    assert.deepStrictEqual(codex.servers(), []);
-  });
+  it.live("enables a disabled plugin by adding it again", () =>
+    Effect.gen(function* () {
+      const codex = yield* promise(() =>
+        fakeCodex({ marketplace: github, plugin: { enabled: false } }),
+      );
+      const result = yield* codexAdapter.installSkills(context(codex));
+      assert.strictEqual(result.status, "changed");
+      assert.match(result.detail, /^enabled rotta@rotta/);
+    }).pipe(withServices),
+  );
 
-  it("removes a cached plugin whose marketplace is gone, and reports nothing left", async () => {
-    const orphan = await fakeCodex({ plugin: { enabled: true } });
-    assert.notStrictEqual(installedDigest({ CODEX_HOME: orphan.codexHome }), "");
-    const removed = await codexAdapter.remove(context(orphan));
-    assert.strictEqual(removed.status, "changed");
-    assert.include(orphan.calls, "plugin remove rotta@rotta");
+  it.live("points the marketplace at a checkout, replacing the published one and its plugin", () =>
+    Effect.gen(function* () {
+      const root = yield* promise(() => tempDir("rotta-checkout-"));
+      const codex = yield* promise(() =>
+        fakeCodex({ marketplace: github, plugin: { enabled: true } }),
+      );
+      const checkout: IntegrationSource = { kind: "checkout", root };
+      const switched = yield* codexAdapter.installSkills(context(codex, checkout));
+      assert.strictEqual(switched.status, "changed");
+      assert.deepStrictEqual(codex.calls, [
+        "plugin marketplace list --json",
+        "plugin remove rotta@rotta",
+        "plugin marketplace remove rotta",
+        `plugin marketplace add ${root}`,
+        "plugin list --json",
+        "plugin add rotta@rotta",
+      ]);
 
-    const none = await fakeCodex();
-    assert.strictEqual((await codexAdapter.remove(context(none))).status, "unchanged");
-    assert.deepStrictEqual(installedDigest({}), "");
-  });
+      codex.calls.length = 0;
+      assert.strictEqual(
+        (yield* codexAdapter.installSkills(context(codex, checkout))).status,
+        "unchanged",
+      );
+      // A checkout's marketplace is read in place: nothing to upgrade.
+      assert.deepStrictEqual(codex.calls, [
+        "plugin marketplace list --json",
+        "plugin list --json",
+        "plugin add rotta@rotta",
+      ]);
+    }).pipe(withServices),
+  );
+
+  it.live("fails with Codex's output when a command fails", () =>
+    Effect.gen(function* () {
+      const codex = yield* promise(() =>
+        fakeCodex({ fail: "plugin marketplace add michaeldwan/rotta" }),
+      );
+      const failed = yield* Effect.flip(codexAdapter.installSkills(context(codex)));
+      assert.include(failed.message, "it broke");
+      const unreadable = yield* promise(() => fakeCodex({ fail: "mcp list --json" }));
+      const unlisted = yield* Effect.flip(codexAdapter.register(context(unreadable)));
+      assert.include(unlisted.message, "codex mcp list --json exited 1");
+    }).pipe(withServices),
+  );
+
+  it.live("removes the server, the plugin and the marketplace, once", () =>
+    Effect.gen(function* () {
+      const codex = yield* promise(() =>
+        fakeCodex({
+          servers: [relayServer()],
+          marketplace: github,
+          plugin: { enabled: true },
+        }),
+      );
+      const removed = yield* codexAdapter.remove(context(codex));
+      assert.strictEqual(removed.status, "changed");
+      assert.deepStrictEqual(codex.calls, [
+        "mcp list --json",
+        "mcp remove rotta",
+        "plugin list --json",
+        "plugin remove rotta@rotta",
+        "plugin marketplace list --json",
+        "plugin marketplace remove rotta",
+      ]);
+      assert.deepStrictEqual(codex.servers(), []);
+    }).pipe(withServices),
+  );
+
+  it.live("removes a cached plugin whose marketplace is gone, and reports nothing left", () =>
+    Effect.gen(function* () {
+      const orphan = yield* promise(() => fakeCodex({ plugin: { enabled: true } }));
+      assert.notStrictEqual(yield* installedDigest({ CODEX_HOME: orphan.codexHome }), "");
+      const removed = yield* codexAdapter.remove(context(orphan));
+      assert.strictEqual(removed.status, "changed");
+      assert.include(orphan.calls, "plugin remove rotta@rotta");
+
+      const none = yield* promise(() => fakeCodex());
+      assert.strictEqual((yield* codexAdapter.remove(context(none))).status, "unchanged");
+      assert.deepStrictEqual(yield* installedDigest({}), "");
+    }).pipe(withServices),
+  );
 
   /** A fake codex on PATH in a scratch home: records its arguments, lists nothing, and succeeds. */
   const codexOnPath = async () => {
@@ -383,47 +454,53 @@ exit 0
     return { s, env, calls: async () => (await readFile(log, "utf8")).trim().split("\n") };
   };
 
-  it("runs from rotta setup against a codex on PATH, registering XDG_CONFIG_HOME", async () => {
-    const { s, env, calls } = await codexOnPath();
-    const report = await runSetup({
-      env,
-      cwd: s.home,
-      url: "http://127.0.0.1:8787",
-      cli: { kind: "script", runtime: process.execPath, script: main },
-      adapters: [codexAdapter],
-      log: () => {},
-    });
-    assert.strictEqual(report.ok, true);
-    assert.strictEqual(report.harnesses[0]?.steps?.["register"]?.status, "changed");
-    assert.strictEqual(report.harnesses[0]?.steps?.["skills"]?.status, "changed");
-    assert.deepStrictEqual(await calls(), [
-      "mcp list --json",
-      `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${process.execPath} ${main} mcp --harness codex`,
-      "plugin marketplace list --json",
-      "plugin marketplace add michaeldwan/rotta",
-      "plugin list --json",
-      "plugin add rotta@rotta",
-    ]);
-  });
+  it.live("runs from rotta setup against a codex on PATH, registering XDG_CONFIG_HOME", () =>
+    Effect.gen(function* () {
+      const { s, env, calls } = yield* promise(() => codexOnPath());
+      const report = yield* runSetup({
+        env,
+        cwd: s.home,
+        url: "http://127.0.0.1:8787",
+        cli: { kind: "script", runtime: process.execPath, script: main },
+        adapters: [codexAdapter],
+        log: () => {},
+      });
+      assert.strictEqual(report.ok, true);
+      assert.strictEqual(report.harnesses[0]?.steps?.["register"]?.status, "changed");
+      assert.strictEqual(report.harnesses[0]?.steps?.["skills"]?.status, "changed");
+      assert.deepStrictEqual(yield* promise(() => calls()), [
+        "mcp list --json",
+        `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${process.execPath} ${main} mcp --harness codex`,
+        "plugin marketplace list --json",
+        "plugin marketplace add michaeldwan/rotta",
+        "plugin list --json",
+        "plugin add rotta@rotta",
+        // The installed version, for the report.
+        "plugin list --json",
+      ]);
+    }).pipe(withServices),
+  );
 
-  it("registers the binary setup copied into place, with no arguments before mcp", async () => {
-    const { s, env, calls } = await codexOnPath();
-    const binary = join(await s.directory("downloads"), "rotta-linux-x64");
-    await writeFile(binary, "a binary");
-    const report = await runSetup({
-      env,
-      cwd: s.home,
-      url: "http://127.0.0.1:8787",
-      cli: { kind: "binary", path: binary },
-      adapters: [codexAdapter],
-      log: () => {},
-    });
-    assert.strictEqual(report.ok, true);
-    const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
-    assert.strictEqual(report.relay?.command, fixed);
-    assert.include(
-      await calls(),
-      `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${fixed} mcp --harness codex`,
-    );
-  });
+  it.live("registers the binary setup copied into place, with no arguments before mcp", () =>
+    Effect.gen(function* () {
+      const { s, env, calls } = yield* promise(() => codexOnPath());
+      const binary = join(yield* promise(() => s.directory("downloads")), "rotta-linux-x64");
+      yield* promise(() => writeFile(binary, "a binary"));
+      const report = yield* runSetup({
+        env,
+        cwd: s.home,
+        url: "http://127.0.0.1:8787",
+        cli: { kind: "binary", path: binary },
+        adapters: [codexAdapter],
+        log: () => {},
+      });
+      assert.strictEqual(report.ok, true);
+      const fixed = join(s.env["XDG_DATA_HOME"]!, "rotta", "bin", "rotta");
+      assert.strictEqual(report.relay?.command, fixed);
+      assert.include(
+        yield* promise(() => calls()),
+        `mcp add rotta --env XDG_CONFIG_HOME=${s.env["XDG_CONFIG_HOME"]} -- ${fixed} mcp --harness codex`,
+      );
+    }).pipe(withServices),
+  );
 });
