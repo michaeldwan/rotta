@@ -290,6 +290,24 @@ describe("rotta status", () => {
     }).pipe(withServices),
   );
 
+  it.live("reports a stored sign-in it can't read, rather than failing", () =>
+    Effect.gen(function* () {
+      for (const entry of [null, { access_token: "a1", expires_at: "soon" }]) {
+        const s = yield* scratch;
+        yield* promise(async () => {
+          await mkdir(dirname(s.credentialsFile), { recursive: true });
+          await writeFile(
+            s.credentialsFile,
+            JSON.stringify({ servers: { "https://rotta.example.com": entry } }),
+          );
+        });
+        const report = yield* status(s, { url: remote, fetchFn: fakeServer().fetchFn });
+        assert.include(report.sign_in, { status: "problem", needed: true });
+        assert.include(report.sign_in.fix, "rotta login");
+      }
+    }).pipe(withServices),
+  );
+
   it.live("says an expired sign-in with no refresh token needs a login", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

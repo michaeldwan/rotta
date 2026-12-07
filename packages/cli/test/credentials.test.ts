@@ -464,6 +464,21 @@ describe("the credentials lock", () => {
     }),
   );
 
+  it.live("saves a renewal whose caller is interrupted while it runs", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      // The stand-in rotates the refresh token, then waits before answering.
+      const stand = yield* promise(() => authorizationServer({ delayMs: 500 }));
+      yield* promise(() => writeCredentials(s, { [server]: stand.signIn(Date.now() - hour) }));
+      const renewing = yield* Effect.forkChild(authorize(url, { env: s.env }));
+      while (stand.refreshes.length === 0) yield* Effect.sleep(10);
+      yield* Fiber.interrupt(renewing);
+      const entry = (yield* promise(() => readCredentials(s))).servers[server]!;
+      assert.strictEqual(entry.refresh_token, "r1");
+      assert.strictEqual(entry.access_token, "a1");
+    }),
+  );
+
   it.live("leaves no lock behind when its holder is interrupted", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

@@ -131,10 +131,13 @@ const refreshTimeoutMs = 20_000;
 const running = (
   pid: number,
 ): Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  runProgram("kill", ["-0", String(pid)], { captureStderr: true, timeout: "5 seconds" }).pipe(
-    Effect.map(({ exitCode, stderr }) => exitCode === 0 || /not permitted/i.test(stderr)),
-    Effect.orElseSucceed(() => true),
-  );
+  // This process's own lock is held by one of its fibers.
+  pid === process.pid
+    ? Effect.succeed(true)
+    : runProgram("kill", ["-0", String(pid)], { captureStderr: true, timeout: "5 seconds" }).pipe(
+        Effect.map(({ exitCode, stderr }) => exitCode === 0 || /not permitted/i.test(stderr)),
+        Effect.orElseSucceed(() => true),
+      );
 
 /** The owner's pid in a lock, or undefined when it isn't written (yet). */
 const lockOwner = (lock: string): Effect.Effect<number | undefined, never, Files> =>
@@ -336,6 +339,13 @@ export interface FoundSignIn {
   readonly error?: string;
 }
 
+/** Whether a stored entry has the fields status and doctor read, of the right types. */
+const wellFormed = (entry: unknown): entry is StoredSignIn =>
+  isObject(entry) &&
+  typeof entry["access_token"] === "string" &&
+  (entry["expires_at"] === undefined || Number.isFinite(entry["expires_at"])) &&
+  (entry["refresh_token"] === undefined || typeof entry["refresh_token"] === "string");
+
 /**
  * The stored sign-in for the server at `url`'s origin, as it is: read only,
  * never refreshed, with why the file can't be used when it can't.
@@ -347,8 +357,13 @@ export const readSignIn = (
   Effect.gen(function* () {
     const file = yield* credentialsFile(env);
     const { content, error } = yield* read(file);
-    const entry = content.servers[originOf(url)];
-    return { file, ...(entry !== undefined ? { entry } : {}), ...(error ? { error } : {}) };
+    const origin = originOf(url);
+    const entry: unknown = content.servers[origin];
+    if (entry === undefined || error) return { file, ...(error ? { error } : {}) };
+    if (!wellFormed(entry)) {
+      return { file, error: `${file} holds a sign-in for ${origin} that rotta can't read` };
+    }
+    return { file, entry };
   });
 
 /** The stored sign-in for the server at `url`'s origin, as it is, without refreshing it. */
@@ -448,7 +463,7 @@ export const authorize = (
       const entry = yield* unusable(yield* read(file));
       if ("kind" in entry) return entry;
       const refreshed = yield* Effect.tryPromise({
-        try: (signal) =>
+        try: () =>
           refreshAuthorization(entry.issuer, {
             metadata: entry.metadata,
             clientInformation: { client_id: entry.client_id },
@@ -456,10 +471,7 @@ export const authorize = (
             // The audience string as advertised, not re-serialized.
             resource: entry.resource,
             fetchFn: (input, init) =>
-              fetchFn(input, {
-                ...init,
-                signal: AbortSignal.any([signal, AbortSignal.timeout(refreshTimeoutMs)]),
-              }),
+              fetchFn(input, { ...init, signal: AbortSignal.timeout(refreshTimeoutMs) }),
           }),
         catch: (error) => error,
       }).pipe(Effect.result);
@@ -507,7 +519,15 @@ export const authorize = (
         ),
       );
     });
-    return yield* withCredentialsLock(file, refresh, options.lockWaitMs).pipe(
+    // Access rotates the refresh token on each refresh, so a renewal runs to
+    // its end and saves what it got even when its caller is interrupted, as
+    // when a client cancels the call: losing the new refresh token would sign
+    // every relay out.
+    return yield* withCredentialsLock(
+      file,
+      Effect.uninterruptible(refresh),
+      options.lockWaitMs,
+    ).pipe(
       // The lock couldn't be taken in time, or its directory couldn't be made.
       Effect.catch((error) =>
         Effect.succeed<Authorization>({
