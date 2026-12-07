@@ -223,6 +223,19 @@ export const urlError = (url: string): string | undefined => {
 };
 
 /**
+ * A directory as one shell word, for a fix to show: quoted when it holds a
+ * character the shell would act on, with a leading `~/` left outside the
+ * quotes for the shell to expand.
+ */
+export const shellPath = (dir: string): string => {
+  const home = dir === "~" || dir.startsWith("~/") ? dir.slice(0, 2) : "";
+  const rest = dir.slice(home.length);
+  return rest === "" || /^[\w@%+=:,./-]+$/.test(rest)
+    ? dir
+    : `${home}'${rest.replaceAll("'", `'\\''`)}'`;
+};
+
+/**
  * The server's MCP URL for a valid `url`: as given, with `/mcp` as its path
  * when it names only the server, such as `https://rotta.example.com`.
  */

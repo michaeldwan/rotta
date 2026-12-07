@@ -208,6 +208,18 @@ describe("rotta setup", () => {
         cwd: s.home,
       });
       assert.include(ruled.url?.note, "ROTTA_MCP_URL");
+      // A rule whose URL is bad: the note gives the rule's fix, not --url.
+      yield* promise(() =>
+        s.writeConfig({ url: "http://127.0.0.1:8787", paths: { [s.home]: { url: "nope" } } }),
+      );
+      const bad = yield* setup(s, {
+        env: withEnv("http://127.0.0.1:8787"),
+        adapters: [],
+        cwd: s.home,
+      });
+      assert.include(bad.url?.note, "paths[");
+      assert.include(bad.url?.note, `--path ${s.home}`);
+      assert.notInclude(bad.url?.note, "--url");
       assert.include(ruled.url?.note, `rotta config unset url --path ${s.home}`);
       assert.notInclude(ruled.url?.note, "--url");
     }).pipe(withServices),

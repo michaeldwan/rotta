@@ -290,6 +290,26 @@ describe("rotta doctor", () => {
       // An unset variable with no default can't be told apart from this server.
       assert.strictEqual(yield* mcpCheck("${UNSET}"), "ok");
       assert.strictEqual(yield* mcpCheck("${ELSEWHERE}"), "problem");
+      // A variable set to nothing leaves the relay on the config file's URL.
+      yield* promise(() => writeFile(join(repo, ".mcp.json"), relay("${EMPTY}")));
+      const empty = yield* runDoctor({ ...options(s, repo, [], cli), env: { ...env, EMPTY: "" } });
+      assert.strictEqual(byName(empty)["mcp_json"]?.status, "ok");
+      // The relay named through a reference is the relay.
+      yield* promise(() =>
+        writeFile(
+          join(repo, ".mcp.json"),
+          JSON.stringify({
+            mcpServers: {
+              rotta: { command: "${ROTTA_BIN}", args: ["${ROTTA_TEST_SUBCOMMAND:-mcp}"] },
+            },
+          }),
+        ),
+      );
+      const named = yield* runDoctor({
+        ...options(s, repo, [], cli),
+        env: { ...env, ROTTA_BIN: "/opt/rotta/bin/rotta" },
+      });
+      assert.strictEqual(byName(named)["mcp_json"]?.status, "ok");
     }).pipe(withServices),
   );
 

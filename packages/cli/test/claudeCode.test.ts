@@ -202,6 +202,16 @@ describe("the claude-code adapter", () => {
       assert.strictEqual(result.status, "changed");
       assert.include(result.detail, "enabled rotta@rotta");
       assert.isTrue(claude.state.plugin?.enabled);
+      // A disabled plugin that's behind is enabled and updated in one step.
+      const behind = fakeClaude({
+        marketplace: github,
+        plugin: { enabled: false, version: "1" },
+        updated: true,
+      });
+      const both = yield* claudeCode.register(context(behind));
+      assert.include(both.detail, "enabled rotta@rotta");
+      assert.include(both.detail, "updated rotta@rotta from 1 to 2");
+      assert.isTrue(behind.calls.includes("plugin update rotta@rotta --scope user --json"));
     }).pipe(withServices),
   );
 

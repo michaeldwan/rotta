@@ -22,6 +22,7 @@ import {
   recordRelay,
   relayError,
   type RelayRecord,
+  shellPath,
   urlError,
   withMcpPath,
 } from "./config.ts";
@@ -650,10 +651,19 @@ const findUrl = (
     const without = yield* resolve({ ...env, ROTTA_MCP_URL: undefined });
     if (without.value === url.value) return { value: url.value };
     const harness = "a harness that doesn't pass your shell's environment on, such as Codex";
+    if (without.value === undefined) {
+      // The config file gives none, or one it can't use, as a `paths` rule's
+      // bad URL: identify says why and how to fix it.
+      return {
+        value: url.value,
+        note: `the URL is ROTTA_MCP_URL's, and ${harness} won't see it: without it, ${without.missing}. To fix it, ${without.fix}.`,
+      };
+    }
     // --url saves the global `url`, which a `paths` rule for the directory comes before.
+    const rule = without.source === "paths" ? shellPath(without.path ?? "") : undefined;
     const note =
-      without.value !== undefined && without.source === "paths"
-        ? `the URL is ROTTA_MCP_URL's, but the config file's rule for ${without.path} gives ${without.value}, which ${harness} uses. Change the rule with \`rotta config set url <url> --path ${without.path}\`, or remove it with \`rotta config unset url --path ${without.path}\`.`
+      rule !== undefined
+        ? `the URL is ROTTA_MCP_URL's, but the config file's rule for ${without.path} gives ${without.value}, which ${harness} uses. Change the rule with \`rotta config set url <url> --path ${rule}\`, or remove it with \`rotta config unset url --path ${rule}\`.`
         : `the URL is ROTTA_MCP_URL's, which the config file doesn't hold; ${harness} won't see it. Pass it with --url to save it.`;
     return { value: url.value, note };
   });

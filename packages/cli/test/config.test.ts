@@ -4,7 +4,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { readFile } from "node:fs/promises";
-import { editConfig } from "../src/config.ts";
+import { editConfig, shellPath } from "../src/config.ts";
 import { identify } from "../src/identify.ts";
 import { scratchHome } from "./home.ts";
 import { runCli } from "./processes.ts";
@@ -150,6 +150,16 @@ describe("rotta config set", () => {
     await s.writeConfig("[]");
     await refused(["url", "https://x.example/mcp"], s.configFile);
     assert.strictEqual(await readFile(s.configFile, "utf8"), "[]");
+  });
+});
+
+describe("a directory in a fix", () => {
+  it("is one shell word, with a leading ~/ left for the shell", () => {
+    assert.strictEqual(shellPath("/Users/me/src/acme"), "/Users/me/src/acme");
+    assert.strictEqual(shellPath("~"), "~");
+    assert.strictEqual(shellPath("~/src/acme"), "~/src/acme");
+    assert.strictEqual(shellPath("~/Client Projects"), "~/'Client Projects'");
+    assert.strictEqual(shellPath("/tmp/it's here"), `'/tmp/it'\\''s here'`);
   });
 });
 

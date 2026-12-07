@@ -120,7 +120,9 @@ const install: Step = (context) =>
       // Installing an installed plugin that's disabled enables it.
       yield* claude(context, ["plugin", "install", plugin, "--scope", "user"]);
       done.push(installed === undefined ? `installed ${plugin}` : `enabled ${plugin}`);
-    } else {
+    }
+    // Enabling leaves an installed plugin on its version, so it's updated too.
+    if (installed !== undefined) {
       const result = lastJsonLine(
         yield* claude(context, ["plugin", "update", plugin, "--scope", "user", "--json"]),
       );

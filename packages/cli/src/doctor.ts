@@ -443,15 +443,19 @@ const otherServer = (
     return sameServer(named, url, env) ? undefined : `the server at ${named}`;
   }
   if (typeof entry["command"] === "string") {
-    const command = entry["command"];
-    const args = Array.isArray(entry["args"]) ? entry["args"].map(String) : [];
-    const shown = `\`${[command, ...args].join(" ")}\``;
+    // Claude Code runs the command and arguments with their references expanded.
+    const value = (text: string) => expand(text, env) ?? text;
+    const raw = [entry["command"], ...(Array.isArray(entry["args"]) ? entry["args"] : [])];
+    const [command, ...args] = raw.map((part) => value(String(part)));
+    const shown = `\`${raw.map(String).join(" ")}\``;
     const relay =
-      args.includes("mcp") && (command === record?.command || path.basename(command) === "rotta");
+      args.includes("mcp") &&
+      (command === record?.command || path.basename(command ?? "") === "rotta");
     if (!relay) return shown;
-    // The relay reaches the server its environment's ROTTA_MCP_URL names before the config file's.
+    // The relay reaches the server its environment's ROTTA_MCP_URL names
+    // before the config file's, unless it's empty.
     const named = isObject(entry["env"]) ? entry["env"]["ROTTA_MCP_URL"] : undefined;
-    return typeof named !== "string" || named === "" || sameServer(named, url, env)
+    return typeof named !== "string" || expand(named, env) === "" || sameServer(named, url, env)
       ? undefined
       : `${shown} with ROTTA_MCP_URL ${named}`;
   }

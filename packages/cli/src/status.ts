@@ -15,7 +15,7 @@
 import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
 import { Clock, Effect, Path } from "effect";
-import { configFile, readConfig, relayError, type RelayRecord } from "./config.ts";
+import { configFile, readConfig, relayError, type RelayRecord, shellPath } from "./config.ts";
 import { type FoundSignIn, loginFix, originOf, readSignIn } from "./credentials.ts";
 import {
   type AdapterContext,
@@ -352,7 +352,7 @@ export const checkServer = (
     url.source === "ROTTA_MCP_URL"
       ? "ROTTA_MCP_URL"
       : url.source === "paths"
-        ? `\`rotta config set url <url> --path ${url.path}\``
+        ? `\`rotta config set url <url> --path ${shellPath(url.path ?? "")}\``
         : "`rotta config set url <url>`";
   if (answer === undefined || answer.kind === "unreachable") {
     return {
@@ -515,7 +515,7 @@ export const checkProject = (
     const another =
       project.source === "ROTTA_PROJECT"
         ? "set ROTTA_PROJECT to another, or unset it"
-        : `use another with \`rotta config set project <name> --path ${directory}\``;
+        : `use another with \`rotta config set project <name> --path ${shellPath(directory)}\``;
     return {
       ...found,
       status: "problem",

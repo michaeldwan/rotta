@@ -21,6 +21,7 @@ import {
   type ResolvedHooks,
   resolveHooks,
   ruleFor,
+  shellPath,
   urlError,
   withMcpPath,
 } from "./config.ts";
@@ -159,9 +160,10 @@ const resolveUrl = (
     }
     if (found.source === "config") return { missing: `\`url\` in ${file}: ${problem}`, fix };
     // The rule wins over the global `url`, so the fix is the rule's.
+    const rule = shellPath(found.path ?? "");
     return {
       missing: `\`paths[${JSON.stringify(found.path)}].url\` in ${file}: ${problem}`,
-      fix: `run \`rotta config set url <the server's MCP URL> --path ${found.path}\`, or \`rotta config unset url --path ${found.path}\` to use the global URL`,
+      fix: `run \`rotta config set url <the server's MCP URL> --path ${rule}\`, or \`rotta config unset url --path ${rule}\` to use the global URL`,
     };
   };
   const fromEnv = env["ROTTA_MCP_URL"];
@@ -207,7 +209,7 @@ const resolveProject = (
   configError: string | undefined,
 ): Effect.Effect<Found<ProjectSource> | Missing, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
-    const forDirectory = `run \`rotta config set project <name> --path ${dir}\`, which adds a \`paths\` rule to ${file}`;
+    const forDirectory = `run \`rotta config set project <name> --path ${shellPath(dir)}\`, which adds a \`paths\` rule to ${file}`;
     // The first source that names a project decides it: an unusable name there
     // is no project, not a reason to try the next source.
     const check = (
@@ -232,7 +234,7 @@ const resolveProject = (
       return check(
         { value: rule.value, source: "paths", file, path: rule.path },
         `\`paths[${JSON.stringify(rule.path)}].project\` in ${file}`,
-        `run \`rotta config set project <name> --path ${rule.path}\` with a usable name`,
+        `run \`rotta config set project <name> --path ${shellPath(rule.path)}\` with a usable name`,
       );
     }
     const inRepository = (yield* git(dir, ["rev-parse", "--is-inside-work-tree"], env)) === "true";
