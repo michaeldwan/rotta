@@ -415,7 +415,12 @@ export const checkSignIn = (
   if (answer?.kind === "answered") {
     return { ...stored, ...who, status: "ok", detail: "the server takes it" };
   }
-  return { ...stored, status: "unknown", detail: "stored, but the server couldn't check it" };
+  const until = stored.expires_at === undefined ? "" : ` until ${stored.expires_at}`;
+  return {
+    ...stored,
+    status: "unknown",
+    detail: `stored${until}, but the server couldn't check it`,
+  };
 };
 
 /** Why a server that didn't answer the `projects` tool couldn't say whether it has a project. */
