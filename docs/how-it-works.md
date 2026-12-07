@@ -19,20 +19,21 @@ A project holds three kinds of items:
 
 Each has a title, a Markdown body, comments, and a status (`open`, `done`, or
 `canceled`). IDs are plain numbers, counted per project and never reused; the
-dashboard displays them as `T12`.
+dashboard displays them as `T14`.
 
 Here is the signup work once planned:
 
 ```
-T12  plan  Email signup on the landing page
-├─ T13  task  Store subscribers
-├─ T14  task  Subscribe endpoint            (after T13)
-└─ T15  task  Signup form on the landing page
+T14  plan  Add landing page email signup
+├─ T15  task  Add subscribers table migration
+├─ T16  task  Implement POST /api/subscribe with IP rate limit   (after T15)
+├─ T17  task  Build signup form on the landing hero
+└─ T18  task  Add end-to-end test for signup and rate limiting   (after T16, T17)
 ```
 
 Use a nested plan when a sub-piece could have been asked for and verified on
 its own. If the signup also needed a new email provider set up from scratch,
-that could be a plan under `T12` with its own goals.
+that could be a plan under `T14` with its own goals.
 
 ### Ready, blocked, and reviewable
 
@@ -51,8 +52,8 @@ A plan whose tasks are all closed but whose goals haven't been verified yet
 reads **ready**, because verifying those goals is the work left. The dashboard
 labels that "Built, goals not checked."
 
-In the tree above, `T13` and `T15` are ready, `T14` is blocked on `T13`, and
-`T12` is blocked on its open tasks.
+In the tree above, `T15` and `T17` are ready, `T16` is blocked on `T15`, `T18`
+is blocked on `T16` and `T17`, and `T14` is blocked on its open tasks.
 
 Open notes never hold up a plan, so a plan can become `reviewable` with notes
 still open underneath. Those notes are what you go through in review.
@@ -63,16 +64,16 @@ a comment on each saying why. Notes underneath stay open.
 ## Goals
 
 A goal pairs an **outcome** (what will be true when done) with a
-**verification** (what to run or check to prove it). `T12` has two:
+**verification** (what to run or check to prove it). `T14` has two:
 
 ```
 1. Visitors can sign up from the landing page.
    Verification: run the site locally, submit the form with a new address,
    and see the address in the subscribers table.
 
-2. Signing up twice with the same address keeps one subscriber.
-   Verification: submit the same address twice locally; the table has one row
-   for it and the page thanks the visitor both times.
+2. Invalid addresses and repeated bursts are rejected cleanly.
+   Verification: submit a malformed address for inline validation, then send
+   6 rapid POSTs and confirm 429 with a Retry-After header.
 ```
 
 Goals start out **declared** and must be **approved** before any work under the
@@ -102,20 +103,20 @@ live somewhere it can read. In rotta, that's the plan above it. An agent
 picking up a task reads the task and every ancestor above it (their bodies,
 comments, and links) before writing any code.
 
-Put shared decisions on the plan once. `T12`'s body says addresses are stored
-lowercased and no confirmation email is sent yet, so `T13`, `T14`, `T15`, and
-any task added mid-run all inherit that context automatically. Comments work
-the same way: add "use the existing `db.ts` client" to `T12` mid-run, and every
-task starting after that sees it.
+Put shared decisions on the plan once. `T14`'s body says addresses are stored
+lowercased and no confirmation email is sent yet, so `T15`, `T16`, `T17`,
+`T18`, and any task added mid-run all inherit that context automatically.
+Comments work the same way: add "use the existing `db.ts` client" to `T14`
+mid-run, and every task starting after that sees it.
 
 ## Links
 
 Two link types shape execution order:
 
-- **Parent** (`T14` under `T12`): builds the tree. A task, plan, or note can
+- **Parent** (`T16` under `T14`): builds the tree. A task, plan, or note can
   have multiple parents, and a task or plan is held up if any parent is
   blocked.
-- **Blocks** (`T13` blocks `T14`): `T13` must finish before `T14` can start.
+- **Blocks** (`T15` blocks `T16`): `T15` must finish before `T16` can start.
 
 Tasks under a plan with no `blocks` link between them build in parallel. That's
 why planning splits tasks along separate files and adds `blocks` links only
@@ -142,33 +143,34 @@ The agent proposes the whole plan in one message, built from what you already
 settled in conversation:
 
 ```
-Purpose: visitors can leave their email on the landing page, and we keep
-it. No emails get sent yet.
+Plan: Add landing page email signup
 
-In scope: the form, an endpoint, a table. Out: confirmation emails,
-unsubscribe, the admin view.
+Purpose: visitors can leave their email on the landing hero and we store
+it. Out of scope: double opt-in emails, unsubscribe, admin UI.
 
 Tasks:
-- Store subscribers: a subscribers table, addresses unique and lowercased
-- Subscribe endpoint: POST /api/subscribe (after the table)
-- Signup form: on the landing page, posting to the endpoint
-  (in parallel with the other two)
+1. Add subscribers table migration (unique lowercased email)
+2. Implement POST /api/subscribe (after 1)
+3. Build signup form on the landing hero (in parallel with 1, 2)
+4. Add end-to-end test for signup (after 2, 3)
 
 Goals:
 1. Visitors can sign up from the landing page.
-   Verification: submit the form locally and see the address in the table.
-2. Signing up twice keeps one subscriber.
-   Verification: submit the same address twice; one row, thanks both times.
+   Verification: run the site locally, submit the form with a new address,
+   and see the address in the subscribers table.
 
-My call: a duplicate signup shows the same thanks message, rather than
-an "already subscribed" error.
+My call: submitting an existing email returns 200 with the same thanks
+message instead of an "already subscribed" error.
 ```
 
 The agent makes reasonable calls itself and flags any user-facing choices under
 "My call" so you can push back. It only asks a question up front if your
 request could mean two genuinely different plans.
 
-You reply with tweaks until it matches what you want. Once you agree, it files
+You reply with tweaks until it matches what you want. Here you ask it to also
+rate-limit the endpoint by IP and reject malformed addresses. The agent adds
+IP rate limiting to task 2, extends task 4 to test it, and adds the second
+goal shown under [Goals](#goals). Once you agree, it files
 the plan, tasks, and links in one write and approves the goals with "approved
 in conversation." If an existing note already described this work, that note
 becomes the plan.
@@ -180,11 +182,12 @@ verification can actually run. It fixes gaps and approves nested plan goals.
 Wording fixes on your goals are re-approved automatically; any change to a
 goal's meaning comes back to you.
 
-Planning ends with the plan's ID (`T12`), and its first tasks are ready.
+Planning ends with the plan's ID (`T14`), and its first tasks, `T15` and `T17`,
+are ready.
 
 ### Execute
 
-Run `/rotta:execute T12`. You can pass several plans or tasks at once.
+Run `/rotta:execute T14`. You can pass several plans or tasks at once.
 
 #### Before building
 
@@ -204,8 +207,8 @@ The coordinator claims every ready task and starts them all at once:
   closing the task.
 - As each task finishes, the coordinator commits its work, merges it into the
   run's branch (resolving conflicts), removes the worktree, closes the task,
-  and immediately kicks off whatever just became ready: as soon as `T13`
-  lands, `T14` starts.
+  and immediately kicks off whatever just became ready: as soon as `T15`
+  lands, `T16` starts.
 - When a nested plan finishes, the coordinator verifies its goals and fixes
   anything unmet before moving on.
 
@@ -215,21 +218,24 @@ Subagents record anything they notice outside their own task as notes under the
 plan. Suppose the form's subagent files two notes:
 
 ```
-T12  plan  Email signup on the landing page
-├─ T13  task  Store subscribers                  done
-├─ T14  task  Subscribe endpoint                 ready
-├─ T15  task  Signup form on the landing page    done
-├─ T16  note  Endpoint keeps trailing spaces in addresses
-└─ T17  note  Landing page has no privacy policy link
+T14  plan  Add landing page email signup
+├─ T15  task  Add subscribers table migration                    done
+├─ T16  task  Implement POST /api/subscribe with IP rate limit   ready
+├─ T17  task  Build signup form on the landing hero              done
+├─ T18  task  Add end-to-end test for signup and rate limiting   blocked
+├─ T19  note  Footer newsletter box still points to the old Mailchimp URL
+└─ T20  note  Double opt-in confirmation email is not wired up yet
 ```
 
 The coordinator triages open notes at the start, after each merge, and at the
 end:
 
-- **`T16`** is a defect inside the plan's scope, so it becomes a task under
-  `T12` and gets fixed in this run.
-- **`T17`** is new work nobody agreed to, so it stays a note with a recorded
-  reason.
+- **`T19`** and **`T20`** are work nobody agreed to: the footer box isn't part
+  of the signup form, and the plan left confirmation emails out of scope. Each
+  stays a note with a recorded reason.
+- A note reporting a defect inside the plan's scope, such as the endpoint
+  keeping trailing spaces in addresses, would become a task under `T14` and
+  get fixed in this run.
 - Any note already resolved by later work is closed with evidence.
 
 The coordinator can add, cancel, and reorder tasks freely, but it **never edits
@@ -269,21 +275,22 @@ You can customize execution, optionally per agent:
 
 The agent that ran the plan reports what you can now do and recommends what to
 do with each leftover note. Try what was built yourself, then answer. Any
-agent can pick the review up later: ask it to review `T12` with you. For each
+agent can pick the review up later: ask it to review `T14` with you. For each
 note, pick one:
 
 - **Fix it now:** a small tweak that doesn't change a goal; the agent makes it
   and closes the note.
 - **Add it to this plan:** goes back through planning, becomes a task or nested
-  plan under `T12`, and runs.
-- **Move it out:** leaves `T12` into the inbox for later, keeping a
-  `relates_to` link back to `T12`.
+  plan under `T14`, and runs.
+- **Move it out:** leaves `T14` into the inbox for later, keeping a
+  `relates_to` link back to `T14`.
 - **Drop it:** closes as `canceled` with a reason.
 
-For the signup plan, `T17` (the privacy policy link) moves out as separate
-work. If you decide duplicates should show "you're already subscribed" instead
-of the thanks message, that changes a goal, so it goes back through planning
-and re-runs.
+For the signup plan, `T19` (the footer box's old Mailchimp URL) is a one-line
+change, so the agent fixes it now. `T20` (the double opt-in email) moves out as
+separate work. If you decide a malformed address should be rejected by the
+server with an error page instead of inline in the form, that changes goal 2,
+so it goes back through planning and re-runs.
 
 Whenever review changes code, the project's checks and every goal's
 verification run again. When you're happy, merge or ship the branch yourself
@@ -324,7 +331,7 @@ comment on claimed work or file notes under it.
   <img width="760" alt="The rotta dashboard on Claimed with Claude Code and Codex holding separate tasks under the same plan, alongside approved goals, ready and blocked work, and an open note." src="images/dashboard-execute-light.png">
 </picture>
 
-*Claude Code and Codex holding separate tasks under the same plan in the Claimed view.*
+*Claude Code and Codex holding separate tasks under the same plan in the Claimed view. The plan shown is `T6`, another plan in the signup example's project.*
 
 ## Projects
 
@@ -338,7 +345,7 @@ call. See [Connect agents](connect-agents.md#choose-a-project). Project names
 can contain slashes, like `acme/web`.
 
 Every write records who made it: signed-in user, machine, agent, model, and
-session (whichever are known; dashboard writes record you). On `T12`, you can
+session (whichever are known; dashboard writes record you). On `T14`, you can
 see which machine and agent last touched each task, wrote each comment, or
 approved each goal.
 
