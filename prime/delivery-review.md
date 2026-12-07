@@ -60,5 +60,6 @@ close the plan yourself. A plan with no open notes closes on their acceptance al
 
     close {"id":<plan-id>,"status":"done","message":"<what the human accepted>"}
 
-If the work has landed, remove the run's worktree when it is clean. Then tell them the plan
-is closed and name each note you moved out.
+Then tell them the plan is closed and name each note you moved out. Leave the run's
+worktree in place: the session may be running inside it. Remove it only when the human
+asks, as the last step after the plan is closed.
