@@ -141,6 +141,13 @@ rotta runs on your own Cloudflare account, for free. Install the CLI, deploy
 the server, connect your agents, then run a first plan. None of it needs a
 clone of this repo.
 
+You need:
+
+- macOS or Linux, with Claude Code, Codex, pi, Antigravity or another MCP
+  client.
+- A Cloudflare account. The free plan is enough.
+- [Node](https://nodejs.org) 24, [pnpm](https://pnpm.io) and git, to deploy.
+
 ### 1. Install the CLI
 
 The `rotta` CLI is a single binary for macOS and Linux. Install it on each
@@ -171,19 +178,16 @@ Set up rotta on my Cloudflare account and help me connect my agent, following ht
 To do it by hand instead, follow the [Cloudflare guide](docs/cloudflare.md).
 
 <details>
-<summary><strong>What you get, what you need, and what it costs</strong></summary>
+<summary><strong>What you get and what it costs</strong></summary>
 
 A deployment is one Cloudflare Worker at a hostname you choose, behind
 Cloudflare Access so only the email addresses you list can sign in. Everyone
 on that list can read and write every project on the deployment. It's built
 from a small repo of your own that depends on `@michaeldwan/rotta-worker`.
 
-- **What you need:** a Cloudflare account with Zero Trust and R2 enabled, a
-  hostname (a subdomain on a domain you already have there, or a free
-  `workers.dev` address), [Node](https://nodejs.org) 24,
-  [pnpm](https://pnpm.io) and git.
-- **What it costs:** nothing. rotta fits within Cloudflare's free plans.
-  Enabling Zero Trust and R2 walks you through a $0 checkout.
+The hostname is a subdomain on a domain you already have on Cloudflare, or a
+free `workers.dev` address. It costs nothing: rotta fits within Cloudflare's
+free plans, and enabling Zero Trust and R2 walks you through a $0 checkout.
 
 </details>
 
