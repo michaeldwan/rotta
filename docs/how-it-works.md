@@ -249,7 +249,7 @@ changed:
 
 Anything that fails gets fixed and the pass repeats. Results are posted as a
 comment on the plan. A standalone task passed to execute closes now; a plan
-stays open and moves to **reviewable**.
+stays open and moves to **reviewable** until you accept the result.
 
 #### Hooks and model tiers
 
@@ -267,9 +267,10 @@ You can customize execution, optionally per agent:
 
 ### Review
 
-Ask your agent to review `T12` with you. It reads the plan and everything still
-open under it. Try what was built yourself, then walk through any leftover
-notes. For each note, pick one:
+The agent that ran the plan reports what you can now do and recommends what to
+do with each leftover note. Try what was built yourself, then answer. Any
+agent can pick the review up later: ask it to review `T12` with you. For each
+note, pick one:
 
 - **Fix it now:** a small tweak that doesn't change a goal; the agent makes it
   and closes the note.
@@ -286,7 +287,9 @@ and re-runs.
 
 Whenever review changes code, the project's checks and every goal's
 verification run again. When you're happy, merge or ship the branch yourself
-and close the plan from the dashboard or via your agent.
+and say so. The agent asks for a decision on any note you haven't settled, then
+closes the plan. With no notes left, it closes the plan on your word. You can
+also close it from the dashboard.
 
 ## Capture and the inbox
 
@@ -298,8 +301,8 @@ its history.
 
 `/rotta:triage` walks through your backlog with you: what's ready, stuck, in
 the inbox, untouched for two weeks, or looks like a duplicate. It reads each
-item before judging it, groups related ones, and presents one group at a time
-with a recommendation. It only applies changes you accept and only deletes what
+item before judging it, groups related ones, and presents a few groups per
+turn, each with a recommendation. It only applies changes you accept and only deletes what
 you explicitly name (deletion can't be undone).
 
 ## Claims

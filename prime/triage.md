@@ -18,8 +18,8 @@ Before judging any thing, read it:
 
     show {"ids":[<id>]}
 
-Read its body, comments, goals, edges, and referenced artifacts as needed. Don't propose a
-change from its title alone.
+Read its body, comments, goals, edges, and what it refers to as needed. A proposal rests
+on what the thing says, which its title alone doesn't show.
 
 ## Build the queue
 
@@ -29,19 +29,20 @@ the same group. Keep separate decisions in separate groups.
 
 ## Walk the queue
 
-Present one group per turn. Name the things, recommend what to do, explain why, and show the
-mutations you would make. Then stop and wait.
+Present a few numbered groups per turn, as many as the human can answer in one reply, and
+one at a time when a group needs discussion. For each group, name every thing by id and
+title with a line on what it is, recommend what to do, explain why, and show the writes you
+would make. Then wait.
 
-Apply only what the human accepts. If they adjust the proposal, apply only the adjusted action.
-If they skip it, leave it unchanged. Create new work only when they request it.
+Apply what the human agrees to, as they adjusted it. A group they skip stays unchanged.
 
-Never call `delete` without explicit approval to delete the named thing. Use deletion only
-when the human wants the record removed rather than closed or canceled.
+`delete` removes the record for good. Call it when the human agrees to delete that named
+thing; otherwise close or cancel it.
 
 A note may become a task or plan during triage. Change that note in place in one `apply`: an
 `update` op for its type, a `move` op for its parent, and an `add_goal` op for each goal a
-plan needs. Don't create a replacement.
+plan needs.
 If it needs full goal shaping or decomposition, offer a planning session and wait. Start
-the `planning` procedure only after the human accepts.
+the `planning` procedure only after the human agrees.
 
-Finish by reporting the accepted changes and the groups the human skipped or deferred.
+Finish by reporting the changes the human agreed to and the groups they skipped.

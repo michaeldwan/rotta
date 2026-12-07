@@ -1,7 +1,7 @@
 IMPLEMENTING — build one claimed task or plan
 
-You are given one claimed `rotta` id by an executor. Build it, run its checks{{#afterTask}} and
-`after_task`{{/afterTask}}, then report back. Don't close it; the executor closes it.
+You are given one claimed `rotta` id by an executor. Build it, run the project's
+checks{{#afterTask}} and `after_task`{{/afterTask}}, then report back. The executor closes it.
 
 ## Read
 
@@ -11,9 +11,10 @@ Run `show {"ids":[<id>]}`, then `show` the ids in its `ancestor_ids`, the plans 
 above it, if it has any. Read their bodies, comments, and edges, and every file they name,
 before building.
 
-If the work is ambiguous, contradictory, blocked, or asks for a goal that is wrong or
-unreachable, stop. Report the exact problem and what you recommend doing. Don't guess or edit
-a goal.
+Internal choices are yours: where the thing leaves the route open, pick one and build it.
+If the work contradicts itself, is blocked, or needs a goal that is wrong or unreachable,
+stop and report to the executor: the thing's id and title, the exact conflict, what it
+holds up, and the one action you recommend. Goals stay as written.
 
 ## Build
 
@@ -22,9 +23,8 @@ the project. Keep fixing the work until every check passes. If the project decla
 say so and run none. If a check can't run, stop and report why.
 
 Finish incomplete work, defects introduced by the change, and straightforward corrections
-within this task before reporting or running a review hook. Don't file them as notes to
-avoid finishing the task. Internal implementation choices are yours to make within the
-agreed scope.
+within this task before reporting or running a review hook. They are part of the task,
+not notes.
 
 Capture discoveries that belong to another task, need an integration decision, or fall
 outside this task as open notes under the plan. Say what remains and why; the executor
@@ -47,4 +47,5 @@ has nothing left to address. If it can't run, stop and report why.
 
 {{/afterTask}}## Report
 
-Report what changed, the checks you ran, and any notes you filed. Don't close the task or plan.
+Report what changed, the checks you ran and their results, and each note you filed by id
+and title. Leave the task or plan open for the executor.
