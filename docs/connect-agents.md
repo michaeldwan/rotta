@@ -449,13 +449,38 @@ current one) uses:
 A value it couldn't find has `missing`, what's missing, and `fix`, a command
 that supplies it. It reads only the config file, git, the environment and the
 process table, never the network, so it doesn't check the server or your
-sign-in. Agents run it too: when a session's directory has no project, the
+sign-in; [`rotta status`](#check-the-connection) does. Agents run it too: when a session's directory has no project, the
 server's instructions tell the agent to pass the project you name, or the
 `project.value` that `rotta identify` prints.
 
 ## Check the connection
 
-Start a new session in a repo and ask the agent to call the rotta `prime`
+```sh
+rotta status [<directory>]
+```
+
+`rotta status` shows, on one screen, what a directory (default: the current
+one) is connected to:
+
+- the CLI's version;
+- the server URL, whether the server answers, and its version;
+- whether you're signed in, who the server takes you to be, and when the
+  access token expires;
+- the directory's project, and whether the server has it, by name or alias;
+- the relay command setup recorded;
+- each agent's rotta integration: whether it's installed, and whether its
+  version matches the CLI's release. A dev build of the CLI doesn't compare
+  them.
+
+A problem has its fix under it. Status asks the server two quick questions,
+the `projects` tool and `/_/me`, and changes nothing: it doesn't renew an
+expired sign-in, since a renewal has to be saved to `credentials.json`. The
+relay renews it on its next call. With `--json` it prints each check as
+`{status, detail, fix?}` with its own fields, where `status` is `ok`,
+`problem`, `unknown` (couldn't be checked) or `none` (an agent that isn't
+installed), and `ok` is false when any check found a problem.
+
+To check from inside an agent, start a new session in a repo and ask the agent to call the rotta `prime`
 tool with the `reference` topic, then to `list` the project's things. `prime`
 answers whenever the server is reachable and you're signed in. `list` also
 needs a project the server has.

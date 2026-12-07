@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The `rotta` CLI: connects this machine's harnesses to a server, once,
-// with setup; signs in to a server for the relay with login and logout;
-// edits the config file that decides a directory's server, project and
+// with setup; shows what they're connected to, and whether it works, with
+// status; signs in to a server for the relay with login and logout; edits
+// the config file that decides a directory's server, project and
 // hooks with config; and copies whole projects between local SQLite files
 // and a rotta Worker with push and pull. Two commands are for agents and
 // harnesses, and stay out of help: identify says which server, project and
@@ -18,9 +19,18 @@ import { layerBuiltIns, layerFormatter } from "./help.ts";
 import { identify } from "./identify.ts";
 import { jsonFlag, printResult } from "./output.ts";
 import { layerServices, runMain } from "./platform.ts";
-import { configText, loginText, logoutText, pullText, pushText, setupText } from "./readable.ts";
+import {
+  configText,
+  loginText,
+  logoutText,
+  pullText,
+  pushText,
+  setupText,
+  statusText,
+} from "./readable.ts";
 import { runRelay } from "./relay.ts";
 import { runningCli, runSetup } from "./setup.ts";
+import { runStatus } from "./status.ts";
 import { resolveDirectory } from "./StoreDirectory.ts";
 import { pullProject, pushProject } from "./transfer.ts";
 import { version } from "./version.ts";
@@ -109,6 +119,32 @@ const setupCommand = Command.make(
       description: "Print an MCP server entry for any other agent, and install the skills",
     },
     { command: "rotta setup --remove codex", description: "Take rotta out of Codex" },
+  ]),
+);
+
+const statusCommand = Command.make(
+  "status",
+  {
+    directory: Argument.String("directory").pipe(
+      Argument.withDescription("The directory whose project to check. Default: the current one"),
+      Argument.optional,
+    ),
+  },
+  ({ directory }) =>
+    Effect.flatMap(runStatus({ cwd: Option.getOrUndefined(directory) }), (report) =>
+      printResult(report, statusText, { indent: true }),
+    ),
+).pipe(
+  Command.withShortDescription("Show what this machine is connected to"),
+  Command.withDescription(
+    "Show the CLI's version, the server this directory uses and whether it answers, the sign-in, the directory's project, and each agent's rotta integration. Changes nothing.",
+  ),
+  Command.withExamples([
+    { command: "rotta status", description: "Check this directory's connection" },
+    {
+      command: "rotta status ~/src/acme",
+      description: "Check the server and project another directory uses",
+    },
   ]),
 );
 
@@ -495,7 +531,10 @@ const mcpCommand = Command.make(
 const rotta = Command.make("rotta").pipe(
   Command.withDescription("connect your coding agents to a rotta server"),
   Command.withSubcommands([
-    { group: "SET UP", commands: [setupCommand, loginCommand, logoutCommand, configCommand] },
+    {
+      group: "SET UP",
+      commands: [setupCommand, statusCommand, loginCommand, logoutCommand, configCommand],
+    },
     { group: "PROJECTS", commands: [pushCommand, pullCommand] },
     identifyCommand,
     mcpCommand,

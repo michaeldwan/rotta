@@ -21,7 +21,7 @@ describe("rotta --help", () => {
         ?.split("\n")
         .slice(1)
         .map((line) => line.trim().split(/\s+/)[0]);
-    assert.deepStrictEqual(commands("SET UP"), ["setup", "login", "logout", "config"]);
+    assert.deepStrictEqual(commands("SET UP"), ["setup", "status", "login", "logout", "config"]);
     assert.deepStrictEqual(commands("PROJECTS"), ["push", "pull"]);
     assert.deepStrictEqual(commands("FLAGS"), ["-h,", "-v,", "--completions", "--json"]);
     assert.notMatch(result.stdout, /identify|\bmcp\b|--wizard|--log-level/);

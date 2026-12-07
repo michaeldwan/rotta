@@ -5,6 +5,7 @@ import type { HarnessAdapter, StepResult } from "./harnesses/adapter.ts";
 import { adapters as knownAdapters } from "./harnesses/index.ts";
 import type { TextStyle } from "./output.ts";
 import type { HarnessReport, SetupReport } from "./setup.ts";
+import type { Check, StatusReport } from "./status.ts";
 import type { PullResult, PushResult } from "./transfer.ts";
 
 /** `text` with every line after the first indented by `indent` spaces. */
@@ -175,6 +176,91 @@ export const setupText = (
     if (next !== undefined) sections.push(next);
   }
   return sections.join("\n\n");
+};
+
+// ---------------------------------------------------------------------------
+// rotta status
+
+/** A time as a person reads it: to the second, in UTC. */
+const time = (iso: string): string => iso.replace(/\.\d+Z$/, "Z").replace("T", " ");
+
+/** What the sign-in line says after its mark. */
+const signInLine = (check: StatusReport["sign_in"]): string => {
+  const as = check.user === undefined ? "" : ` as ${check.user}`;
+  if (check.needed === false)
+    return `none needed on loopback${as === "" ? "" : `; you're ${check.user}`}`;
+  if (check.status !== "ok") return check.detail;
+  const expiry =
+    check.expires_at === undefined
+      ? ""
+      : check.renews === true
+        ? `; the relay renews it after ${time(check.expires_at)}`
+        : `; it expires at ${time(check.expires_at)}, then run \`rotta login\``;
+  return `signed in${as}${expiry}`;
+};
+
+/** What the server line says after its mark. */
+const serverLine = (check: StatusReport["server"]): string => {
+  if (check.url === undefined) return check.detail;
+  const from =
+    check.source === "ROTTA_MCP_URL"
+      ? " (from ROTTA_MCP_URL)"
+      : check.source === "paths"
+        ? ` (from the config file's rule for ${check.path})`
+        : "";
+  if (check.status !== "ok") return `${check.url}${from}: ${check.detail}`;
+  if (check.version === undefined) return `${check.url}${from}, ${check.detail}`;
+  return `${check.url}${from}, version ${check.version}`;
+};
+
+/**
+ * `rotta status` for a person: the CLI's version and config file, then a
+ * line per check, marked ✓, ✗ with the fix below, ? when it couldn't be
+ * checked, or – for an agent that isn't installed.
+ */
+export const statusText = (report: StatusReport, style: TextStyle): string => {
+  const mark = (check: Check): string =>
+    ({ ok: style.good("✓"), problem: style.bad("✗"), unknown: "?", none: style.dim("–") })[
+      check.status
+    ];
+  const project = report.project;
+  const connection: ReadonlyArray<readonly [string, Check, string]> = [
+    ["Server", report.server, serverLine(report.server)],
+    ["Sign-in", report.sign_in, signInLine(report.sign_in)],
+    [
+      "Project",
+      project,
+      project.name === undefined ? project.detail : `${project.name}, ${project.detail}`,
+    ],
+    ["Relay", report.relay, report.relay.detail],
+  ];
+  const agents = report.integrations.map(
+    (check) =>
+      [
+        check.title,
+        check,
+        check.status === "none" ? style.dim("not installed") : check.detail,
+      ] as const,
+  );
+  const width = Math.max(...[...connection, ...agents].map(([title]) => title.length)) + 2;
+  const lines = (rows: ReadonlyArray<readonly [string, Check, string]>) =>
+    rows
+      .map(([title, check, text]) => {
+        const fix =
+          check.status === "problem" && check.fix !== undefined ? `\nFix: ${check.fix}` : "";
+        return `${mark(check)} ${title.padEnd(width)}${hang(`${text}${fix}`, width + 2)}`;
+      })
+      .join("\n");
+  const config = report.config;
+  const head = [
+    `rotta ${report.cli.version}`,
+    style.dim(
+      `Config: ${config.file}${config.exists ? "" : " (none yet)"}${config.error === undefined ? "" : ` (${config.error})`}`,
+    ),
+  ];
+  return [head.join("\n"), lines(connection), ...(agents.length > 0 ? [lines(agents)] : [])].join(
+    "\n\n",
+  );
 };
 
 // ---------------------------------------------------------------------------

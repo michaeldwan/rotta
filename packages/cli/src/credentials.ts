@@ -326,15 +326,37 @@ export const removeSignIn = (
     );
   });
 
+/** A server's stored sign-in as `readSignIn` finds it. */
+export interface FoundSignIn {
+  /** The credentials file. */
+  readonly file: string;
+  /** The sign-in, when the file holds one for the server. */
+  readonly entry?: StoredSignIn;
+  /** Why the file can't be used, when it can't. */
+  readonly error?: string;
+}
+
+/**
+ * The stored sign-in for the server at `url`'s origin, as it is: read only,
+ * never refreshed, with why the file can't be used when it can't.
+ */
+export const readSignIn = (
+  url: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Effect.Effect<FoundSignIn, never, Files> =>
+  Effect.gen(function* () {
+    const file = yield* credentialsFile(env);
+    const { content, error } = yield* read(file);
+    const entry = content.servers[originOf(url)];
+    return { file, ...(entry !== undefined ? { entry } : {}), ...(error ? { error } : {}) };
+  });
+
 /** The stored sign-in for the server at `url`'s origin, as it is, without refreshing it. */
 export const storedSignIn = (
   url: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Effect.Effect<StoredSignIn | undefined, never, Files> =>
-  Effect.gen(function* () {
-    const file = yield* credentialsFile(env);
-    return (yield* read(file)).content.servers[originOf(url)];
-  });
+  Effect.map(readSignIn(url, env), (found) => found.entry);
 
 /**
  * How a request to the server at a URL is signed in:
