@@ -253,6 +253,106 @@ describe("rotta doctor", () => {
     }).pipe(withServices),
   );
 
+  it.live("counts the relay run with another server's ROTTA_MCP_URL as another server", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repo = yield* broken(s);
+      const cli = yield* fakeBinary(s);
+      const relay = (url: string) =>
+        JSON.stringify({
+          mcpServers: { rotta: { command: "rotta", args: ["mcp"], env: { ROTTA_MCP_URL: url } } },
+        });
+      yield* promise(async () => {
+        await writeFile(join(repo, ".mcp.json"), relay("https://other.example"));
+        // The server this directory uses, spelled without its /mcp path, isn't another.
+        await writeFile(join(s.home, "src", ".mcp.json"), relay("http://127.0.0.1:8787"));
+      });
+      const report = yield* runDoctor(options(s, repo, [], cli));
+      const check = byName(report)["mcp_json"];
+      assert.include(check, { status: "problem" });
+      assert.include(check?.detail, "ROTTA_MCP_URL https://other.example");
+      assert.notInclude(check?.detail, join(s.home, "src", ".mcp.json"));
+    }).pipe(withServices),
+  );
+
+  it.live("finds a relay record no integration of this release can run", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repo = yield* promise(() =>
+        s.repository("src/rotta", { origin: "git@github.com:me/rotta.git" }),
+      );
+      const cli = yield* fakeBinary(s);
+      const relayWith = (relay: unknown) =>
+        Effect.gen(function* () {
+          yield* promise(() => s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay }));
+          return byName(yield* runDoctor(options(s, repo, [], cli)))["relay"];
+        });
+
+      // An earlier rotta's record: setup replaces it once the integrations are on this release.
+      const earlier = yield* relayWith({ node: "/bin/node", cli: "/opt/rotta/main.js" });
+      assert.include(earlier, { status: "problem", earlier: true });
+      assert.include(earlier?.fix, "rotta setup");
+      assert.isUndefined(earlier?.repair);
+
+      const relative = yield* relayWith({ command: "rotta" });
+      assert.include(relative, { status: "problem", fix: "run `rotta setup`" });
+      assert.include(relative?.detail, "absolute path");
+      assert.isString(relative?.repair);
+
+      // A command that runs, but isn't rotta.
+      const other = join(s.home, "bin", "node");
+      yield* promise(async () => {
+        await mkdir(dirname(other), { recursive: true });
+        await writeFile(other, '#!/bin/sh\necho "v24.0.0"\n', { mode: 0o755 });
+      });
+      const notRotta = yield* relayWith({ command: other });
+      assert.include(notRotta, { status: "problem" });
+      assert.include(notRotta?.detail, "isn't rotta");
+      assert.isString(notRotta?.repair);
+    }).pipe(withServices),
+  );
+
+  it.live("turns an integration that's turned off back on", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      yield* promise(() => s.writeConfig({ url: "http://127.0.0.1:8787/mcp" }));
+      const repo = yield* promise(() =>
+        s.repository("src/rotta", { origin: "git@github.com:me/rotta.git" }),
+      );
+      const cli = yield* fakeBinary(s);
+      const codex = { registered: "/bin/false", disabled: true };
+      const adapter: HarnessAdapter = {
+        ...codexLike(codex),
+        register: (context) =>
+          Effect.sync(() => {
+            codex.registered = context.relay("codex").command;
+            codex.disabled = false;
+            return changed("enabled rotta@rotta");
+          }),
+        installedVersion: () =>
+          Effect.sync(() => ({
+            integration: "rotta@rotta",
+            version: "2026.12.3",
+            disabled: codex.disabled,
+            updateFix: () => "update it",
+          })),
+      };
+      const found = byName(yield* runDoctor(options(s, repo, [adapter], cli)))["integration:codex"];
+      assert.include(found, { status: "problem", disabled: true, fix: "run `rotta setup`" });
+      assert.include(found?.detail, "turned off");
+      assert.isString(found?.repair);
+      assert.isTrue(codex.disabled);
+
+      const report = yield* runDoctor({ ...options(s, repo, [adapter], cli), fix: "all" });
+      assert.deepInclude(
+        report.fixes.map((fix) => [fix.check, fix.status]),
+        ["integration:codex", "fixed"],
+      );
+      assert.strictEqual(byName(report)["integration:codex"]?.status, "ok");
+      assert.isFalse(codex.disabled);
+    }).pipe(withServices),
+  );
+
   it.live("asks before each fix, and leaves the ones it's told not to make", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

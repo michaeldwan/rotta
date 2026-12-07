@@ -516,7 +516,7 @@ export const runSetup = (
         });
       }
       hadRecord = config.relay !== undefined;
-      const found = yield* findUrl(given, config.url, env, options.cwd);
+      const found = yield* findUrl(given, env, options.cwd);
       url = {
         ...found,
         changed: given !== undefined && (yield* editConfig("url", given, {}, env)).changed,
@@ -622,28 +622,36 @@ export const runSetup = (
     };
   });
 
-/** The URL given, else the one already configured, with a note when the config file doesn't hold it. */
+/**
+ * The URL given, else the one already configured, with a note when it's
+ * ROTTA_MCP_URL's and the config file doesn't give the same one.
+ */
 const findUrl = (
   given: string | undefined,
-  configured: unknown,
   env: NodeJS.ProcessEnv,
   cwd: string | undefined,
 ): Effect.Effect<{ readonly value: string; readonly note?: string }, SetupError, SetupServices> =>
   Effect.gen(function* () {
     if (given !== undefined) return { value: given };
-    const { url } = yield* identify({ cwd, env, processes: Effect.succeed(undefined) });
+    const resolve = (env: NodeJS.ProcessEnv) =>
+      Effect.map(
+        identify({ cwd, env, processes: Effect.succeed(undefined) }),
+        (identity) => identity.url,
+      );
+    const url = yield* resolve(env);
     if (url.value === undefined) {
       return yield* new SetupError({
         message: `${url.missing}: pass --url <the server's MCP URL>`,
       });
     }
+    // What a harness that doesn't pass the shell's environment on resolves:
+    // the config file's `paths` rule for this directory, else its `url`.
     const held =
-      typeof configured === "string" &&
-      urlError(configured) === undefined &&
-      withMcpPath(configured) === url.value;
+      url.source !== "ROTTA_MCP_URL" ||
+      (yield* resolve({ ...env, ROTTA_MCP_URL: undefined })).value === url.value;
     return {
       value: url.value,
-      ...(url.source === "ROTTA_MCP_URL" && !held
+      ...(!held
         ? {
             note: "the URL is ROTTA_MCP_URL's, which the config file doesn't hold; a harness that doesn't pass your shell's environment on, such as Codex, won't see it. Pass it with --url to save it.",
           }

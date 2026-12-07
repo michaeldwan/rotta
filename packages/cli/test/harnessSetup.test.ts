@@ -195,6 +195,19 @@ describe("rotta setup", () => {
       const differs = yield* setup(s, { env: withEnv("http://127.0.0.1:9999"), adapters: [] });
       assert.strictEqual(differs.url?.value, "http://127.0.0.1:9999/mcp");
       assert.match(differs.url?.note ?? "", /ROTTA_MCP_URL/);
+      // A `paths` rule for the directory gives another URL than the file's `url`.
+      yield* promise(() =>
+        s.writeConfig({
+          url: "http://127.0.0.1:8787",
+          paths: { [s.home]: { url: "http://127.0.0.1:9999" } },
+        }),
+      );
+      const ruled = yield* setup(s, {
+        env: withEnv("http://127.0.0.1:8787"),
+        adapters: [],
+        cwd: s.home,
+      });
+      assert.match(ruled.url?.note ?? "", /ROTTA_MCP_URL/);
     }).pipe(withServices),
   );
 
@@ -503,6 +516,10 @@ describe("rotta setup, checking the integrations' versions", () => {
     assert.isAbove(compareVersions("2027.1.1", "2026.12.9")!, 0);
     assert.strictEqual(compareVersions("2026.12.3", "2026.12.3"), 0);
     assert.isBelow(compareVersions("2026.12.3-rc.1", "2026.12.3")!, 0);
+    assert.isAbove(compareVersions("2026.12.3-rc.10", "2026.12.3-rc.2")!, 0);
+    assert.isBelow(compareVersions("2026.12.3-rc", "2026.12.3-rc.1")!, 0);
+    assert.isBelow(compareVersions("2026.12.3-1", "2026.12.3-alpha")!, 0);
+    assert.isBelow(compareVersions("2026.12.3-alpha", "2026.12.3-beta")!, 0);
     assert.isUndefined(compareVersions("dev abc 2026-12-06T00:00:00Z", "2026.12.3"));
   });
 

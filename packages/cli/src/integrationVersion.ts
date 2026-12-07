@@ -50,6 +50,26 @@ export const expectedVersion = (
 
 const releaseVersion = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/;
 
+const numeric = /^\d+$/;
+
+/**
+ * Orders two prerelease suffixes as SemVer does: identifier by identifier,
+ * numbers by value and below words, and a shorter list first when it's the
+ * start of the longer one.
+ */
+const comparePrerelease = (a: string, b: string): number => {
+  const [left, right] = [a.split("."), b.split(".")];
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const [one, two] = [left[index]!, right[index]!];
+    if (one === two) continue;
+    const [oneNumber, twoNumber] = [numeric.test(one), numeric.test(two)];
+    if (oneNumber && twoNumber) return Number(one) - Number(two);
+    if (oneNumber !== twoNumber) return oneNumber ? -1 : 1;
+    return one < two ? -1 : 1;
+  }
+  return left.length - right.length;
+};
+
 /**
  * Orders two release versions, `YYYY.M.N` with an optional `-suffix`: below
  * zero when `a` is older, above when newer, 0 when they're the same. A
@@ -68,7 +88,7 @@ export const compareVersions = (a: string, b: string): number | undefined => {
   if (one === two) return 0;
   if (one === undefined) return 1;
   if (two === undefined) return -1;
-  return one < two ? -1 : 1;
+  return comparePrerelease(one, two);
 };
 
 /** An integration's installed version, what it should be, and the step that reports them. */

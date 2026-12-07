@@ -155,6 +155,8 @@ export interface InstalledVersion {
   readonly integration: string;
   /** The version its manifest gives. */
   readonly version: string;
+  /** Installed but turned off in the harness, which then doesn't load it. */
+  readonly disabled?: boolean;
   /** How to bring it up to a newer `expected` version, for a report's fix. */
   readonly updateFix: (expected: string) => string;
 }

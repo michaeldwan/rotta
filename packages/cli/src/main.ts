@@ -18,7 +18,7 @@ import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } fro
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
 import { type FixMode, runDoctor } from "./doctor.ts";
 import { layerBuiltIns, layerFormatter } from "./help.ts";
-import { identify } from "./identify.ts";
+import { detectHarness, identify } from "./identify.ts";
 import { jsonFlag, printResult, printsJson, textStyle } from "./output.ts";
 import { layerServices, runMain } from "./platform.ts";
 import {
@@ -166,10 +166,12 @@ const doctorCommand = Command.make(
   ({ fix, directory }) =>
     Effect.gen(function* () {
       // It asks before each fix only where a person can answer: at a
-      // terminal, printing text. An agent, or --json, gets the report alone.
+      // terminal, printing text, with no agent among its parents. An agent,
+      // even one that asked for text, or --json, gets the report alone.
       const json = yield* printsJson(yield* jsonFlag);
       const { canPrompt, canColor } = yield* TerminalCapabilities.TerminalCapabilities;
-      const mode: FixMode = fix ? "all" : !json && canPrompt ? "ask" : "none";
+      const asks = !json && canPrompt && (yield* detectHarness()).name === "unknown";
+      const mode: FixMode = fix ? "all" : asks ? "ask" : "none";
       const terminal = yield* Terminal.Terminal;
       const cli = Option.getOrUndefined(yield* Effect.option(runningCli()));
       let shown = false;

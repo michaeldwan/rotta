@@ -181,6 +181,13 @@ describe("the claude-code adapter", () => {
       assert.strictEqual(found?.integration, "rotta@rotta");
       assert.strictEqual(found?.version, "2026.12.2");
       assert.include(found?.updateFix("2026.12.3"), "rotta@rotta 2026.12.3");
+      assert.isUndefined(found?.disabled);
+      const off = yield* read(
+        context(
+          fakeClaude({ marketplace: github, plugin: { enabled: false, version: "2026.12.2" } }),
+        ),
+      );
+      assert.isTrue(off?.disabled);
       const failed = yield* Effect.flip(
         read(context(fakeClaude({ marketplace: github, plugin: { enabled: true, version: "" } }))),
       );

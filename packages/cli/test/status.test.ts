@@ -32,6 +32,7 @@ const fakeServer = (
     readonly projects?: ReadonlyArray<{ name: string; aliases: ReadonlyArray<string> }>;
     readonly user?: string;
     readonly accept?: string;
+    readonly toolError?: string;
   } = {},
 ) => {
   const seen: Array<Seen> = [];
@@ -49,14 +50,18 @@ const fakeServer = (
     if (url.pathname === "/_/me") return Response.json({ user: options.user ?? "dev@example.com" });
     const body = JSON.parse(String(init?.body)) as { id: number };
     const items = options.projects ?? [];
+    const _meta = { "io.modelcontextprotocol/serverInfo": { name: "rotta", version: "2026.12.3" } };
     return Response.json({
       jsonrpc: "2.0",
       id: body.id,
-      result: {
-        _meta: { "io.modelcontextprotocol/serverInfo": { name: "rotta", version: "2026.12.3" } },
-        content: [{ type: "text", text: JSON.stringify({ items }) }],
-        structuredContent: { items },
-      },
+      result:
+        options.toolError !== undefined
+          ? { _meta, isError: true, content: [{ type: "text", text: options.toolError }] }
+          : {
+              _meta,
+              content: [{ type: "text", text: JSON.stringify({ items }) }],
+              structuredContent: { items },
+            },
     });
   }) as typeof fetch;
   return { fetchFn, seen };
@@ -198,6 +203,14 @@ describe("rotta status", () => {
       assert.include(report.project, { status: "problem", name: "nowhere", on_server: false });
       assert.include(report.project.fix, "rotta config set project");
       assert.isFalse(report.ok);
+      // ROTTA_PROJECT comes before the config file, so the fix is to change it.
+      const fromEnv = yield* status(s, {
+        fetchFn: server.fetchFn,
+        env: { ...s.env, ROTTA_PROJECT: "nowhere" },
+      });
+      assert.include(fromEnv.project, { status: "problem", source: "ROTTA_PROJECT" });
+      assert.include(fromEnv.project.fix, "ROTTA_PROJECT");
+      assert.notInclude(fromEnv.project.fix, "rotta config set project");
     }).pipe(withServices),
   );
 
@@ -209,6 +222,19 @@ describe("rotta status", () => {
       assert.include(report.server.detail, "ECONNREFUSED");
       assert.isDefined(report.server.fix);
       assert.include(report.project, { status: "unknown", name: "rotta" });
+      assert.isFalse(report.ok);
+    }).pipe(withServices),
+  );
+
+  it.live("reports a projects tool that fails as the server's problem", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const report = yield* status(s, {
+        fetchFn: fakeServer({ toolError: "the directory is unavailable" }).fetchFn,
+      });
+      assert.include(report.server, { status: "problem", answers: true, version: "2026.12.3" });
+      assert.include(report.server.detail, "the directory is unavailable");
+      assert.include(report.project, { status: "unknown" });
       assert.isFalse(report.ok);
     }).pipe(withServices),
   );
@@ -292,7 +318,11 @@ describe("rotta status", () => {
 
   it.live("reports a stored sign-in it can't read, rather than failing", () =>
     Effect.gen(function* () {
-      for (const entry of [null, { access_token: "a1", expires_at: "soon" }]) {
+      for (const entry of [
+        null,
+        { access_token: "a1", expires_at: "soon" },
+        { access_token: "a1", expires_at: 1e300 },
+      ]) {
         const s = yield* scratch;
         yield* promise(async () => {
           await mkdir(dirname(s.credentialsFile), { recursive: true });
@@ -330,8 +360,10 @@ describe("rotta status", () => {
           adapter("missing", undefined),
           adapter("absent", undefined, false),
           adapter("unreadable", new Error("it printed nonsense")),
+          { ...adapter("hung", "2026.12.3"), installedVersion: () => Effect.never },
           { ...adapter("generic", "2026.12.3"), onlyWhenNamed: true },
         ],
+        agentTimeoutMs: 200,
       });
       const byName = Object.fromEntries(report.integrations.map((check) => [check.name, check]));
       assert.deepStrictEqual(Object.keys(byName), [
@@ -340,6 +372,7 @@ describe("rotta status", () => {
         "missing",
         "absent",
         "unreadable",
+        "hung",
       ]);
       assert.include(byName["current"], {
         status: "ok",
@@ -359,6 +392,9 @@ describe("rotta status", () => {
       });
       assert.include(byName["absent"], { status: "none", agent_installed: false });
       assert.include(byName["unreadable"], { status: "unknown" });
+      // An agent that doesn't answer is reported, not waited on.
+      assert.include(byName["hung"], { status: "unknown" });
+      assert.include(byName["hung"]?.detail, "didn't answer");
       assert.isFalse(report.ok);
     }).pipe(withServices),
   );

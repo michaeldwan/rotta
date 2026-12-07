@@ -41,6 +41,7 @@ import { compareVersions } from "./integrationVersion.ts";
 import { runProgram } from "./runProgram.ts";
 import { installBinary, relayRecord, type RunningCli } from "./setup.ts";
 import {
+  askAgent,
   type Check,
   type Inspection,
   inspect,
@@ -259,9 +260,10 @@ const checkRelay = (
         ...(apply === undefined ? {} : { apply }),
       };
     };
-    if (status.status === "problem") return broken(status.detail);
-    // The record of an earlier rotta: `rotta setup` replaces it, once every integration can read the new one.
-    if (record === undefined) return { check: { ...check, ...status } };
+    // An earlier rotta's integrations read only its record, so setup, which
+    // checks their versions first, replaces it.
+    if (status.earlier === true) return { check: { ...check, ...status } };
+    if (status.status === "problem" || record === undefined) return broken(status.detail);
 
     const line = `\`${commandLine(record)}\``;
     const info = yield* fs.stat(record.command).pipe(Effect.option);
@@ -289,7 +291,13 @@ const checkRelay = (
         `the recorded relay, ${line}, exited ${ran.success.exitCode} on --version${output === "" ? "" : `: ${output.slice(0, 300)}`}`,
       );
     }
-    const reported = ran.success.stdout.trim().replace(/^rotta /, "");
+    const printed = ran.success.stdout.trim();
+    if (!printed.startsWith("rotta ")) {
+      return broken(
+        `the recorded relay, ${line}, isn't rotta: it printed ${printed === "" ? "nothing" : `\`${printed.split("\n")[0]!.slice(0, 100)}\``} for --version`,
+      );
+    }
+    const reported = printed.replace(/^rotta /, "");
 
     // The Claude Code plugin's launcher reads the `relay` file, not config.json.
     const file = yield* relayFile(env);
@@ -386,6 +394,15 @@ const checkMcpJson = (
     };
   });
 
+/** Whether `named` is the server at `url`. */
+const sameServer = (named: string, url: string | undefined): boolean => {
+  try {
+    return url !== undefined && withMcpPath(named) === url;
+  } catch {
+    return false;
+  }
+};
+
 /** What a `.mcp.json`'s `rotta` entry runs when it isn't the relay, or undefined when it is. */
 const otherServer = (
   entry: unknown,
@@ -396,18 +413,20 @@ const otherServer = (
   if (!isObject(entry)) return "an entry that isn't an object";
   if (typeof entry["url"] === "string") {
     const named = entry["url"];
-    let same = false;
-    try {
-      same = url !== undefined && withMcpPath(named) === url;
-    } catch {}
-    return same ? undefined : `the server at ${named}`;
+    return sameServer(named, url) ? undefined : `the server at ${named}`;
   }
   if (typeof entry["command"] === "string") {
     const command = entry["command"];
     const args = Array.isArray(entry["args"]) ? entry["args"].map(String) : [];
+    const shown = `\`${[command, ...args].join(" ")}\``;
     const relay =
       args.includes("mcp") && (command === record?.command || path.basename(command) === "rotta");
-    return relay ? undefined : `\`${[command, ...args].join(" ")}\``;
+    if (!relay) return shown;
+    // The relay reaches the server its environment's ROTTA_MCP_URL names before the config file's.
+    const named = isObject(entry["env"]) ? entry["env"]["ROTTA_MCP_URL"] : undefined;
+    return typeof named !== "string" || named === "" || sameServer(named, url)
+      ? undefined
+      : `${shown} with ROTTA_MCP_URL ${named}`;
   }
   return "an entry with no command or URL";
 };
@@ -495,7 +514,7 @@ const setUpAgain = (
     return done.length > 0 ? done.join(", ") : "nothing changed";
   });
 
-/** An agent's integration check, with setup's steps as the fix when it's missing or behind this CLI. */
+/** An agent's integration check, with setup's steps as the fix when it's missing, turned off, or behind this CLI. */
 const integrationFinding = (integration: IntegrationCheck, inspection: Inspection): Finding => {
   const { name, ...rest } = integration;
   const check: DoctorCheck = {
@@ -513,6 +532,15 @@ const integrationFinding = (integration: IntegrationCheck, inspection: Inspectio
   if (installed === undefined) {
     return {
       check: { ...check, repair: `install rotta in ${integration.title}, as \`rotta setup\` does` },
+      apply: setUpAgain(adapter, inspection, ["register", "installSkills"]),
+    };
+  }
+  if (integration.disabled === true) {
+    return {
+      check: {
+        ...check,
+        repair: `turn ${integration.integration ?? "its integration"} on in ${integration.title}, as \`rotta setup\` does`,
+      },
       apply: setUpAgain(adapter, inspection, ["register", "installSkills"]),
     };
   }
@@ -558,7 +586,10 @@ const checkRegistrations = (
             },
           };
         }
-        const read = yield* adapter.registration!(inspection.context).pipe(Effect.result);
+        const read = yield* askAgent(
+          adapter.registration!(inspection.context),
+          inspection.agentTimeoutMs,
+        ).pipe(Effect.result);
         if (read._tag === "Failure") {
           return {
             check: {

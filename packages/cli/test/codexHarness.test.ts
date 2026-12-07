@@ -203,6 +203,13 @@ describe("the codex adapter", () => {
       assert.strictEqual(found?.integration, "rotta@rotta");
       assert.strictEqual(found?.version, "2026.12.1");
       assert.include(found?.updateFix("2026.12.3"), "rotta@rotta 2026.12.3");
+      assert.isUndefined(found?.disabled);
+      const off = yield* read(
+        context(
+          yield* promise(() => fakeCodex({ marketplace: github, plugin: { enabled: false } })),
+        ),
+      );
+      assert.isTrue(off?.disabled);
     }).pipe(withServices),
   );
 

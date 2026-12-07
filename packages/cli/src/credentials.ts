@@ -362,7 +362,10 @@ export interface FoundSignIn {
 const wellFormed = (entry: unknown): entry is StoredSignIn =>
   isObject(entry) &&
   typeof entry["access_token"] === "string" &&
-  (entry["expires_at"] === undefined || Number.isFinite(entry["expires_at"])) &&
+  // An expiry is a time a Date can hold, which every finite number isn't.
+  (entry["expires_at"] === undefined ||
+    (typeof entry["expires_at"] === "number" &&
+      !Number.isNaN(new Date(entry["expires_at"]).getTime()))) &&
   (entry["refresh_token"] === undefined || typeof entry["refresh_token"] === "string");
 
 /**

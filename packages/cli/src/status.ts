@@ -22,6 +22,7 @@ import {
   type AdapterServices,
   findOnPath,
   type HarnessAdapter,
+  HarnessError,
   relayCommand,
   type RunCommand,
   runWith,
@@ -100,6 +101,8 @@ export interface ProjectCheck extends Check {
 export interface RelayCheck extends Check {
   readonly command?: string;
   readonly args?: ReadonlyArray<string>;
+  /** Whether the record is the `{node, cli}` one an earlier rotta's setup wrote. */
+  readonly earlier?: boolean;
 }
 
 /** One agent's rotta integration: whether it's installed, and on this CLI's version. */
@@ -115,6 +118,8 @@ export interface IntegrationCheck extends Check {
   readonly installed?: string;
   /** This CLI's release, when the installed version was compared with it. */
   readonly expected?: string;
+  /** Whether the integration is installed but turned off in the agent. */
+  readonly disabled?: boolean;
 }
 
 export interface StatusReport {
@@ -147,7 +152,25 @@ export interface StatusOptions {
   readonly fetchFn?: typeof fetch | undefined;
   /** How long each request to the server may take. Default: 5 seconds. */
   readonly timeoutMs?: number | undefined;
+  /** How long each question to an agent's CLI may take. Default: 30 seconds. */
+  readonly agentTimeoutMs?: number | undefined;
 }
+
+/**
+ * `ask`, a read-only question to an agent's CLI, failing after `timeoutMs`
+ * so an agent that hangs is reported rather than holding up the report.
+ */
+export const askAgent = <A, E, R>(
+  ask: Effect.Effect<A, E, R>,
+  timeoutMs: number,
+): Effect.Effect<A, E | HarnessError, R> =>
+  Effect.timeoutOrElse(ask, {
+    duration: `${timeoutMs} millis`,
+    orElse: () =>
+      Effect.fail(
+        new HarnessError({ message: `it didn't answer within ${timeoutMs / 1000} seconds` }),
+      ),
+  });
 
 // ---------------------------------------------------------------------------
 // Asking the server
@@ -160,8 +183,9 @@ export interface ListedProject {
 
 /**
  * What the server said: it `answered`, with its version, its projects and
- * who it takes the caller to be, each when it said; it `refused` the sign-in;
- * it's `unreachable`; or it `failed` the request.
+ * who it takes the caller to be, each when it said, or why its `projects`
+ * tool failed; it `refused` the sign-in; it's `unreachable`; or it `failed`
+ * the request.
  */
 export type ServerAnswer =
   | {
@@ -169,6 +193,7 @@ export type ServerAnswer =
       readonly version?: string;
       readonly projects?: ReadonlyArray<ListedProject>;
       readonly user?: string;
+      readonly toolError?: string;
     }
   | { readonly kind: "refused"; readonly status: number }
   | { readonly kind: "unreachable"; readonly message: string }
@@ -180,6 +205,17 @@ const serverVersion = (result: Record<string, unknown>): string | undefined => {
   const info = isObject(meta) ? meta["io.modelcontextprotocol/serverInfo"] : undefined;
   const version = isObject(info) ? info["version"] : undefined;
   return typeof version === "string" ? version : undefined;
+};
+
+/** Why a tool's result is an error, or undefined when it isn't one. */
+const toolError = (result: Record<string, unknown>): string | undefined => {
+  if (result["isError"] !== true) return undefined;
+  const content = Array.isArray(result["content"]) ? result["content"] : [];
+  const text = content
+    .map((part) => (isObject(part) && typeof part["text"] === "string" ? part["text"] : ""))
+    .join(" ")
+    .trim();
+  return text === "" ? "it gave no reason" : text.slice(0, 300);
 };
 
 /** The projects in the `projects` tool's result, or undefined when it isn't a listing. */
@@ -257,11 +293,13 @@ export const askServer = (
       case "result": {
         const version = serverVersion(outcome.result);
         const projects = listedProjects(outcome.result);
+        const failed = toolError(outcome.result);
         return {
           kind: "answered",
           ...(version !== undefined ? { version } : {}),
           ...(projects !== undefined ? { projects } : {}),
           ...(user !== undefined ? { user } : {}),
+          ...(failed !== undefined ? { toolError: failed } : {}),
         } as const;
       }
       case "unauthorized":
@@ -336,6 +374,16 @@ export const checkServer = (
   }
   if (answer.kind === "refused") {
     return { ...found, status: "ok", answers: true, detail: "it answers, and wants a sign-in" };
+  }
+  if (answer.toolError !== undefined) {
+    return {
+      ...found,
+      status: "problem",
+      answers: true,
+      ...(answer.version !== undefined ? { version: answer.version } : {}),
+      detail: `it answers, but its projects tool failed: ${answer.toolError}`,
+      fix: "check the server's logs, or ask whoever runs it",
+    };
   }
   return {
     ...found,
@@ -430,7 +478,9 @@ const notAsked = (answer: ServerAnswer | undefined): string => {
     case "refused":
       return "the server wants a sign-in first";
     case "answered":
-      return "the server didn't list its projects";
+      return answer.toolError !== undefined
+        ? "the server's projects tool failed"
+        : "the server didn't list its projects";
     default:
       return "the server couldn't be asked";
   }
@@ -461,12 +511,17 @@ export const checkProject = (
       listed.aliases.some((alias) => alias.toLowerCase() === name),
   );
   if (match === undefined) {
+    // ROTTA_PROJECT comes before the config file, so a config change wouldn't take.
+    const another =
+      project.source === "ROTTA_PROJECT"
+        ? "set ROTTA_PROJECT to another, or unset it"
+        : `use another with \`rotta config set project <name> --path ${directory}\``;
     return {
       ...found,
       status: "problem",
       on_server: false,
       detail: `from ${describeSource(project)}; the server has no project by that name`,
-      fix: `ask an agent to create it with create_project, or use another with \`rotta config set project <name> --path ${directory}\``,
+      fix: `ask an agent to create it with create_project, or ${another}`,
     };
   }
   const alias = match.name.toLowerCase() === name ? {} : { alias_of: match.name };
@@ -497,10 +552,23 @@ export const checkRelay = (
     };
   }
   if (problem !== undefined) {
-    return {
-      status: "ok",
-      detail: `the relay record of an earlier rotta (${problem}); \`rotta setup\` replaces it`,
-    };
+    // This release's integrations run only a recorded command.
+    const earlier =
+      isObject(relay) &&
+      relay["command"] === undefined &&
+      (typeof relay["node"] === "string" || typeof relay["cli"] === "string");
+    return earlier
+      ? {
+          status: "problem",
+          earlier: true,
+          detail: `${file} holds the relay record of an earlier rotta, which this release's integrations can't run`,
+          fix: "run `rotta setup`, which replaces it once every integration is on this release",
+        }
+      : {
+          status: "problem",
+          detail: `${file}'s relay record can't be run: ${problem}`,
+          fix: "run `rotta setup`",
+        };
   }
   const record = relay as RelayRecord;
   return {
@@ -521,6 +589,7 @@ export const checkIntegrations = (
   adapters: ReadonlyArray<HarnessAdapter>,
   context: AdapterContext,
   release: string | undefined,
+  timeoutMs: number,
 ): Effect.Effect<ReadonlyArray<IntegrationCheck>, never, AdapterServices> => {
   const expected = expectedVersion({ kind: "published" }, release);
   return Effect.forEach(
@@ -539,7 +608,9 @@ export const checkIntegrations = (
             detail: detected.reason,
           } as const;
         }
-        const read = yield* adapter.installedVersion!(context).pipe(Effect.result);
+        const read = yield* askAgent(adapter.installedVersion!(context), timeoutMs).pipe(
+          Effect.result,
+        );
         if (read._tag === "Failure") {
           return {
             ...agent,
@@ -566,12 +637,21 @@ export const checkIntegrations = (
           ...versions,
         };
         const named = `${installed.integration} ${installed.version}`;
-        return step.status === "failed"
+        if (step.status === "failed") {
+          return {
+            ...found,
+            status: "problem",
+            detail: step.detail,
+            ...(step.fix !== undefined ? { fix: step.fix } : {}),
+          };
+        }
+        return installed.disabled === true
           ? {
               ...found,
+              disabled: true,
               status: "problem",
-              detail: step.detail,
-              ...(step.fix !== undefined ? { fix: step.fix } : {}),
+              detail: `${named} is installed but turned off, so ${adapter.title} doesn't load it`,
+              fix: "run `rotta setup`",
             }
           : {
               ...found,
@@ -598,6 +678,8 @@ export interface Inspection {
   readonly record: RelayRecord | undefined;
   /** What the integration checks ran with. */
   readonly context: AdapterContext;
+  /** How long each question to an agent's CLI may take. */
+  readonly agentTimeoutMs: number;
   readonly adapters: ReadonlyArray<HarnessAdapter>;
 }
 
@@ -644,6 +726,7 @@ export const inspect = (
       run: options.run ?? runWith(env),
     };
     const adapters = options.adapters ?? knownAdapters;
+    const agentTimeoutMs = options.agentTimeoutMs ?? 30_000;
 
     const [cli, answer, integrations] = yield* Effect.all(
       [
@@ -655,7 +738,7 @@ export const inspect = (
               timeoutMs: options.timeoutMs,
               fetchFn: options.fetchFn,
             }),
-        checkIntegrations(adapters, context, options.release),
+        checkIntegrations(adapters, context, options.release, agentTimeoutMs),
       ],
       { concurrency: "unbounded" },
     );
@@ -670,7 +753,7 @@ export const inspect = (
       (check) => check.status !== "problem",
     );
     const report = { cli: { version: cli }, config: identity.config, ...checks, ok };
-    return { report, identity, answer, env, record, context, adapters };
+    return { report, identity, answer, env, record, context, adapters, agentTimeoutMs };
   });
 
 /**

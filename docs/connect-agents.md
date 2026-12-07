@@ -149,9 +149,11 @@ With `--json` it prints the report as JSON ([Text or JSON](#text-or-json)):
   `note` when the URL comes from `ROTTA_MCP_URL`.
 - `sign_in`: its `status`, `not_needed`, `signed_in`, `new` or `failed`,
   with a failure's `reason` and `fix`.
-- `relay`: the recorded `command` and `args`, whether they or the copied
-  binary `changed`, `copied_from`, the binary it copied, and
-  `not_recorded`, why it kept the record it found.
+- `relay`: the `command` and `args` setup records, whether they or the
+  copied binary `changed`, and `copied_from`, the binary it copied. With
+  `not_recorded`, setup kept the record it found instead, and says why:
+  `command` and `args` are then the ones it would have recorded, and
+  config.json still holds the record that agents run.
 - `source`: where the integrations came from, `published` or a `checkout`.
 - `harnesses`: for each agent, whether it was found (`detected`), what each
   of its `steps` did, and its integration's installed and `expected`
@@ -468,9 +470,10 @@ one) is connected to:
   access token expires;
 - the directory's project, and whether the server has it, by name or alias;
 - the relay command setup recorded;
-- each agent's rotta integration: whether it's installed, and whether its
-  version matches the CLI's release. A dev build of the CLI doesn't compare
-  them.
+- each agent's rotta integration: whether it's installed and turned on, and
+  whether its version matches the CLI's release. A dev build of the CLI
+  doesn't compare them. An agent whose CLI doesn't answer within 30 seconds
+  is reported as unknown.
 
 A problem has its fix under it. Status asks the server two quick questions,
 the `projects` tool and `/_/me`, and changes nothing: it doesn't renew an
@@ -497,17 +500,20 @@ rotta doctor [<directory>] [--fix]
   side is shown but not compared;
 - the config file is valid;
 - `credentials.json` is readable only by you;
-- the relay command setup recorded still exists and runs, and the `relay`
-  file holds the same command as `config.json`;
+- the relay command setup recorded still exists and prints rotta's version,
+  and the `relay` file holds the same command as `config.json`;
 - no `.mcp.json` in the directory, or a directory above it, registers a
-  `rotta` server other than the relay;
+  `rotta` server other than the relay, or runs the relay with a
+  `ROTTA_MCP_URL` that names another server;
 - Codex's registered rotta server runs the recorded relay.
 
 Each problem says what's wrong and how to fix it. Doctor fixes some of them
 itself, by running one step of `rotta setup` again: it copies the CLI into
 place and records it as the relay, rewrites the `relay` file, registers the
-relay with Codex, installs or updates an agent's integration that's missing
-or behind the CLI, or makes `credentials.json` private. It changes nothing
+relay with Codex, installs, turns on or updates an agent's integration
+that's missing, turned off or behind the CLI, or makes `credentials.json`
+private. It leaves the relay record of an earlier rotta to `rotta setup`,
+which replaces it once every integration is on this release. It changes nothing
 else. You fix the rest by hand, such as signing in with `rotta login`, or
 removing a `rotta` server from a repository's `.mcp.json`, which belongs to
 the repository.

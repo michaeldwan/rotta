@@ -346,6 +346,7 @@ const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (conte
     return {
       integration: plugin,
       version: installed.version,
+      ...(installed.enabled === false ? { disabled: true } : {}),
       updateFix: (expected) =>
         `run \`rotta setup\` again once the rotta marketplace on GitHub has ${plugin} ${expected}`,
     } satisfies InstalledVersion;
