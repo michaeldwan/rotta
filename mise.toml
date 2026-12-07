@@ -169,7 +169,7 @@ description = "Make the release workflow the npm trusted publisher of every pack
 run = "node scripts/npm-trust.ts"
 
 [tasks.release]
-description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in the CLI, the worker, the pi extension, the Claude Code and Codex plugins and the Cloudflare example's worker dependency, commit, tag v<version> and push both. The tag publishes the packages to npm and the GitHub release (.github/workflows/release.yml)."
+description = "Cut the next release from an up-to-date main: bump the version to the next YYYY.M.N in the CLI, the worker, the pi extension, the Claude Code, Codex and Antigravity plugins and the Cloudflare example's worker dependency, commit, tag v<version> and push both. The tag publishes the packages to npm and the GitHub release (.github/workflows/release.yml)."
 run = "./scripts/release"
 
 [tasks.check]
@@ -187,7 +187,7 @@ depends = ["web-build"]
 run = "node packages/worker/scripts/dev.ts reset"
 
 [tasks.dogfood]
-description = "Connect this machine's Claude Code, Codex and pi to rotta with `rotta setup`, installing the integrations from this main checkout instead of the published ones. Uses the server URL already in the rotta config file; pass --url <url> after -- to set it. Other arguments after -- go to rotta setup too, such as harness names."
+description = "Connect this machine's Claude Code, Codex, pi and Antigravity to rotta with `rotta setup`, installing the integrations from this main checkout instead of the published ones. Uses the server URL already in the rotta config file; pass --url <url> after -- to set it. Other arguments after -- go to rotta setup too, such as harness names."
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

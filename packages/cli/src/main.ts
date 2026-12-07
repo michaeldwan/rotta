@@ -84,7 +84,9 @@ const setupCommand = Command.make(
       Flag.withDefault(false),
     ),
     harnesses: Argument.String("harness").pipe(
-      Argument.withDescription("claude-code, codex, pi or generic. Default: every one installed"),
+      Argument.withDescription(
+        "claude-code, codex, pi, antigravity or generic. Default: every one installed",
+      ),
       Argument.variadic(),
     ),
   },
@@ -295,7 +297,9 @@ const pathFlag = (description: string) =>
 const harnessFlag = (verb: string) =>
   Flag.String("harness").pipe(
     Flag.withMetavar("<name>"),
-    Flag.withDescription(`${verb} it for one agent: claude-code, codex, pi or another`),
+    Flag.withDescription(
+      `${verb} it for one agent: claude-code, codex, pi, antigravity or another`,
+    ),
     Flag.optional,
   );
 

@@ -12,6 +12,7 @@ import { isObject } from "@rotta/core";
 import { Data, Effect, FileSystem, Path } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import type { ChildProcessSpawner } from "effect/process";
+import { createHash } from "node:crypto";
 import type { RelayRecord } from "../config.ts";
 import { runProgram } from "../runProgram.ts";
 
@@ -342,6 +343,165 @@ export const jsonListing = <T>(
       });
     }
     return items as ReadonlyArray<T>;
+  });
+
+/** Whether two sets of environment variables are the same, in any order. */
+export const sameEnv = (
+  a: Readonly<Record<string, string>> | null | undefined,
+  b: Readonly<Record<string, string>>,
+): boolean => {
+  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
+  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
+  return JSON.stringify(left) === JSON.stringify(right);
+};
+
+/** A harness's existing `rotta` MCP server entry, normalized for comparison. */
+export interface RegisteredServer {
+  readonly enabled: boolean;
+  readonly stdio: boolean;
+  readonly malformed?: boolean | undefined;
+  readonly command?: string | undefined;
+  readonly args?: ReadonlyArray<string> | null | undefined;
+  readonly env?: Readonly<Record<string, string>> | null | undefined;
+  readonly url?: string | undefined;
+}
+
+const matchesRelay = (entry: RegisteredServer, relay: RelayCommand): boolean =>
+  entry.malformed !== true &&
+  entry.stdio &&
+  entry.url === undefined &&
+  entry.command === relay.command &&
+  JSON.stringify(entry.args ?? []) === JSON.stringify(relay.args) &&
+  sameEnv(entry.env, relay.env);
+
+const describeRegistered = (entry: RegisteredServer): string => {
+  if (entry.malformed === true) return "a malformed server entry";
+  if (entry.url !== undefined) return `the server at ${entry.url}`;
+  if (entry.command !== undefined) {
+    const args = Array.isArray(entry.args) ? entry.args : [];
+    return `\`${[entry.command, ...args].join(" ")}\``;
+  }
+  return "another server";
+};
+
+/**
+ * Registers the relay when the harness's existing `rotta` server is missing,
+ * disabled, or runs something else, classifying the change consistently across
+ * harnesses that write a user-level MCP server entry.
+ */
+export const registerRelayServer = (options: {
+  readonly title: string;
+  readonly existing: RegisteredServer | undefined;
+  readonly relay: RelayCommand;
+  readonly apply: Effect.Effect<unknown, StepError, AdapterServices>;
+  readonly reload: string;
+}): Effect.Effect<StepResult, StepError, AdapterServices> =>
+  Effect.gen(function* () {
+    const { title, existing, relay, apply, reload } = options;
+    const command = [relay.command, ...relay.args].join(" ");
+    if (existing !== undefined && existing.enabled && matchesRelay(existing, relay)) {
+      return {
+        status: "unchanged",
+        detail: `${title}'s rotta server runs \`${command}\``,
+      } satisfies StepResult;
+    }
+    yield* apply;
+    const was =
+      existing === undefined
+        ? `registered ${title}'s rotta server:`
+        : matchesRelay(existing, relay)
+          ? `enabled ${title}'s rotta server:`
+          : `replaced ${title}'s rotta server, ${describeRegistered(existing)}, with`;
+    return {
+      status: "changed",
+      detail: `${was} \`${command}\`; ${reload}`,
+      summary: "registered the relay",
+    } satisfies StepResult;
+  });
+
+/** Reports whether a harness's user-level `rotta` server runs `relay`, for status and doctor. */
+export const describeRelayRegistration = (
+  title: string,
+  existing: RegisteredServer | undefined,
+  relay: RelayCommand,
+): Registration => {
+  const command = `\`${[relay.command, ...relay.args].join(" ")}\``;
+  if (existing === undefined) {
+    return { matches: false, detail: `${title} has no rotta server, so it can't start ${command}` };
+  }
+  if (existing.enabled && matchesRelay(existing, relay)) {
+    return { matches: true, detail: `${title}'s rotta server runs ${command}` };
+  }
+  if (matchesRelay(existing, relay)) {
+    return { matches: false, detail: `${title}'s rotta server, ${command}, is disabled` };
+  }
+  return {
+    matches: false,
+    detail: `${title}'s rotta server runs ${describeRegistered(existing)}, not the recorded relay, ${command}`,
+  };
+};
+
+/** Validates an installed plugin listing entry into an `InstalledVersion`, or undefined when absent. */
+export const installedPluginVersion = (
+  installed: { readonly version?: unknown; readonly enabled?: boolean } | undefined,
+  options: {
+    readonly integration: string;
+    readonly source: string;
+    readonly updateFix: (expected: string) => string;
+  },
+): Effect.Effect<InstalledVersion | undefined, HarnessError> => {
+  if (installed === undefined) return Effect.succeed(undefined);
+  if (typeof installed.version !== "string" || installed.version === "") {
+    return Effect.fail(
+      new HarnessError({
+        message: `${options.source} lists ${options.integration} without a version`,
+      }),
+    );
+  }
+  return Effect.succeed({
+    integration: options.integration,
+    version: installed.version,
+    ...(installed.enabled === false ? { disabled: true } : {}),
+    updateFix: options.updateFix,
+  });
+};
+
+/**
+ * A digest of every file under `root`: its path, mode and content, or "" when
+ * there's no file. Comparing it before and after a harness installs a plugin
+ * tells whether the install changed the installed copy.
+ */
+export const directoryDigest = (
+  root: string,
+): Effect.Effect<string, PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const hash = createHash("sha256");
+    let files = 0;
+    const walk = (dir: string, relative: string): Effect.Effect<void, PlatformError> =>
+      Effect.gen(function* () {
+        const entries = yield* fs
+          .readDirectoryEntries(dir)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (entries === undefined) return;
+        for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
+          const at = `${relative}/${entry.name}`;
+          const file = path.join(dir, entry.name);
+          if (entry.type === "Directory") {
+            hash.update(`d ${at}\n`);
+            yield* walk(file, at);
+          } else if (entry.type === "File") {
+            files++;
+            const { mode } = yield* fs.stat(file);
+            hash.update(`f ${at} ${mode.toString(8)}\n`);
+            hash.update(yield* fs.readFile(file));
+            hash.update("\n");
+          }
+        }
+      });
+    yield* walk(root, "");
+    return files === 0 ? "" : hash.digest("hex");
   });
 
 /** A field of the package.json at `dir`, or undefined. */

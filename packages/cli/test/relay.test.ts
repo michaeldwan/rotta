@@ -5,14 +5,19 @@
 // own. tests/mcp/relay.test.ts runs it as a process against a real server.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ListRootsRequestSchema,
+  ToolListChangedNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { assert, describe, it } from "@effect/vitest";
 import { listTools, promptList, RottaToolkit } from "@rotta/server";
 import { Effect, Fiber } from "effect";
 import { chmod, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { saveSignIn, storedSignIn } from "../src/credentials.ts";
-import { makeRelay, type RelayOptions } from "../src/relay.ts";
+import { identify } from "../src/identify.ts";
+import { makeRelay, type RelayOptions, sessionInstructions } from "../src/relay.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
 import { withServices } from "./services.ts";
 
@@ -113,10 +118,10 @@ const standIn = (
   return { fetchFn, seen, refreshes };
 };
 
-/** Stores a sign-in for the stand-in with `access` expiring in `expiresIn` seconds. */
-const signIn = (s: ScratchHome, access: string, expiresIn = 300) =>
+/** Stores a sign-in for `target` (default: the primary stand-in) with `access` expiring in `expiresIn` seconds. */
+const signIn = (s: ScratchHome, access: string, expiresIn = 300, target = url) =>
   saveSignIn(
-    url,
+    target,
     {
       tokens: {
         access_token: access,
@@ -132,21 +137,35 @@ const signIn = (s: ScratchHome, access: string, expiresIn = 300) =>
         token_endpoint: `${issuer}/token`,
         response_types_supported: ["code"],
       },
-      resource: `${server}/`,
+      resource: `${new URL(target).origin}/`,
     },
     s.env,
   );
 
+interface ConnectClientOptions {
+  readonly clientName?: string;
+  readonly roots?: () => Promise<ReadonlyArray<{ readonly uri: string }>>;
+  readonly setup?: (client: Client) => void;
+}
+
 /**
- * A relay connected to an MCP client named `claude-code`, both closed when
- * the test's scope does.
+ * A relay connected to an MCP client (default: `claude-code`), both closed
+ * when the test's scope does.
  */
-const connect = (options: RelayOptions) =>
+const connect = (options: RelayOptions, clientOptions: ConnectClientOptions = {}) =>
   Effect.gen(function* () {
     const relay = yield* makeRelay({ harness: "claude-code", ...options });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     yield* promise(() => relay.connect(serverSide));
-    const client = new Client({ name: "claude-code", version: "test" });
+    const client = new Client(
+      { name: clientOptions.clientName ?? "claude-code", version: "test" },
+      clientOptions.roots !== undefined ? { capabilities: { roots: { listChanged: true } } } : {},
+    );
+    if (clientOptions.roots !== undefined) {
+      const listRoots = clientOptions.roots;
+      client.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: await listRoots() }));
+    }
+    clientOptions.setup?.(client);
     yield* Effect.acquireRelease(
       promise(() => client.connect(clientSide)),
       () => promise(() => client.close()),
@@ -762,6 +781,509 @@ describe("rotta mcp", () => {
       yield* promise(() => rm(hold, { recursive: true }));
       const answered = yield* Fiber.join(calling);
       assert.strictEqual(answered.body["project"], "from-origin");
+    }).pipe(withServices),
+  );
+
+  it.live(
+    "resolves Antigravity's active root unambiguously across sorted roots, and keeps non-Antigravity clients on cwd",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scratch;
+        const startup = yield* promise(() => s.directory("startup"));
+        const repoA = yield* promise(() => s.directory("work", "alpha"));
+        const repoB = yield* promise(() => s.directory("work", "beta"));
+        const sortedEarly = yield* promise(() => s.directory("00-early"));
+        const unconfigured = yield* promise(() => s.directory("work", "plain"));
+        yield* promise(() =>
+          s.writeConfig({
+            url,
+            paths: {
+              [repoA]: { project: "alpha" },
+              [repoB]: { project: "beta" },
+              [sortedEarly]: { project: "early" },
+            },
+          }),
+        );
+        yield* signIn(s, "good");
+        const fake = standIn();
+
+        let currentRoots = [startup];
+        const { client, call, instructions } = yield* connect(
+          { harness: "antigravity", cwd: startup, env: s.env, fetchFn: fake.fetchFn },
+          {
+            clientName: "antigravity-client",
+            roots: async () => currentRoots.map((dir) => ({ uri: pathToFileURL(dir).href })),
+          },
+        );
+        assert.include(instructions, "active workspace root");
+        // Wait for the initial single-root startup read to settle before opening repoA.
+        assert.isNull((yield* call("list")).body["project"]);
+
+        currentRoots = [startup, repoA];
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "alpha");
+
+        currentRoots = [startup, repoA, repoB];
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "beta");
+
+        // Real agy acp returns roots sorted lexicographically: adding a root
+        // that sorts BEFORE the startup directory still selects the newly added
+        // root, and duplicate notifications keep it active.
+        currentRoots = [sortedEarly, startup, repoA, repoB];
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "early");
+
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "early");
+
+        // An unconfigured active workspace must not inherit an earlier workspace's project.
+        currentRoots = [sortedEarly, startup, repoA, repoB, unconfigured];
+        yield* promise(() => client.sendRootsListChanged());
+        assert.isNull((yield* call("list")).body["project"]);
+
+        // Non-Antigravity clients advertising roots keep their launch directory.
+        const other = yield* connect(
+          { harness: "claude-code", cwd: repoA, env: s.env, fetchFn: fake.fetchFn },
+          {
+            clientName: "claude-code",
+            roots: async () => [repoA, repoB].map((dir) => ({ uri: pathToFileURL(dir).href })),
+          },
+        );
+        assert.strictEqual((yield* other.call("list")).body["project"], "alpha");
+      }).pipe(withServices),
+  );
+
+  it.live(
+    "ignores out-of-order roots replies, invalidates lists on server switch, and refuses stale workspaces",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scratch;
+        const repoA = yield* promise(() => s.directory("work", "alpha"));
+        const repoB = yield* promise(() => s.directory("work", "beta"));
+        const secondUrl = "https://other.test/mcp";
+        yield* promise(() =>
+          s.writeConfig({
+            url,
+            paths: {
+              [repoA]: { project: "alpha" },
+              [repoB]: { project: "beta", url: secondUrl },
+            },
+          }),
+        );
+        yield* signIn(s, "good");
+        yield* signIn(s, "good", 300, secondUrl);
+        const fake = standIn();
+
+        let mode: "alpha" | "slow-alpha" | "beta" | "fail" = "alpha";
+        let releaseSlowAlpha: (() => void) | undefined;
+        let notified!: Effect.Effect<void>;
+        const { client, call } = yield* connect(
+          {
+            harness: "antigravity",
+            cwd: repoA,
+            env: s.env,
+            fetchFn: fake.fetchFn,
+            listTimeoutMs: 150,
+          },
+          {
+            clientName: "antigravity-client",
+            roots: async () => {
+              if (mode === "fail") throw new Error("roots unavailable");
+              if (mode === "slow-alpha") {
+                await new Promise<void>((resolve) => {
+                  releaseSlowAlpha = resolve;
+                });
+                return [{ uri: pathToFileURL(repoA).href }];
+              }
+              return [{ uri: pathToFileURL(mode === "beta" ? repoB : repoA).href }];
+            },
+            setup: (c) => {
+              notified = toolListChanged(c);
+            },
+          },
+        );
+
+        yield* promise(() => client.listTools());
+
+        // A request already awaiting refresh A wakes up and finishes with refresh B when B supersedes A.
+        mode = "slow-alpha";
+        yield* promise(() => client.sendRootsListChanged());
+        const inFlightCall = yield* Effect.forkChild(call("list"));
+        yield* Effect.sleep("20 millis");
+        mode = "beta";
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* Fiber.join(inFlightCall)).body["project"], "beta");
+        yield* notified;
+
+        releaseSlowAlpha?.();
+        yield* Effect.sleep("20 millis");
+        assert.strictEqual((yield* call("list")).body["project"], "beta");
+
+        mode = "fail";
+        yield* promise(() => client.sendRootsListChanged());
+        const staleRes = yield* call("list");
+        assert.isTrue(staleRes.isError);
+        assert.strictEqual(staleRes.body["code"], "workspace_unavailable");
+
+        mode = "alpha";
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "alpha");
+      }).pipe(withServices),
+  );
+
+  it.live(
+    "refuses ambiguous, empty, missing, or deleted active roots and recovers once a missing root appears",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scratch;
+        const repoA = yield* promise(() => s.directory("work", "alpha"));
+        const repoB = yield* promise(() => s.directory("work", "beta"));
+        const transientDir = join(s.home, "transient-workspace");
+        yield* promise(() =>
+          s.writeConfig({
+            url,
+            paths: {
+              [repoA]: { project: "alpha" },
+              [repoB]: { project: "beta" },
+              [transientDir]: { project: "transient" },
+            },
+          }),
+        );
+        yield* signIn(s, "good");
+        const fake = standIn();
+
+        // Ambiguous multi-root startup refuses instead of guessing by URI sort order.
+        let advertised: Array<{ uri: string }> = [
+          { uri: pathToFileURL(repoA).href },
+          { uri: pathToFileURL(repoB).href },
+        ];
+        const { client, call } = yield* connect(
+          { harness: "antigravity", cwd: repoA, env: s.env, fetchFn: fake.fetchFn },
+          { clientName: "antigravity-client", roots: async () => advertised },
+        );
+        const ambiguousStartup = yield* call("list");
+        assert.isTrue(ambiguousStartup.isError);
+        assert.strictEqual(ambiguousStartup.body["code"], "workspace_unavailable");
+
+        // Adding a non-local or empty root refuses without routing to an earlier root.
+        for (const nextRoots of [
+          [{ uri: pathToFileURL(repoA).href }, { uri: "https://remote.example/workspace" }],
+          [],
+        ]) {
+          advertised = nextRoots;
+          yield* promise(() => client.sendRootsListChanged());
+          const res = yield* call("list");
+          assert.isTrue(res.isError);
+          assert.strictEqual(res.body["code"], "workspace_unavailable");
+        }
+
+        // Single valid root works; adding a temporarily missing root refuses, then
+        // recovers on retry without changing the root list once the directory exists.
+        advertised = [{ uri: pathToFileURL(repoA).href }];
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "alpha");
+
+        advertised = [
+          { uri: pathToFileURL(repoA).href },
+          { uri: pathToFileURL(transientDir).href },
+        ];
+        yield* promise(() => client.sendRootsListChanged());
+        const missingRes = yield* call("list");
+        assert.isTrue(missingRes.isError);
+        assert.strictEqual(missingRes.body["code"], "workspace_unavailable");
+
+        yield* promise(() => mkdir(transientDir, { recursive: true }));
+        // The previous stale refusal triggered a background retry; wait briefly or retry.
+        yield* promise(() => client.sendRootsListChanged());
+        assert.strictEqual((yield* call("list")).body["project"], "transient");
+
+        // Deleting the active directory without a roots notification is caught on the next call.
+        yield* promise(() => rm(transientDir, { recursive: true }));
+        const deletedRes = yield* call("list");
+        assert.isTrue(deletedRes.isError);
+        assert.strictEqual(deletedRes.body["code"], "workspace_unavailable");
+      }).pipe(withServices),
+  );
+
+  it.live("rechecks workspace generation after async sign-in before dispatching a call", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repoA = yield* promise(() => s.directory("work", "alpha"));
+      const repoB = yield* promise(() => s.directory("work", "beta"));
+      const urlB = "https://other.test/mcp";
+      yield* promise(() =>
+        s.writeConfig({
+          url,
+          paths: {
+            [repoA]: { project: "alpha" },
+            [repoB]: { project: "beta", url: urlB },
+          },
+        }),
+      );
+      yield* signIn(s, "good", 300, url);
+      yield* signIn(s, "good", 300, urlB);
+
+      let blockRefresh = false;
+      let refreshStarted: (() => void) | undefined;
+      const refreshReady = new Promise<void>((resolve) => {
+        refreshStarted = resolve;
+      });
+      let releaseRefresh: (() => void) | undefined;
+      const calledUrls: Array<string> = [];
+      const fake = standIn();
+      const fetchFn: typeof fetch = async (input, init) => {
+        const requestUrl = input instanceof Request ? input.url : String(input);
+        if (requestUrl === `${issuer}/token` && blockRefresh) {
+          refreshStarted?.();
+          await new Promise<void>((resolve) => {
+            releaseRefresh = resolve;
+          });
+          return Response.json({
+            access_token: "fresh-a",
+            token_type: "Bearer",
+            expires_in: 300,
+            refresh_token: "r1",
+          });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+        if (body.method === "tools/call") calledUrls.push(requestUrl);
+        return fake.fetchFn(input, init);
+      };
+
+      let currentDir = repoA;
+      const { client, call } = yield* connect(
+        { harness: "antigravity", cwd: repoA, env: s.env, fetchFn },
+        {
+          clientName: "antigravity-client",
+          roots: async () => [{ uri: pathToFileURL(currentDir).href }],
+        },
+      );
+
+      // Expire server A's token after startup so the refresh happens during tools/call.
+      yield* signIn(s, "stale", -10, url);
+      blockRefresh = true;
+      const calling = yield* Effect.forkChild(call("list"));
+      yield* promise(() => refreshReady);
+      currentDir = repoB;
+      yield* promise(() => client.sendRootsListChanged());
+      yield* Effect.sleep("20 millis");
+      releaseRefresh?.();
+
+      assert.strictEqual((yield* Fiber.join(calling)).body["project"], "beta");
+      assert.deepStrictEqual(calledUrls, [urlB]);
+    }).pipe(withServices),
+  );
+
+  it.live("invalidates cached lists when switching to a workspace with no server URL", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repoA = yield* promise(() => s.directory("work", "alpha"));
+      const noServer = yield* promise(() => s.directory("work", "unconfigured"));
+      yield* promise(() => s.writeConfig({ paths: { [repoA]: { project: "alpha", url } } }));
+      yield* signIn(s, "good");
+      const fake = standIn();
+
+      let currentDir = repoA;
+      let notified!: Effect.Effect<void>;
+      const { client } = yield* connect(
+        { harness: "antigravity", cwd: repoA, env: s.env, fetchFn: fake.fetchFn },
+        {
+          clientName: "antigravity-client",
+          roots: async () => [{ uri: pathToFileURL(currentDir).href }],
+          setup: (c) => {
+            notified = toolListChanged(c);
+          },
+        },
+      );
+
+      yield* promise(() => client.listTools());
+      currentDir = noServer;
+      yield* promise(() => client.sendRootsListChanged());
+      yield* notified;
+      const { tools } = yield* promise(() => client.listTools());
+      assert.deepStrictEqual(toolNames(tools), bundledNames);
+    }).pipe(withServices),
+  );
+
+  it.live(
+    "uses dynamic workspace instructions when Antigravity is auto-detected from processes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scratch;
+        const startup = yield* promise(() => s.directory("empty"));
+        yield* promise(() => s.writeConfig({ url }));
+        yield* signIn(s, "good");
+        const fake = standIn();
+        const { instructions } = yield* connect(
+          {
+            harness: undefined,
+            cwd: startup,
+            env: s.env,
+            fetchFn: fake.fetchFn,
+            processes: () => [
+              { pid: process.pid, ppid: 100, command: "node", args: "node rotta mcp" },
+              { pid: 100, ppid: 1, command: "antigravity-acp", args: "antigravity-acp" },
+            ],
+          },
+          { clientName: "antigravity-client" },
+        );
+        assert.include(instructions, "active workspace root");
+      }).pipe(withServices),
+  );
+
+  it.live("wakes a pending tool list on an unresponsive server when switching workspaces", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repoA = yield* promise(() => s.directory("work", "alpha"));
+      const repoB = yield* promise(() => s.directory("work", "beta"));
+      const urlB = "https://other.test/mcp";
+      yield* promise(() =>
+        s.writeConfig({
+          url,
+          paths: {
+            [repoA]: { project: "alpha" },
+            [repoB]: { project: "beta", url: urlB },
+          },
+        }),
+      );
+      yield* signIn(s, "good");
+      yield* signIn(s, "good", 300, urlB);
+
+      let listAStarted: (() => void) | undefined;
+      const listAReady = new Promise<void>((resolve) => {
+        listAStarted = resolve;
+      });
+      const fake = standIn();
+      const fetchFn: typeof fetch = async (input, init) => {
+        const requestUrl = input instanceof Request ? input.url : String(input);
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          id?: unknown;
+          method?: string;
+        };
+        if (body.method === "tools/list") {
+          if (requestUrl === url) {
+            listAStarted?.();
+            // Server A never answers; switching to B must wake the wait without waiting out listTimeoutMs.
+            await new Promise(() => {});
+          }
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { tools: [{ name: "tool_from_server_b", inputSchema: { type: "object" } }] },
+          });
+        }
+        return fake.fetchFn(input, init);
+      };
+
+      let currentDir = repoA;
+      const { client } = yield* connect(
+        { harness: "antigravity", cwd: repoA, env: s.env, fetchFn, listTimeoutMs: 2_000 },
+        {
+          clientName: "antigravity-client",
+          roots: async () => [{ uri: pathToFileURL(currentDir).href }],
+        },
+      );
+
+      const start = Date.now();
+      const listPromise = client.listTools();
+      yield* promise(() => listAReady);
+      currentDir = repoB;
+      yield* promise(() => client.sendRootsListChanged());
+
+      const { tools } = yield* promise(() => listPromise);
+      assert.deepStrictEqual(toolNames(tools), ["tool_from_server_b"]);
+      assert.isBelow(Date.now() - start, 1_500);
+    }).pipe(withServices),
+  );
+
+  it.live(
+    "qualifies startup server and startup errors as provisional in Antigravity instructions",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scratch;
+        const startup = yield* promise(() => s.directory("empty"));
+        const noUrl = yield* identify({ cwd: startup, env: s.env, harness: "antigravity" });
+        const missingText = sessionInstructions(
+          noUrl,
+          { ok: false, refused: { code: "no_server_url", message: "no url" } },
+          { dynamicWorkspace: true },
+        );
+        assert.include(missingText, "server: none at startup");
+        assert.include(missingText, "active workspace root");
+
+        yield* promise(() => s.writeConfig({ url }));
+        const withUrl = yield* identify({ cwd: startup, env: s.env, harness: "antigravity" });
+        const offlineText = sessionInstructions(
+          withUrl,
+          {
+            ok: false,
+            refused: {
+              code: "server_unreachable",
+              message: "connection refused",
+              fix: "start the server",
+            },
+          },
+          { dynamicWorkspace: true },
+        );
+        assert.include(
+          offlineText,
+          `server: ${url} (at startup; calls follow the active workspace root)`,
+        );
+        assert.include(offlineText, "startup problem: connection refused");
+        assert.include(
+          offlineText,
+          "fix (if the active workspace uses this server): start the server",
+        );
+      }).pipe(withServices),
+  );
+
+  it.live("bounds roots wait and server listing together inside listTimeoutMs", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const repoA = yield* promise(() => s.directory("work", "alpha"));
+      yield* promise(() => s.writeConfig({ url, paths: { [repoA]: { project: "alpha" } } }));
+      yield* signIn(s, "good");
+      const fake = standIn();
+      let rootsCalled = false;
+      let upstreamCalled = false;
+      const fetchFn: typeof fetch = async (input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          id?: unknown;
+          method?: string;
+        };
+        if (body.method === "tools/list") {
+          upstreamCalled = true;
+          // Shorter than listTimeoutMs (400ms) on its own, but longer than the
+          // remaining budget after roots/list consumes 150ms.
+          await new Promise((resolve) => setTimeout(resolve, 320));
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { tools: [{ name: "server_only", inputSchema: { type: "object" } }] },
+          });
+        }
+        return fake.fetchFn(input, init);
+      };
+      const { client } = yield* connect(
+        { harness: "antigravity", cwd: repoA, env: s.env, fetchFn, listTimeoutMs: 400 },
+        {
+          clientName: "antigravity-client",
+          roots: async () => {
+            rootsCalled = true;
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return [{ uri: pathToFileURL(repoA).href }];
+          },
+        },
+      );
+
+      const start = Date.now();
+      const { tools } = yield* promise(() => client.listTools());
+      const elapsed = Date.now() - start;
+      assert.isTrue(rootsCalled);
+      assert.isTrue(upstreamCalled);
+      assert.deepStrictEqual(toolNames(tools), bundledNames);
+      assert.isBelow(elapsed, 1500);
     }).pipe(withServices),
   );
 });

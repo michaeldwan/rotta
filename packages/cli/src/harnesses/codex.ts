@@ -12,21 +12,22 @@
 // plugin is added again on every run to pick up changes.
 import { Effect, FileSystem, Path } from "effect";
 import type { PlatformError } from "effect/PlatformError";
-import { createHash } from "node:crypto";
 import { real } from "../config.ts";
 import {
   type AdapterContext,
+  describeRelayRegistration,
   detectProgram,
-  HarnessError,
+  directoryDigest,
   type HarnessAdapter,
-  type InstalledVersion,
+  installedPluginVersion,
   type IntegrationSource,
   isPublishedRepositoryUrl,
   jsonListing,
   marketplace,
   marketplaceSource,
   plugin,
-  type Registration,
+  type RegisteredServer,
+  registerRelayServer,
   type RelayCommand,
   runOrFail,
   type Step,
@@ -63,31 +64,14 @@ const rottaServer = (context: AdapterContext) =>
     (servers): McpServer | undefined => servers.find((entry) => entry.name === server),
   );
 
-const sameEnv = (
-  a: Readonly<Record<string, string>> | null | undefined,
-  b: Readonly<Record<string, string>>,
-): boolean => {
-  const left = Object.entries(a ?? {}).sort(([x], [y]) => x.localeCompare(y));
-  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y));
-  return JSON.stringify(left) === JSON.stringify(right);
-};
-
-/** Whether the listed server, enabled, runs the relay as `relay` says. */
-const runsRelay = (entry: McpServer, relay: RelayCommand): boolean =>
-  entry.enabled !== false &&
-  entry.transport?.type === "stdio" &&
-  entry.transport.command === relay.command &&
-  JSON.stringify(entry.transport.args ?? []) === JSON.stringify(relay.args) &&
-  sameEnv(entry.transport.env, relay.env);
-
-const describeServer = (entry: McpServer): string => {
-  const transport = entry.transport;
-  if (transport?.url !== undefined) return `the server at ${transport.url}`;
-  if (transport?.command !== undefined) {
-    return `\`${[transport.command, ...(transport.args ?? [])].join(" ")}\``;
-  }
-  return "another server";
-};
+const normalizeServer = (entry: McpServer): RegisteredServer => ({
+  enabled: entry.enabled !== false,
+  stdio: entry.transport?.type === "stdio",
+  command: entry.transport?.command,
+  args: entry.transport?.args,
+  env: entry.transport?.env,
+  url: entry.transport?.url,
+});
 
 /** `codex mcp add`'s arguments for the relay: each variable, then the command. */
 export const mcpAddArguments = (relay: RelayCommand): ReadonlyArray<string> => [
@@ -104,48 +88,26 @@ const register: Step = (context) =>
   Effect.gen(function* () {
     const relay = context.relay(name);
     const existing = yield* rottaServer(context);
-    const command = [relay.command, ...relay.args].join(" ");
-    if (existing !== undefined && runsRelay(existing, relay)) {
-      return {
-        status: "unchanged",
-        detail: `Codex's rotta server runs \`${command}\``,
-      } satisfies StepResult;
-    }
-    // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
-    // older entry's url, headers helper or env goes with it.
-    yield* codex(context, mcpAddArguments(relay));
-    const was =
-      existing === undefined
-        ? "registered Codex's rotta server:"
-        : runsRelay({ ...existing, enabled: true }, relay)
-          ? "enabled Codex's rotta server:"
-          : `replaced Codex's rotta server, ${describeServer(existing)}, with`;
-    return {
-      status: "changed",
-      detail: `${was} \`${command}\`; new Codex threads start it`,
-      summary: "registered the relay",
-    } satisfies StepResult;
+    return yield* registerRelayServer({
+      title: "Codex",
+      existing: existing === undefined ? undefined : normalizeServer(existing),
+      relay,
+      // `codex mcp add` replaces the whole [mcp_servers.rotta] table, so an
+      // older entry's url, headers helper or env goes with it.
+      apply: codex(context, mcpAddArguments(relay)),
+      reload: "new Codex threads start it",
+    });
   });
 
 /** Whether Codex's rotta server runs the relay `context` gives, as `register` registers it. */
 const registration: NonNullable<HarnessAdapter["registration"]> = (context) =>
-  Effect.map(rottaServer(context), (existing): Registration => {
-    const relay = context.relay(name);
-    const command = `\`${[relay.command, ...relay.args].join(" ")}\``;
-    if (existing === undefined) {
-      return { matches: false, detail: `Codex has no rotta server, so it can't start ${command}` };
-    }
-    if (runsRelay(existing, relay)) {
-      return { matches: true, detail: `Codex's rotta server runs ${command}` };
-    }
-    if (runsRelay({ ...existing, enabled: true }, relay)) {
-      return { matches: false, detail: `Codex's rotta server, ${command}, is disabled` };
-    }
-    return {
-      matches: false,
-      detail: `Codex's rotta server runs ${describeServer(existing)}, not the recorded relay, ${command}`,
-    };
-  });
+  Effect.map(rottaServer(context), (existing) =>
+    describeRelayRegistration(
+      "Codex",
+      existing === undefined ? undefined : normalizeServer(existing),
+      context.relay(name),
+    ),
+  );
 
 // ---------------------------------------------------------------------------
 // The plugin
@@ -219,36 +181,11 @@ export const installedDigest = (
   env: NodeJS.ProcessEnv,
 ): Effect.Effect<string, PlatformError, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = codexHome(env, path);
-    if (home === undefined) return "";
-    const root = path.join(home, "plugins", "cache", marketplace, "rotta");
-    const hash = createHash("sha256");
-    let files = 0;
-    const walk = (dir: string, relative: string): Effect.Effect<void, PlatformError> =>
-      Effect.gen(function* () {
-        const entries = yield* fs
-          .readDirectoryEntries(dir)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        if (entries === undefined) return;
-        for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
-          const at = `${relative}/${entry.name}`;
-          const file = path.join(dir, entry.name);
-          if (entry.type === "Directory") {
-            hash.update(`d ${at}\n`);
-            yield* walk(file, at);
-          } else if (entry.type === "File") {
-            files++;
-            const { mode } = yield* fs.stat(file);
-            hash.update(`f ${at} ${mode.toString(8)}\n`);
-            hash.update(yield* fs.readFile(file));
-            hash.update("\n");
-          }
-        }
-      });
-    yield* walk(root, "");
-    return files === 0 ? "" : hash.digest("hex");
+    return home === undefined
+      ? ""
+      : yield* directoryDigest(path.join(home, "plugins", "cache", marketplace, "rotta"));
   });
 
 const restart = "start a new Codex thread to load it";
@@ -335,22 +272,14 @@ const remove: Step = (context) =>
  * behind, as setup has just updated it.
  */
 const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (context) =>
-  Effect.gen(function* () {
-    const installed = yield* installedPlugin(context);
-    if (installed === undefined) return undefined;
-    if (typeof installed.version !== "string" || installed.version === "") {
-      return yield* new HarnessError({
-        message: `codex plugin list --json lists ${plugin} without a version`,
-      });
-    }
-    return {
+  Effect.flatMap(installedPlugin(context), (installed) =>
+    installedPluginVersion(installed, {
       integration: plugin,
-      version: installed.version,
-      ...(installed.enabled === false ? { disabled: true } : {}),
+      source: "codex plugin list --json",
       updateFix: (expected) =>
         `run \`rotta setup\` again once the rotta marketplace on GitHub has ${plugin} ${expected}`,
-    } satisfies InstalledVersion;
-  });
+    }),
+  );
 
 export const codexAdapter: HarnessAdapter = {
   name,

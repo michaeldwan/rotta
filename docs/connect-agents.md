@@ -1,7 +1,8 @@
 # Connect agents
 
 rotta connects [Claude Code](https://github.com/anthropics/claude-code),
-[Codex](https://github.com/openai/codex) and [pi](https://pi.dev) through
+[Codex](https://github.com/openai/codex), [pi](https://pi.dev) and
+[Antigravity](https://antigravity.google) through
 the `rotta` CLI. Run `rotta setup` once on a machine. It saves your server's
 URL, signs you in, and installs each agent's integration. After that, every
 session in any directory has rotta's tools and the planning, executing and
@@ -121,6 +122,10 @@ Setup:
    - **pi:** installs the extension with
      `pi install npm:@michaeldwan/pi-rotta`. It registers the relay and adds
      the `/rotta-*` commands and skills.
+   - **Antigravity:** registers the relay with `agy mcp add rotta` in
+     `~/.gemini/config/mcp_config.json`, replacing any older `rotta` entry,
+     and installs the `rotta` plugin from GitHub (`harness/antigravity`) for
+     the `/rotta-*` skills.
 5. Checks that each agent's rotta integration is on the CLI's version
    ([Integration versions](#integration-versions)).
 6. Records the copied binary's path as `relay` in the config file and in a
@@ -170,8 +175,8 @@ isn't installed.
 Each integration reads the relay record, and one from another release may
 not read the record this CLI writes. So after setting up the agents, setup
 reads the version of each one's integration: the `rotta@rotta` plugin that
-`claude plugin list` and `codex plugin list` report, and the
-`@michaeldwan/pi-rotta` that pi loads. When one differs from the CLI's
+`claude plugin list` and `codex plugin list` report, the `rotta` plugin that
+`agy plugin list` reports, and the `@michaeldwan/pi-rotta` that pi loads. When one differs from the CLI's
 release, setup leaves the record it found as it was and says so in the
 report's `relay.not_recorded`. That agent's `version` step fails with both
 versions and the fix, and setup exits 1. Fix it, then run `rotta setup`
@@ -188,8 +193,8 @@ one. A CLI that isn't a release build, run from a checkout's source, and
 setup with `--from`, which loads the checkout's integrations, report the
 installed versions without comparing them.
 
-Then start a new session: restart Claude Code, start a new Codex thread, or
-start a new pi session or run `/reload`.
+Then start a new session: restart Claude Code, start a new Codex or
+Antigravity session, or start a new pi session or run `/reload`.
 
 Running setup again changes only what's out of date. Without `--url` it uses
 the URL [`rotta identify`](#see-what-a-session-uses) finds in the current
@@ -205,14 +210,14 @@ sign-in.
 rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<harness>...]
 ```
 
-- **`<harness>...`:** set up only these: `claude-code`, `codex`, `pi`, or
-  `generic` for [any other agent](#other-agents). Default: every one
-  installed, except `generic`.
+- **`<harness>...`:** set up only these: `claude-code`, `codex`, `pi`,
+  `antigravity`, or `generic` for [any other agent](#other-agents). Default:
+  every one installed, except `generic`.
 - **`--url <url>`:** the server URL to save.
 - **`--from <checkout>`:** install the integrations from a rotta checkout
   instead of the published ones, such as to try a branch in a scratch home.
-  Claude Code and pi load the checkout in place. Codex copies the plugin, so
-  run setup again after changing it.
+  Claude Code and pi load the checkout in place. Codex and Antigravity copy
+  the plugin, so run setup again after changing it.
 - **`--remove`:** take the agents' rotta registrations and integrations out
   instead. The config file, your sign-in and the copied binary stay.
 - **`--skills-dir <dir>`:** for `generic`, where to install the skills.
@@ -220,7 +225,7 @@ rotta setup [--url <url>] [--from <checkout>] [--skills-dir <dir>] [--remove] [<
 ## Text or JSON
 
 Every command prints readable text for a person. It prints JSON instead
-with `--json`, or when Claude Code, Codex or pi runs it. The CLI looks for
+with `--json`, or when Claude Code, Codex, pi or Antigravity runs it. The CLI looks for
 one of them among its parent processes, as
 [`rotta identify`](#see-what-a-session-uses) does. When it finds none
 there, as in Codex's sandbox, which can't read the process table, it goes by
@@ -505,12 +510,12 @@ rotta doctor [<directory>] [--fix]
 - no `.mcp.json` in the directory, or a directory above it, registers a
   `rotta` server other than the relay, or runs the relay with a
   `ROTTA_MCP_URL` that names another server;
-- Codex's registered rotta server runs the recorded relay.
+- Codex's and Antigravity's registered rotta servers run the recorded relay.
 
 Each problem says what's wrong and how to fix it. Doctor fixes some of them
 itself, by running one step of `rotta setup` again: it copies the CLI into
 place and records it as the relay, rewrites the `relay` file, registers the
-relay with Codex, installs, turns on or updates an agent's integration
+relay with Codex or Antigravity, installs, turns on or updates an agent's integration
 that's missing, turned off or behind the CLI, or makes `credentials.json`
 private. It leaves the relay record of an earlier rotta to `rotta setup`,
 which replaces it once every integration is on this release. It changes nothing
@@ -573,6 +578,11 @@ Problems that keep the relay from starting show up in the agent instead:
   The `--env` is there when `XDG_CONFIG_HOME` is set. Codex runs the server
   as registered, with no fallback. `codex mcp list` shows its command. If
   that names a file that's gone, run `rotta setup`, then start a new thread.
+- **Antigravity:** setup registers the relay in
+  `~/.gemini/config/mcp_config.json`, with
+  `agy mcp add [--env XDG_CONFIG_HOME=<dir>] rotta -- <command> [<args>...] mcp --harness antigravity`.
+  `agy mcp list` shows its command. If that names a file that's gone, run
+  `rotta setup`, then start a new session.
 
 ## Update
 
@@ -589,18 +599,19 @@ How you update the CLI depends on how you installed it:
 Either way, the new binary goes to a temporary file that's renamed over the
 old one, so sessions already running keep theirs.
 
-`rotta setup` on its own also updates the integrations: the Claude Code and
-Codex plugins and the pi extension. Start new sessions afterwards.
+`rotta setup` on its own also updates the integrations: the Claude Code,
+Codex and Antigravity plugins and the pi extension. Start new sessions
+afterwards.
 
 To take rotta out of an agent, run `rotta setup --remove <harness>`.
 
 ## Commands
 
-| Procedure | Claude Code              | Codex                    | pi                       |
-| --------- | ------------------------ | ------------------------ | ------------------------ |
-| Plan      | `/rotta:plan`            | `$rotta:plan`            | `/rotta-plan`            |
-| Execute   | `/rotta:execute <id>...` | `$rotta:execute <id>...` | `/rotta-execute <id>...` |
-| Triage    | `/rotta:triage`          | `$rotta:triage`          | `/rotta-triage`          |
+| Procedure | Claude Code              | Codex                    | pi                       | Antigravity              |
+| --------- | ------------------------ | ------------------------ | ------------------------ | ------------------------ |
+| Plan      | `/rotta:plan`            | `$rotta:plan`            | `/rotta-plan`            | `/rotta-plan`            |
+| Execute   | `/rotta:execute <id>...` | `$rotta:execute <id>...` | `/rotta-execute <id>...` | `/rotta-execute <id>...` |
+| Triage    | `/rotta:triage`          | `$rotta:triage`          | `/rotta-triage`          | `/rotta-triage`          |
 
 - **Plan:** works out a plan with you and files it once you agree on its
   goals.
@@ -625,7 +636,8 @@ Every write records who made it in up to five fields (`created_by`,
 - **host:** `ROTTA_HOST`, or the machine's hostname up to its first dot
   (`studio.local` gives `studio`).
 - **agent:** the agent's MCP client name without its version
-  (`codex-mcp-client` is recorded as `codex`).
+  (`codex-mcp-client` is recorded as `codex`; `antigravity-client` is
+  recorded as `antigravity`).
 - **model:** the model running the agent.
 - **session:** the agent's session ID.
 
@@ -634,10 +646,14 @@ Every write records who made it in up to five fields (`created_by`,
 | Claude Code | `ROTTA_HOST`, or hostname | (not exposed)                 | Claude Code's session ID |
 | Codex       | hostname                  | sent with each tool call      | sent with each tool call |
 | pi          | `ROTTA_HOST`, or hostname | current model (`provider/id`) | pi's session ID          |
+| Antigravity | `ROTTA_HOST`, or hostname | (not exposed)                 | sent with each tool call |
 
 Claude Code gives the relay its session ID when it starts the relay, and no
-model. The pi extension passes pi's session and model to the relay, and
-registers it again when you switch models.
+model. Codex sends its session ID and model in each tool call's `_meta`;
+Antigravity sends its conversation ID in each tool call's `_meta` (and does not
+expose a session or model variable in the MCP server's environment). The pi
+extension passes pi's session and model to the relay, and registers it again
+when you switch models.
 
 ## Other agents
 

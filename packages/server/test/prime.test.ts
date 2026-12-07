@@ -87,7 +87,9 @@ describe("topic rendering", () => {
                   questionTool:
                     harness === "claude-code"
                       ? "the `AskUserQuestion` tool"
-                      : "your harness's structured-question tool",
+                      : harness === "antigravity"
+                        ? "the `ask_question` tool"
+                        : "your harness's structured-question tool",
                   questionToolNote:
                     harness === "pi"
                       ? " On pi that tool comes from an extension, so what this session has\n" +
@@ -118,10 +120,12 @@ describe("topic rendering", () => {
 });
 
 describe("harnessFor", () => {
-  it("names the harness of the client's agent, Codex's codex-mcp-client as codex", () => {
+  it("names the harness of the client's agent, mapping Codex's and Antigravity's client names", () => {
     assert.strictEqual(harnessFor("claude-code"), "claude-code");
     assert.strictEqual(harnessFor("codex-mcp-client"), "codex");
     assert.strictEqual(harnessFor("pi"), "pi");
+    assert.strictEqual(harnessFor("antigravity-client"), "antigravity");
+    assert.strictEqual(harnessFor("antigravity"), "antigravity");
     assert.strictEqual(harnessFor("unrecognized-client"), undefined);
     assert.strictEqual(harnessFor(undefined), undefined);
   });
@@ -131,18 +135,27 @@ describe("the executing topic", () => {
   it("adds only the requesting harness's fragment", () => {
     const piMarker = "Pi: extension subagents are transport only";
     const claudeCodeMarker = "Workflow tool";
+    const antigravityMarker = "Antigravity: subagents and workflows";
 
     const pi = render("executing", "pi");
     assert.include(pi, piMarker);
     assert.notInclude(pi, claudeCodeMarker);
+    assert.notInclude(pi, antigravityMarker);
 
     const claudeCode = render("executing", "claude-code");
     assert.include(claudeCode, claudeCodeMarker);
     assert.notInclude(claudeCode, piMarker);
+    assert.notInclude(claudeCode, antigravityMarker);
+
+    const antigravity = render("executing", "antigravity");
+    assert.include(antigravity, antigravityMarker);
+    assert.notInclude(antigravity, piMarker);
+    assert.notInclude(antigravity, claudeCodeMarker);
 
     const neutral = render("executing", undefined);
     assert.notInclude(neutral, piMarker);
     assert.notInclude(neutral, claudeCodeMarker);
+    assert.notInclude(neutral, antigravityMarker);
   });
 
   it("renders the models the harness resolves, an emptied tier as the session model", () => {
@@ -303,11 +316,13 @@ describe("a config prime can't render", () => {
     const refused = refusal("executing", { harness: { p1: {} } });
     assert.strictEqual(refused?.field, "config.harness");
     assert.include(refused?.message, 'unsupported harness override "p1"');
-    assert.include(refused?.message, "claude-code, codex, pi");
+    assert.include(refused?.message, "claude-code, codex, pi, antigravity");
   });
 
-  it("includes an override named for Codex's client rather than its harness", () => {
-    const refused = refusal("executing", { harness: { "codex-mcp-client": {} } });
-    assert.include(refused?.message, 'unsupported harness override "codex-mcp-client"');
+  it("includes an override named for a harness's MCP client rather than its harness", () => {
+    const codex = refusal("executing", { harness: { "codex-mcp-client": {} } });
+    assert.include(codex?.message, 'unsupported harness override "codex-mcp-client"');
+    const antigravity = refusal("executing", { harness: { "antigravity-client": {} } });
+    assert.include(antigravity?.message, 'unsupported harness override "antigravity-client"');
   });
 });

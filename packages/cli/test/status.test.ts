@@ -523,6 +523,7 @@ describe("rotta status, as a process", () => {
         ["claude-code", "none"],
         ["codex", "none"],
         ["pi", "none"],
+        ["antigravity", "none"],
       ],
     );
     const text = await runCli(["status", "--no-json", s.home], { env });

@@ -54,7 +54,7 @@ export type ProjectSource = "ROTTA_PROJECT" | "paths" | "git config" | "origin";
 export type HostSource = "ROTTA_HOST" | "hostname";
 
 /** The harnesses `identify` can detect. */
-export type HarnessName = "claude-code" | "codex" | "pi";
+export type HarnessName = "claude-code" | "codex" | "pi" | "antigravity";
 
 /**
  * The harness running this process. `source` says how it was settled:
@@ -304,6 +304,9 @@ const resolveHost = (env: NodeJS.ProcessEnv): Effect.Effect<Found<HostSource>> =
 //   another overwrites CODEX_THREAD_ID wasn't checked.
 // - pi: PI_SESSION_ID, PI_PROVIDER and PI_MODEL. A pi started inside another
 //   overwrites PI_SESSION_ID with its own.
+// - Antigravity: ANTIGRAVITY_CONVERSATION_ID in shell commands it runs (not
+//   passed to stdio MCP servers), and no model. Its sandbox can also refuse
+//   `ps`, so the relay is registered with `--harness antigravity`.
 
 interface HarnessVariables {
   readonly name: HarnessName;
@@ -338,6 +341,16 @@ const harnesses: ReadonlyArray<HarnessVariables> = [
       const provider = env["PI_PROVIDER"];
       return provider && !model.startsWith(`${provider}/`) ? `${provider}/${model}` : model;
     },
+  },
+  {
+    name: "antigravity",
+    session: ["ANTIGRAVITY_CONVERSATION_ID"],
+    isProgram: (base, path) =>
+      base === "agy" ||
+      base === "antigravity" ||
+      base === "antigravity-acp" ||
+      path.includes("/antigravity-cli/") ||
+      path.includes("/antigravity-acp/"),
   },
 ];
 
@@ -437,8 +450,8 @@ const resolveHarness = <R>(
       };
     }
     const why = table
-      ? "no harness (Claude Code, Codex, pi) among the parent processes"
-      : "the process table can't be read (Codex's sandbox refuses `ps`)";
+      ? "no harness (Claude Code, Codex, pi, Antigravity) among the parent processes"
+      : "the process table can't be read (sandbox refuses `ps`)";
     const present = harnesses.filter((harness) => sessionOf(harness, env));
     if (present.length === 1) {
       const harness = present[0]!;
