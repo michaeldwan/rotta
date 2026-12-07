@@ -47,6 +47,7 @@ import {
   type IntegrationCheck,
   type StatusOptions,
   type StatusReport,
+  commandLine,
 } from "./status.ts";
 
 /** One of doctor's checks, by name, with what doctor does to fix it when it can. */
@@ -112,9 +113,6 @@ interface Finding {
   readonly check: DoctorCheck;
   readonly apply?: Effect.Effect<string, { readonly message: string }, AdapterServices>;
 }
-
-const commandLine = (record: RelayRecord): string =>
-  [record.command, ...(record.args ?? [])].join(" ");
 
 const octal = (mode: number): string => (mode & 0o777).toString(8).padStart(3, "0");
 
@@ -757,7 +755,3 @@ export const runDoctor = (
     );
     return reportOf(inspection, findings, outcomes);
   });
-
-/** Whether a check is a problem doctor can fix. */
-export const fixable = (check: DoctorCheck): boolean =>
-  check.status === "problem" && check.repair !== undefined;

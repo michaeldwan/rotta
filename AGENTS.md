@@ -256,7 +256,10 @@ loads the rotta extension from the scratch home and reaches the dev server.
   beside it (`src/credentials.ts`). `rotta mcp` (`src/relay.ts`) is the
   stdio relay every harness runs, and `rotta setup` (`src/setup.ts`)
   connects a machine's harnesses through one adapter each in
-  `src/harnesses/`. Tests of these run in a scratch home (`test/home.ts`).
+  `src/harnesses/`. `rotta status` (`src/status.ts`) reads what a directory
+  is connected to and changes nothing; `rotta doctor` (`src/doctor.ts`) runs
+  those checks and more, and fixes problems by rerunning setup's steps.
+  Tests of these run in a scratch home (`test/home.ts`).
   `scripts/build-cli.ts` (`mise run cli-build`) compiles it with Bun into
   one binary per platform, with the package's version (`src/packed.ts`) and
   the bundled skills (`src/bundledSkills.ts`) built in. It publishes as

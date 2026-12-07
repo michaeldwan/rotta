@@ -479,6 +479,10 @@ export const checkProject = (
   };
 };
 
+/** A relay record as the command line a harness runs. */
+export const commandLine = (record: RelayRecord): string =>
+  [record.command, ...(record.args ?? [])].join(" ");
+
 /** The relay command recorded in the config file's `relay`. */
 export const checkRelay = (
   relay: unknown,
@@ -503,7 +507,7 @@ export const checkRelay = (
     status: "ok",
     command: record.command,
     ...(record.args !== undefined && record.args.length > 0 ? { args: record.args } : {}),
-    detail: [record.command, ...(record.args ?? [])].join(" "),
+    detail: commandLine(record),
   };
 };
 

@@ -713,6 +713,15 @@ at whether stdout is a terminal. `identify` prints JSON always. Setup's
 readable report takes a short `summary` and a failure's `fix` from each
 adapter's step results, and an adapter's `next` for what to do afterwards.
 
+`rotta status` (`status.ts`) runs read-only checks: the server, with one
+`projects` call and `GET /_/me`; the stored sign-in, sent only while it
+hasn't expired, never renewed; the directory's project; the relay record;
+and each adapter's `installedVersion`. `inspect` returns the report with what
+the checks read. `rotta doctor` (`doctor.ts`) runs `inspect`, adds its own
+checks, and pairs each problem it can fix with an Effect that reruns one of
+setup's steps or makes `credentials.json` mode 600. It applies them with
+`--fix`, asks before each at a terminal, and checks again afterwards.
+
 ## Deploying and running locally
 
 A deployment is a small repo outside this one that depends on
