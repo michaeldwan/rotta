@@ -255,6 +255,26 @@ describe("the codex adapter", () => {
     }).pipe(withServices),
   );
 
+  it.live("says whether its rotta server runs the relay, reading only", () =>
+    Effect.gen(function* () {
+      const read = codexAdapter.registration!;
+      const cases: ReadonlyArray<readonly [Array<FakeServer>, boolean, string]> = [
+        [[relayServer()], true, "runs `/fake/bin/node"],
+        [[], false, "Codex has no rotta server"],
+        [[relayServer({ command: "/bin/false", args: [] })], false, "runs `/bin/false`, not"],
+        [[relayServer({}, false)], false, "is disabled"],
+        [[urlServer], false, "the server at https://rotta.example.com/mcp"],
+      ];
+      for (const [servers, matches, detail] of cases) {
+        const codex = yield* promise(() => fakeCodex({ servers }));
+        const found = yield* read(context(codex));
+        assert.strictEqual(found.matches, matches, detail);
+        assert.include(found.detail, detail);
+        assert.deepStrictEqual(codex.calls, ["mcp list --json"]);
+      }
+    }).pipe(withServices),
+  );
+
   it.live("replaces the URL server install-codex wrote, and an out-of-date or disabled relay", () =>
     Effect.gen(function* () {
       const fromUrl = yield* promise(() => fakeCodex({ servers: [urlServer] }));

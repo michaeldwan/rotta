@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The `rotta` CLI: connects this machine's harnesses to a server, once,
 // with setup; shows what they're connected to, and whether it works, with
-// status; signs in to a server for the relay with login and logout; edits
+// status; finds and fixes what's broken with doctor; signs in to a server for the relay with login and logout; edits
 // the config file that decides a directory's server, project and
 // hooks with config; and copies whole projects between local SQLite files
 // and a rotta Worker with push and pull. Two commands are for agents and
@@ -12,15 +12,18 @@
 // docs/connect-agents.md.
 import { isLoopbackHost } from "@rotta/server";
 import { Cause, Clock, Data, Effect, Exit, Option, Predicate } from "effect";
-import { Argument, Command, Flag } from "effect/cli";
+import { Argument, Command, Flag, Prompt, TerminalCapabilities } from "effect/cli";
+import * as Terminal from "effect/Terminal";
 import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
+import { type FixMode, runDoctor } from "./doctor.ts";
 import { layerBuiltIns, layerFormatter } from "./help.ts";
 import { identify } from "./identify.ts";
-import { jsonFlag, printResult } from "./output.ts";
+import { jsonFlag, printResult, printsJson, textStyle } from "./output.ts";
 import { layerServices, runMain } from "./platform.ts";
 import {
   configText,
+  doctorText,
   loginText,
   logoutText,
   pullText,
@@ -144,6 +147,63 @@ const statusCommand = Command.make(
     {
       command: "rotta status ~/src/acme",
       description: "Check the server and project another directory uses",
+    },
+  ]),
+);
+
+const doctorCommand = Command.make(
+  "doctor",
+  {
+    fix: Flag.Boolean("fix").pipe(
+      Flag.withDescription("Apply every fix it can make, without asking"),
+      Flag.withDefault(false),
+    ),
+    directory: Argument.String("directory").pipe(
+      Argument.withDescription("The directory whose project to check. Default: the current one"),
+      Argument.optional,
+    ),
+  },
+  ({ fix, directory }) =>
+    Effect.gen(function* () {
+      // It asks before each fix only where a person can answer: at a
+      // terminal, printing text. An agent, or --json, gets the report alone.
+      const json = yield* printsJson(yield* jsonFlag);
+      const { canPrompt, canColor } = yield* TerminalCapabilities.TerminalCapabilities;
+      const mode: FixMode = fix ? "all" : !json && canPrompt ? "ask" : "none";
+      const terminal = yield* Terminal.Terminal;
+      const cli = Option.getOrUndefined(yield* Effect.option(runningCli()));
+      let shown = false;
+      const report = yield* runDoctor({
+        cwd: Option.getOrUndefined(directory),
+        fix: mode,
+        cli,
+        beforeAsking: (report) =>
+          Effect.sync(() => {
+            shown = true;
+            process.stdout.write(`${doctorText(report, textStyle(canColor))}\n\n`);
+          }),
+        confirm: (check) =>
+          Prompt.Confirm({ message: `${check.title}: ${check.repair}?`, initial: true }).pipe(
+            Effect.provideService(Terminal.Terminal, terminal),
+            Effect.orElseSucceed(() => false),
+          ),
+      });
+      if (!report.ok) successExit = 1;
+      // Asked, and said no to every fix: the report shown before the questions still stands.
+      if (shown && report.fixes.every((each) => each.status === "declined")) return;
+      yield* printResult(report, doctorText, { indent: true });
+    }),
+).pipe(
+  Command.withShortDescription("Find and fix connection problems"),
+  Command.withDescription(
+    "Run every check status runs, and more: the relay agents start, Codex's registration, each integration's version, the server's release, the config and credentials files, and a project's .mcp.json. At a terminal it asks before each fix it can make; --fix makes them without asking. Exits 1 while a problem is left.",
+  ),
+  Command.withExamples([
+    { command: "rotta doctor", description: "Check everything, and fix problems as you say" },
+    { command: "rotta doctor --fix", description: "Fix every problem it can, without asking" },
+    {
+      command: "rotta doctor --json",
+      description: "Report each check as JSON, fixing nothing",
     },
   ]),
 );
@@ -533,7 +593,14 @@ const rotta = Command.make("rotta").pipe(
   Command.withSubcommands([
     {
       group: "SET UP",
-      commands: [setupCommand, statusCommand, loginCommand, logoutCommand, configCommand],
+      commands: [
+        setupCommand,
+        statusCommand,
+        doctorCommand,
+        loginCommand,
+        logoutCommand,
+        configCommand,
+      ],
     },
     { group: "PROJECTS", commands: [pushCommand, pullCommand] },
     identifyCommand,

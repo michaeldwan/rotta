@@ -10,7 +10,8 @@
 // expired access token is reported as one the relay renews on its next call.
 //
 // Each part is a check `rotta doctor` runs too: `askServer` and the
-// `check*` functions build them, and `runStatus` runs them all.
+// `check*` functions build them, `inspect` runs them all and keeps what they
+// read for doctor's own checks, and `runStatus` returns the report alone.
 import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
 import { Clock, Effect, Path } from "effect";
@@ -576,13 +577,28 @@ export const checkIntegrations = (
 
 // ---------------------------------------------------------------------------
 
+/** What `inspect` read and asked on the way to a status report, for `rotta doctor`'s own checks. */
+export interface Inspection {
+  readonly report: StatusReport;
+  readonly identity: Identity;
+  /** How the server answered, when there's a URL to ask. */
+  readonly answer: ServerAnswer | undefined;
+  /** The environment the checks read. */
+  readonly env: NodeJS.ProcessEnv;
+  /** The config file's `relay`, when it's a record this CLI's setup writes. */
+  readonly record: RelayRecord | undefined;
+  /** What the integration checks ran with. */
+  readonly context: AdapterContext;
+  readonly adapters: ReadonlyArray<HarnessAdapter>;
+}
+
 /**
- * What this machine is connected to and whether it works, for `rotta
- * status`: every check, run at once. Changes nothing.
+ * Runs every status check at once, and keeps what they read. Changes
+ * nothing.
  */
-export const runStatus = (
+export const inspect = (
   options: StatusOptions = {},
-): Effect.Effect<StatusReport, never, AdapterServices> =>
+): Effect.Effect<Inspection, never, AdapterServices> =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const env = options.env ?? process.env;
@@ -606,18 +622,19 @@ export const runStatus = (
     const file = yield* configFile(env);
     const { config } = yield* readConfig(file);
     const problem = config.relay === undefined ? undefined : yield* relayError(config.relay);
-    // Status reads each integration's version, which doesn't start the relay.
-    const record: RelayRecord =
+    const record =
       config.relay !== undefined && problem === undefined
         ? (config.relay as RelayRecord)
-        : { command: "rotta" };
+        : undefined;
+    // Status reads each integration's version, which doesn't start the relay.
     const context: AdapterContext = {
       env,
       source: { kind: "published" },
-      relay: (harness) => relayCommand(record, harness, env, path),
+      relay: (harness) => relayCommand(record ?? { command: "rotta" }, harness, env, path),
       which: (program) => findOnPath(program, env),
       run: options.run ?? runWith(env),
     };
+    const adapters = options.adapters ?? knownAdapters;
 
     const [cli, answer, integrations] = yield* Effect.all(
       [
@@ -629,7 +646,7 @@ export const runStatus = (
               timeoutMs: options.timeoutMs,
               fetchFn: options.fetchFn,
             }),
-        checkIntegrations(options.adapters ?? knownAdapters, context, options.release),
+        checkIntegrations(adapters, context, options.release),
       ],
       { concurrency: "unbounded" },
     );
@@ -643,5 +660,15 @@ export const runStatus = (
     const ok = [checks.server, checks.sign_in, checks.project, checks.relay, ...integrations].every(
       (check) => check.status !== "problem",
     );
-    return { cli: { version: cli }, config: identity.config, ...checks, ok };
+    const report = { cli: { version: cli }, config: identity.config, ...checks, ok };
+    return { report, identity, answer, env, record, context, adapters };
   });
+
+/**
+ * What this machine is connected to and whether it works, for `rotta
+ * status`: every check, run at once. Changes nothing.
+ */
+export const runStatus = (
+  options: StatusOptions = {},
+): Effect.Effect<StatusReport, never, AdapterServices> =>
+  Effect.map(inspect(options), (inspection) => inspection.report);

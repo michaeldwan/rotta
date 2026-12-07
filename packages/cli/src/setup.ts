@@ -226,7 +226,7 @@ export const installedBinary = (
  * The relay command to record for `cli`: the binary at its fixed path
  * (`installedBinary`), or the runtime and the script.
  */
-const relayRecord = (
+export const relayRecord = (
   cli: RunningCli,
   env: NodeJS.ProcessEnv,
 ): Effect.Effect<RelayRecord, never, Path.Path> =>
@@ -287,7 +287,7 @@ const isSymlink = (path: string): Effect.Effect<boolean, never, FileSystem.FileS
  * installed it. The copy goes to a temporary file beside `target`, which is
  * then renamed over it, so a relay running the old copy keeps its file.
  */
-const installBinary = (
+export const installBinary = (
   source: string,
   target: string,
 ): Effect.Effect<

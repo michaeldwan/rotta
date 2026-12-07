@@ -485,6 +485,40 @@ tool with the `reference` topic, then to `list` the project's things. `prime`
 answers whenever the server is reachable and you're signed in. `list` also
 needs a project the server has.
 
+## Fix problems
+
+```sh
+rotta doctor [<directory>] [--fix]
+```
+
+`rotta doctor` runs every check `rotta status` runs, and these:
+
+- the server and the CLI are on the same release. A dev build on either
+  side is shown but not compared;
+- the config file is valid;
+- `credentials.json` is readable only by you;
+- the relay command setup recorded still exists and runs, and the `relay`
+  file holds the same command as `config.json`;
+- no `.mcp.json` in the directory, or a directory above it, registers a
+  `rotta` server other than the relay;
+- Codex's registered rotta server runs the recorded relay.
+
+Each problem says what's wrong and how to fix it. Doctor fixes some of them
+itself, by running one step of `rotta setup` again: it copies the CLI into
+place and records it as the relay, rewrites the `relay` file, registers the
+relay with Codex, installs or updates an agent's integration that's missing
+or behind the CLI, or makes `credentials.json` private. It changes nothing
+else. You fix the rest by hand, such as signing in with `rotta login`, or
+removing a `rotta` server from a repository's `.mcp.json`, which belongs to
+the repository.
+
+At a terminal, doctor asks before each fix. `--fix` makes every fix it can
+without asking. Under an agent, or with `--json`, it only reports, unless
+you pass `--fix`. After fixing, it checks everything again and reports
+where things stand. It exits 1 while a problem is left. With `--json` it
+prints each check as `{name, title, group, status, detail, fix?, repair?}`,
+where `repair` says what `--fix` does, and the fixes it tried as `fixes`.
+
 ## When a call fails
 
 The relay always lists rotta's tools. When the server can't be reached, it

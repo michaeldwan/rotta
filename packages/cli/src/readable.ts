@@ -1,6 +1,7 @@
 // The readable text each command prints for a person, made from the result
 // it prints as JSON with --json (output.ts). Each function takes the result
 // and a `TextStyle`, and returns the text without a final newline.
+import type { DoctorCheck, DoctorReport } from "./doctor.ts";
 import type { HarnessAdapter, StepResult } from "./harnesses/adapter.ts";
 import { adapters as knownAdapters } from "./harnesses/index.ts";
 import type { TextStyle } from "./output.ts";
@@ -213,18 +214,65 @@ const serverLine = (check: StatusReport["server"]): string => {
   return `${check.url}${from}, version ${check.version}`;
 };
 
+/** A check's mark: ✓, ✗ for a problem, ? when it couldn't be checked, – for nothing to check. */
+const markOf = (check: Check, style: TextStyle): string =>
+  ({ ok: style.good("✓"), problem: style.bad("✗"), unknown: "?", none: style.dim("–") })[
+    check.status
+  ];
+
+/** A row of checks: its title, the check, and what its line says. */
+type CheckRow = readonly [title: string, check: Check, text: string];
+
+/**
+ * Each group of rows as lines, marked, with a problem's fix under it, the
+ * text lined up across groups; the groups apart. `fixOf` says what a
+ * problem's fix line says, by default its `fix`.
+ */
+const checkLines = (
+  groups: ReadonlyArray<ReadonlyArray<CheckRow>>,
+  style: TextStyle,
+  fixOf: (check: Check) => string | undefined = (check) => check.fix,
+): string => {
+  const width = Math.max(...groups.flat().map(([title]) => title.length)) + 2;
+  return groups
+    .filter((rows) => rows.length > 0)
+    .map((rows) =>
+      rows
+        .map(([title, check, text]) => {
+          const fix = check.status === "problem" ? fixOf(check) : undefined;
+          const below = fix === undefined ? "" : `\nFix: ${fix}`;
+          return `${markOf(check, style)} ${title.padEnd(width)}${hang(`${text}${below}`, width + 2)}`;
+        })
+        .join("\n"),
+    )
+    .join("\n\n");
+};
+
+/** The CLI's version and the config file, as status and doctor start. */
+const header = (
+  cli: StatusReport["cli"],
+  config: StatusReport["config"],
+  style: TextStyle,
+): string =>
+  [
+    `rotta ${cli.version}`,
+    style.dim(
+      `Config: ${config.file}${config.exists ? "" : " (none yet)"}${config.error === undefined ? "" : ` (${config.error})`}`,
+    ),
+  ].join("\n");
+
+/** What an agent's integration line says: its version, or that the agent isn't installed. */
+const integrationLine = (check: Check, style: TextStyle): string =>
+  check.status === "none" ? style.dim("not installed") : check.detail;
+
 /**
  * `rotta status` for a person: the CLI's version and config file, then a
  * line per check, marked ✓, ✗ with the fix below, ? when it couldn't be
  * checked, or – for an agent that isn't installed.
  */
 export const statusText = (report: StatusReport, style: TextStyle): string => {
-  const mark = (check: Check): string =>
-    ({ ok: style.good("✓"), problem: style.bad("✗"), unknown: "?", none: style.dim("–") })[
-      check.status
-    ];
   const project = report.project;
-  const connection: ReadonlyArray<readonly [string, Check, string]> = [
+  const connection: ReadonlyArray<CheckRow> = [
     ["Server", report.server, serverLine(report.server)],
     ["Sign-in", report.sign_in, signInLine(report.sign_in)],
     [
@@ -234,33 +282,92 @@ export const statusText = (report: StatusReport, style: TextStyle): string => {
     ],
     ["Relay", report.relay, report.relay.detail],
   ];
-  const agents = report.integrations.map(
-    (check) =>
-      [
-        check.title,
-        check,
-        check.status === "none" ? style.dim("not installed") : check.detail,
-      ] as const,
-  );
-  const width = Math.max(...[...connection, ...agents].map(([title]) => title.length)) + 2;
-  const lines = (rows: ReadonlyArray<readonly [string, Check, string]>) =>
-    rows
-      .map(([title, check, text]) => {
-        const fix =
-          check.status === "problem" && check.fix !== undefined ? `\nFix: ${check.fix}` : "";
-        return `${mark(check)} ${title.padEnd(width)}${hang(`${text}${fix}`, width + 2)}`;
-      })
-      .join("\n");
-  const config = report.config;
-  const head = [
-    `rotta ${report.cli.version}`,
-    style.dim(
-      `Config: ${config.file}${config.exists ? "" : " (none yet)"}${config.error === undefined ? "" : ` (${config.error})`}`,
-    ),
-  ];
-  return [head.join("\n"), lines(connection), ...(agents.length > 0 ? [lines(agents)] : [])].join(
+  const agents = report.integrations.map((check): CheckRow => [
+    check.title,
+    check,
+    integrationLine(check, style),
+  ]);
+  return [header(report.cli, report.config, style), checkLines([connection, agents], style)].join(
     "\n\n",
   );
+};
+
+// ---------------------------------------------------------------------------
+// rotta doctor
+
+/** What a doctor check's line says after its title. */
+const doctorLine = (check: DoctorCheck, style: TextStyle): string => {
+  switch (check.name) {
+    case "server":
+      return serverLine(check as unknown as StatusReport["server"]);
+    case "sign_in":
+      return signInLine(check as unknown as StatusReport["sign_in"]);
+    case "project":
+      return typeof check["project"] === "string"
+        ? `${check["project"]}, ${check.detail}`
+        : check.detail;
+    default:
+      return check.group === "agents" ? integrationLine(check, style) : check.detail;
+  }
+};
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** One line per fix doctor tried: what it did, why it failed, or that the person said no. */
+const fixLines = (fixes: DoctorReport["fixes"], style: TextStyle): string => {
+  const width = Math.max(...fixes.map((fix) => fix.title.length)) + 2;
+  return fixes
+    .map((fix) => {
+      const [mark, text] =
+        fix.status === "fixed"
+          ? [style.good("✓"), fix.detail ?? fix.repair]
+          : fix.status === "failed"
+            ? [style.bad("✗"), `couldn't ${fix.repair}: ${fix.detail ?? "it failed"}`]
+            : [style.dim("–"), `not fixed: you said no to ${fix.repair}`];
+      return `${mark} ${fix.title.padEnd(width)}${hang(text, width + 2)}`;
+    })
+    .join("\n");
+};
+
+/**
+ * `rotta doctor` for a person: the CLI's version and config file; a line
+ * per check, by group, with a problem's fix under it, marked as one doctor
+ * can make; the fixes it tried; and what's left to do.
+ */
+export const doctorText = (report: DoctorReport, style: TextStyle): string => {
+  const rows = (group: DoctorCheck["group"]) =>
+    report.checks
+      .filter((check) => check.group === group)
+      .map((check): CheckRow => [check.title, check, doctorLine(check, style)]);
+  const fixOf = (check: Check): string | undefined => {
+    const repair = (check as DoctorCheck).repair;
+    return repair === undefined ? check.fix : `${repair} (\`rotta doctor --fix\` does this)`;
+  };
+  const sections = [
+    header(report.cli, report.config, style),
+    checkLines([rows("connection"), rows("machine"), rows("agents")], style, fixOf),
+  ];
+  if (report.fixes.length > 0) sections.push(`Fixes:\n${fixLines(report.fixes, style)}`);
+  const problems = report.checks.filter((check) => check.status === "problem");
+  const repairable = problems.filter((check) => check.repair !== undefined).length;
+  const left = report.fixes.length > 0 ? " left" : "";
+  const count = `${sentence(plural(problems.length, "problem"))}${left}`;
+  if (problems.length === 0) {
+    sections.push(left === "" ? "No problems found." : "No problems left.");
+  } else if (repairable > 0) {
+    const which =
+      repairable === problems.length
+        ? problems.length === 1
+          ? "it"
+          : "them"
+        : `${repairable} of them; fix the others by hand`;
+    sections.push(`${count}. \`rotta doctor --fix\` fixes ${which}.`);
+  } else {
+    sections.push(
+      `${count}: fix ${problems.length === 1 ? "it" : "them"} by hand, then run \`rotta doctor\` again.`,
+    );
+  }
+  return sections.join("\n\n");
 };
 
 // ---------------------------------------------------------------------------

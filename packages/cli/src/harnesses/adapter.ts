@@ -191,6 +191,22 @@ export interface HarnessAdapter {
   readonly installedVersion?: (
     context: AdapterContext,
   ) => Effect.Effect<InstalledVersion | undefined, StepError, AdapterServices>;
+  /**
+   * Whether the command the harness has registered for rotta is the relay
+   * `context.relay` gives, for a harness whose own configuration holds the
+   * command, as Codex's does; `register` makes it so. Reads only; changes
+   * nothing. Absent for a harness whose integration reads the relay record
+   * itself.
+   */
+  readonly registration?: (
+    context: AdapterContext,
+  ) => Effect.Effect<Registration, StepError, AdapterServices>;
+}
+
+/** Whether a harness's registered command is the relay, and what it is. */
+export interface Registration {
+  readonly matches: boolean;
+  readonly detail: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ import {
   marketplace,
   marketplaceSource,
   plugin,
+  type Registration,
   type RelayCommand,
   runOrFail,
   type Step,
@@ -124,6 +125,26 @@ const register: Step = (context) =>
       detail: `${was} \`${command}\`; new Codex threads start it`,
       summary: "registered the relay",
     } satisfies StepResult;
+  });
+
+/** Whether Codex's rotta server runs the relay `context` gives, as `register` registers it. */
+const registration: NonNullable<HarnessAdapter["registration"]> = (context) =>
+  Effect.map(rottaServer(context), (existing): Registration => {
+    const relay = context.relay(name);
+    const command = `\`${[relay.command, ...relay.args].join(" ")}\``;
+    if (existing === undefined) {
+      return { matches: false, detail: `Codex has no rotta server, so it can't start ${command}` };
+    }
+    if (runsRelay(existing, relay)) {
+      return { matches: true, detail: `Codex's rotta server runs ${command}` };
+    }
+    if (runsRelay({ ...existing, enabled: true }, relay)) {
+      return { matches: false, detail: `Codex's rotta server, ${command}, is disabled` };
+    }
+    return {
+      matches: false,
+      detail: `Codex's rotta server runs ${describeServer(existing)}, not the recorded relay, ${command}`,
+    };
   });
 
 // ---------------------------------------------------------------------------
@@ -339,4 +360,5 @@ export const codexAdapter: HarnessAdapter = {
   installSkills,
   remove,
   installedVersion,
+  registration,
 };
