@@ -5,14 +5,18 @@
 // is installing that extension as a pi package: from npm, or with `--from`,
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the
 // extension is removed, so a session loads only the one asked for.
-import { Effect, type FileSystem, Path } from "effect";
+import { Effect, FileSystem, Path } from "effect";
 import { real } from "../config.ts";
+import { exists } from "../exists.ts";
 import {
   type AdapterContext,
   detectProgram,
+  HarnessError,
   type HarnessAdapter,
+  type InstalledVersion,
   isPublishedRepositoryUrl,
   packageName,
+  packageVersion,
   runOrFail,
   type StepResult,
 } from "./adapter.ts";
@@ -117,6 +121,53 @@ const removeCopies = (context: AdapterContext, copies: ReadonlyArray<PiPackage>)
     return Effect.as(piCommand(context, ["remove", argument]), argument);
   });
 
+/**
+ * How to bring the extension pi installed at `path` up to `expected`. pi
+ * installs npm packages into its own directory (`~/.pi/agent/npm`), with npm
+ * or the `npmCommand` in its settings. pnpm holds back a version published
+ * less than a day ago, and `pi update` succeeds without moving past it.
+ */
+const updateFix = (
+  path: string | undefined,
+): Effect.Effect<(expected: string) => string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const paths = yield* Path.Path;
+    const again = "then run `rotta setup` again";
+    const packageDir = paths.join("node_modules", piPackage);
+    if (path === undefined || !path.endsWith(`${paths.sep}${packageDir}`)) {
+      return () => `run \`pi install ${npmSource}\`, ${again}`;
+    }
+    const dir = path.slice(0, -packageDir.length - 1);
+    if (yield* exists(paths.join(dir, "pnpm-lock.yaml"))) {
+      return () =>
+        `pi's pnpm holds back a version published less than a day ago: run \`pnpm update ${piPackage} --config.minimum-release-age=0\` in ${dir}, ${again}, or run \`rotta setup\` again a day after the release`;
+    }
+    return (expected: string) => `run \`npm install ${piPackage}@${expected}\` in ${dir}, ${again}`;
+  });
+
+/**
+ * The extension's version: the copy setup installs when pi has it, else the
+ * first copy pi lists, read from the package.json pi loads it from.
+ */
+const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (context) =>
+  Effect.gen(function* () {
+    const copies = yield* installedCopies(context);
+    const wanted = yield* Effect.filter(copies, (copy) => isWanted(context, copy));
+    const copy = wanted[0] ?? copies[0];
+    if (copy === undefined) return undefined;
+    const version = yield* packageVersion(copy.path);
+    if (version === undefined) {
+      return yield* new HarnessError({
+        message: `pi lists ${copy.source}, but no version can be read from ${copy.path === undefined ? "it" : `${copy.path}/package.json`}`,
+      });
+    }
+    return {
+      integration: piPackage,
+      version,
+      updateFix: yield* updateFix(copy.path),
+    } satisfies InstalledVersion;
+  });
+
 export const pi: HarnessAdapter = {
   name,
   title: "pi",
@@ -146,11 +197,30 @@ export const pi: HarnessAdapter = {
             detail: `the extension is installed from ${source}, which pi loads in place${replaced}`,
           } satisfies StepResult;
         }
+        // pi's package manager may leave the version where it was, as pnpm
+        // does with one published less than a day ago, and still succeed:
+        // only a version that moved is an update.
+        const before = yield* packageVersion(wanted[0]!.path);
         const updated = yield* piCommand(context, ["update", npmSource]);
-        const current = /already up to date/i.test(`${updated.stdout}\n${updated.stderr}`);
-        return current && removed.length === 0
-          ? ({ status: "unchanged", detail: `${npmSource} is up to date` } as const)
-          : ({ status: "changed", detail: `updated ${npmSource}${replaced}; ${reload}` } as const);
+        const after = yield* packageVersion(wanted[0]!.path);
+        const current =
+          before !== undefined && after !== undefined
+            ? before === after
+            : /already up to date/i.test(`${updated.stdout}\n${updated.stderr}`);
+        if (current && removed.length === 0) {
+          return {
+            status: "unchanged",
+            detail: `\`pi update\` left ${npmSource}${after === undefined ? "" : ` at ${after}`}`,
+          } satisfies StepResult;
+        }
+        const moved =
+          !current && before !== undefined && after !== undefined
+            ? ` from ${before} to ${after}`
+            : "";
+        return {
+          status: "changed",
+          detail: `${current ? `kept ${npmSource}` : `updated ${npmSource}${moved}`}${replaced}; ${reload}`,
+        } satisfies StepResult;
       }
 
       yield* piCommand(context, ["install", source]);
@@ -172,4 +242,5 @@ export const pi: HarnessAdapter = {
         ? ({ status: "changed", detail: `removed ${removed.join(", ")}` } as const)
         : ({ status: "unchanged", detail: "pi has no rotta extension installed" } as const);
     }),
+  installedVersion,
 };

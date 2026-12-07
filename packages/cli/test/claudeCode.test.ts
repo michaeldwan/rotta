@@ -169,6 +169,25 @@ describe("the claude-code adapter", () => {
     }).pipe(withServices),
   );
 
+  it.live("reads the installed plugin's version from claude plugin list", () =>
+    Effect.gen(function* () {
+      const read = claudeCode.installedVersion!;
+      assert.isUndefined(yield* read(context(fakeClaude())));
+      const found = yield* read(
+        context(
+          fakeClaude({ marketplace: github, plugin: { enabled: true, version: "2026.12.2" } }),
+        ),
+      );
+      assert.strictEqual(found?.integration, "rotta@rotta");
+      assert.strictEqual(found?.version, "2026.12.2");
+      assert.include(found?.updateFix("2026.12.3"), "rotta@rotta 2026.12.3");
+      const failed = yield* Effect.flip(
+        read(context(fakeClaude({ marketplace: github, plugin: { enabled: true, version: "" } }))),
+      );
+      assert.include(failed.message, "without a version");
+    }).pipe(withServices),
+  );
+
   it.live("enables a disabled plugin by installing it again", () =>
     Effect.gen(function* () {
       const claude = fakeClaude({ marketplace: github, plugin: { enabled: false, version: "1" } });

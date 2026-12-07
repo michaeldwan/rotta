@@ -192,6 +192,20 @@ const addRelay =
   "mcp add rotta --env XDG_CONFIG_HOME=/home/me/.config -- /fake/bin/node /fake/rotta/main.js mcp --harness codex";
 
 describe("the codex adapter", () => {
+  it.live("reads the installed plugin's version from codex plugin list", () =>
+    Effect.gen(function* () {
+      const read = codexAdapter.installedVersion!;
+      assert.isUndefined(yield* read(context(yield* promise(() => fakeCodex()))));
+      const codex = yield* promise(() =>
+        fakeCodex({ marketplace: github, plugin: { enabled: true } }),
+      );
+      const found = yield* read(context(codex));
+      assert.strictEqual(found?.integration, "rotta@rotta");
+      assert.strictEqual(found?.version, "2026.12.1");
+      assert.include(found?.updateFix("2026.12.3"), "rotta@rotta 2026.12.3");
+    }).pipe(withServices),
+  );
+
   it.live("finds Codex on PATH", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* codexAdapter.detect(context(undefined)), {
@@ -434,6 +448,8 @@ exit 0
         "plugin marketplace add michaeldwan/rotta",
         "plugin list --json",
         "plugin add rotta@rotta",
+        // The installed version, for the report.
+        "plugin list --json",
       ]);
     }).pipe(withServices),
   );

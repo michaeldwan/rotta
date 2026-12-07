@@ -4,6 +4,7 @@
 // program or an injected runner, so no real pi is read or changed.
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,6 +232,8 @@ const fakeContext = (
     readonly update?: string;
     readonly from?: string;
     readonly fail?: string;
+    /** Runs when pi is asked to update, as a package manager would. */
+    readonly onUpdate?: () => void;
   } = {},
 ) => {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -249,7 +252,10 @@ const fakeContext = (
         calls.push(args);
         if (args[0] === options.fail) return { status: 1, stdout: "", stderr: "npm is offline" };
         if (args[0] === "list") return ok(options.list ?? listing());
-        if (args[0] === "update") return ok(options.update ?? "Updated\n");
+        if (args[0] === "update") {
+          options.onUpdate?.();
+          return ok(options.update ?? "Updated\n");
+        }
         return ok();
       }),
   };
@@ -261,6 +267,24 @@ const copyOfExtension = async (packageName = "@michaeldwan/pi-rotta") => {
   const dir = await tempDir("rotta-pi-copy-");
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: packageName }));
   return dir;
+};
+
+/**
+ * The extension as pi installs it from npm, at `version`: in pi's npm
+ * directory's node_modules, with a pnpm lockfile beside it when pi uses pnpm.
+ */
+const npmInstall = async (version: string, options: { readonly pnpm?: boolean } = {}) => {
+  const npmDir = join(await tempDir("rotta-pi-npm-"), "npm");
+  const dir = join(npmDir, "node_modules", "@michaeldwan", "pi-rotta");
+  await mkdir(dir, { recursive: true });
+  const setVersion = (next: string) =>
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "@michaeldwan/pi-rotta", version: next }),
+    );
+  setVersion(version);
+  if (options.pnpm) await writeFile(join(npmDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  return { npmDir, dir, setVersion };
 };
 
 describe("the pi adapter", () => {
@@ -314,6 +338,63 @@ describe("the pi adapter", () => {
       });
       assert.strictEqual((yield* pi.register(current.context)).status, "unchanged");
     }).pipe(withServices),
+  );
+
+  it.live("reports an update only when it moves the installed version", () =>
+    Effect.gen(function* () {
+      const installed = yield* promise(() => npmInstall("2026.12.2"));
+      const list = listing(["npm:@michaeldwan/pi-rotta", installed.dir]);
+      // pnpm holding a release back: `pi update` succeeds and changes nothing.
+      const held = yield* pi.register(fakeContext({ list }).context);
+      assert.strictEqual(held.status, "unchanged");
+      assert.include(held.detail, "2026.12.2");
+      const moved = yield* pi.register(
+        fakeContext({ list, onUpdate: () => installed.setVersion("2026.12.3") }).context,
+      );
+      assert.strictEqual(moved.status, "changed");
+      assert.include(moved.detail, "from 2026.12.2 to 2026.12.3");
+    }).pipe(withServices),
+  );
+
+  it.live(
+    "reads the installed version from the copy pi loads, with the fix for pi's package manager",
+    () =>
+      Effect.gen(function* () {
+        const read = pi.installedVersion!;
+        assert.isUndefined(yield* read(fakeContext().context));
+
+        const withPnpm = yield* promise(() => npmInstall("2026.12.2", { pnpm: true }));
+        const checkout = yield* promise(() => copyOfExtension());
+        const found = yield* read(
+          fakeContext({
+            list: listing(
+              ["../src/rotta/harness/pi", checkout],
+              ["npm:@michaeldwan/pi-rotta", withPnpm.dir],
+            ),
+          }).context,
+        );
+        assert.strictEqual(found?.integration, "@michaeldwan/pi-rotta");
+        assert.strictEqual(found?.version, "2026.12.2");
+        const pnpmFix = found!.updateFix("2026.12.3");
+        assert.include(pnpmFix, "pnpm update @michaeldwan/pi-rotta --config.minimum-release-age=0");
+        assert.include(pnpmFix, withPnpm.npmDir);
+        assert.include(pnpmFix, "a day after the release");
+
+        const withNpm = yield* promise(() => npmInstall("2026.12.2"));
+        const npmFound = yield* read(
+          fakeContext({ list: listing(["npm:@michaeldwan/pi-rotta", withNpm.dir]) }).context,
+        );
+        assert.include(
+          npmFound!.updateFix("2026.12.3"),
+          `npm install @michaeldwan/pi-rotta@2026.12.3\` in ${withNpm.npmDir}`,
+        );
+
+        // A copy with no version to read.
+        const failed = yield* Effect.flip(
+          read(fakeContext({ list: listing(["npm:@michaeldwan/pi-rotta", checkout]) }).context),
+        );
+        assert.include(failed.message, checkout);
+      }).pipe(withServices),
   );
 
   it.live(
@@ -438,7 +519,8 @@ describe("the pi adapter", () => {
       assert.strictEqual(report.harnesses[0]?.steps?.["register"]?.status, "changed");
       assert.strictEqual(
         yield* promise(() => readFile(log, "utf8")),
-        "list\ninstall npm:@michaeldwan/pi-rotta\n",
+        // The last list reads the installed version, for the report.
+        "list\ninstall npm:@michaeldwan/pi-rotta\nlist\n",
       );
     }).pipe(withServices),
   );

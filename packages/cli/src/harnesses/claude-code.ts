@@ -12,7 +12,9 @@ import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
+  HarnessError,
   type HarnessAdapter,
+  type InstalledVersion,
   type IntegrationSource,
   isPublishedRepositoryUrl,
   jsonListing,
@@ -140,6 +142,28 @@ const install: Step = (context) =>
     } satisfies StepResult;
   });
 
+/**
+ * The installed plugin's version, as `claude plugin list --json` lists it.
+ * Behind this CLI's version, it's the published marketplace's plugin that's
+ * behind, as setup has just updated it.
+ */
+const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (context) =>
+  Effect.gen(function* () {
+    const installed = yield* installedPlugin(context);
+    if (installed === undefined) return undefined;
+    if (typeof installed.version !== "string" || installed.version === "") {
+      return yield* new HarnessError({
+        message: `claude plugin list --json lists ${plugin} without a version`,
+      });
+    }
+    return {
+      integration: plugin,
+      version: installed.version,
+      updateFix: (expected) =>
+        `run \`rotta setup\` again once the rotta marketplace on GitHub has ${plugin} ${expected}`,
+    } satisfies InstalledVersion;
+  });
+
 export const claudeCode: HarnessAdapter = {
   name,
   title: "Claude Code",
@@ -165,4 +189,5 @@ export const claudeCode: HarnessAdapter = {
         ? { status: "changed", detail: `${done.join("; ")}; restart running Claude Code sessions` }
         : { status: "unchanged", detail: `no ${plugin} plugin or rotta marketplace` };
     }),
+  installedVersion,
 };

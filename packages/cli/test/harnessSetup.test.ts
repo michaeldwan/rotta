@@ -17,7 +17,7 @@ import {
 import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readConfig, relayFile } from "../src/config.ts";
+import { readConfig, recordRelay, relayFile } from "../src/config.ts";
 import { storedSignIn } from "../src/credentials.ts";
 import {
   type AdapterContext,
@@ -27,6 +27,7 @@ import {
 } from "../src/harnesses/adapter.ts";
 import { generic } from "../src/harnesses/generic.ts";
 import { identify } from "../src/identify.ts";
+import { compareVersions } from "../src/integrationVersion.ts";
 import {
   installedBinary,
   lastingPath,
@@ -60,6 +61,12 @@ const fakeAdapter = (
     readonly onlyWhenNamed?: boolean;
     readonly results?: Partial<Record<"register" | "skills" | "remove", StepResult>>;
     readonly fails?: string;
+    /**
+     * Its integration's installed version: none for an adapter with no
+     * integration to check, `null` for one that isn't installed, and an
+     * Error for one that can't be read.
+     */
+    readonly version?: string | null | Error;
   } = {},
 ) => {
   const calls: Array<{ readonly step: string; readonly context: AdapterContext }> = [];
@@ -86,6 +93,25 @@ const fakeAdapter = (
     register: step("register"),
     installSkills: step("skills"),
     remove: step("remove"),
+    ...(options.version === undefined
+      ? {}
+      : {
+          installedVersion: () => {
+            const { version } = options;
+            if (version instanceof Error) {
+              return Effect.fail(new HarnessError({ message: version.message }));
+            }
+            return Effect.succeed(
+              version === null || version === undefined
+                ? undefined
+                : {
+                    integration: `${name}-rotta`,
+                    version,
+                    updateFix: (expected: string) => `update ${name}-rotta to ${expected}`,
+                  },
+            );
+          },
+        }),
   };
   return { adapter, calls };
 };
@@ -429,6 +455,195 @@ describe("rotta setup", () => {
         assert.isTrue((yield* setup(s, { adapters: [one.adapter] })).ok);
         assert.isTrue((yield* setup(s, { adapters: [one.adapter], harnesses: ["one"] })).ok);
       }).pipe(withServices),
+  );
+});
+
+describe("rotta setup, checking the integrations' versions", () => {
+  const url = "http://127.0.0.1:8787/mcp";
+  /** A relay record unlike the one setup records for the CLI it runs as. */
+  const earlier = { command: "/opt/earlier/rotta", args: ["--earlier"] };
+  /** The config file and the relay file, byte for byte. */
+  const recordFiles = (s: ScratchHome) =>
+    Effect.gen(function* () {
+      return {
+        config: yield* readText(s.configFile),
+        relay: yield* readText(yield* relayFile(s.env)),
+      };
+    });
+  /** The config file's `relay`. */
+  const configRelay = (s: ScratchHome) =>
+    Effect.map(readConfig(s.configFile), ({ config }) => config.relay);
+  /** A scratch home holding `earlier` as the record, written by recordRelay as setup writes it. */
+  const withEarlierRecord = Effect.gen(function* () {
+    const s = yield* scratch;
+    yield* promise(() => s.writeConfig({ url }));
+    yield* recordRelay(earlier, s.env);
+    return s;
+  });
+
+  it("orders release versions, a prerelease before its release", () => {
+    assert.isBelow(compareVersions("2026.12.2", "2026.12.3")!, 0);
+    assert.isAbove(compareVersions("2026.12.10", "2026.12.9")!, 0);
+    assert.isAbove(compareVersions("2027.1.1", "2026.12.9")!, 0);
+    assert.strictEqual(compareVersions("2026.12.3", "2026.12.3"), 0);
+    assert.isBelow(compareVersions("2026.12.3-rc.1", "2026.12.3")!, 0);
+    assert.isUndefined(compareVersions("dev abc 2026-12-06T00:00:00Z", "2026.12.3"));
+  });
+
+  it.live(
+    "keeps the record it found while an integration is behind the CLI's release, and replaces it once they match",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withEarlierRecord;
+        const before = yield* recordFiles(s);
+        const current = fakeAdapter("current", { version: "2026.12.3" });
+        const behind = fakeAdapter("behind", { version: "2026.12.2" });
+        const report = yield* setup(s, {
+          adapters: [current.adapter, behind.adapter],
+          release: "2026.12.3",
+        });
+        assert.strictEqual(report.ok, false);
+        assert.deepStrictEqual(yield* recordFiles(s), before);
+        assert.strictEqual(report.relay?.changed, false);
+        assert.include(report.relay?.not_recorded, "The behind harness");
+        assert.notInclude(report.relay?.not_recorded, "The current harness");
+        assert.deepStrictEqual(report.harnesses[0]?.version, {
+          installed: "2026.12.3",
+          expected: "2026.12.3",
+        });
+        assert.strictEqual(report.harnesses[0]?.steps?.["version"]?.status, "unchanged");
+        assert.deepStrictEqual(report.harnesses[1]?.version, {
+          installed: "2026.12.2",
+          expected: "2026.12.3",
+        });
+        const step = report.harnesses[1]?.steps?.["version"];
+        assert.strictEqual(step?.status, "failed");
+        assert.include(step?.detail, "2026.12.2");
+        assert.include(step?.detail, "2026.12.3");
+        assert.include(step?.detail, "update behind-rotta to 2026.12.3");
+        // Every harness was still set up.
+        assert.deepStrictEqual(
+          behind.calls.map((call) => call.step),
+          ["register", "skills"],
+        );
+
+        const caughtUp = fakeAdapter("behind", { version: "2026.12.3" });
+        const again = yield* setup(s, {
+          adapters: [current.adapter, caughtUp.adapter],
+          release: "2026.12.3",
+        });
+        assert.strictEqual(again.ok, true);
+        assert.strictEqual(again.relay?.changed, true);
+        assert.isUndefined(again.relay?.not_recorded);
+        assert.deepStrictEqual(yield* configRelay(s), {
+          command: process.execPath,
+          args: [main],
+        });
+      }).pipe(withServices),
+  );
+
+  it.live(
+    "keeps the record for an integration ahead of the CLI, or whose version can't be read, naming the fix",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withEarlierRecord;
+        const before = yield* recordFiles(s);
+        const report = yield* setup(s, {
+          adapters: [
+            fakeAdapter("ahead", { version: "2026.12.4" }).adapter,
+            fakeAdapter("unreadable", { version: new Error("the listing is garbled") }).adapter,
+            fakeAdapter("missing", { version: null }).adapter,
+            // No integration of its own, as the generic adapter: not checked.
+            fakeAdapter("plain").adapter,
+          ],
+          release: "2026.12.3",
+        });
+        assert.strictEqual(report.ok, false);
+        assert.deepStrictEqual(yield* recordFiles(s), before);
+        const [ahead, unreadable, missing, plain] = report.harnesses;
+        assert.strictEqual(ahead?.steps?.["version"]?.status, "failed");
+        assert.include(ahead?.steps?.["version"]?.detail, "upgrade the rotta CLI to 2026.12.4");
+        assert.strictEqual(unreadable?.steps?.["version"]?.status, "failed");
+        assert.include(unreadable?.steps?.["version"]?.detail, "the listing is garbled");
+        assert.deepStrictEqual(unreadable?.version, { expected: "2026.12.3" });
+        assert.strictEqual(missing?.steps?.["version"]?.status, "failed");
+        assert.isUndefined(plain?.steps?.["version"]);
+        assert.isUndefined(plain?.version);
+      }).pipe(withServices),
+  );
+
+  it.live("keeps the record when run from the binary, though it puts the new binary in place", () =>
+    Effect.gen(function* () {
+      const s = yield* withEarlierRecord;
+      const before = yield* recordFiles(s);
+      const dir = yield* promise(() => tempDir("rotta-binary-"));
+      const cli = { kind: "binary", path: join(dir, "rotta-darwin-arm64") } as const;
+      yield* promise(() => writeFile(cli.path, "binary"));
+      const report = yield* setup(s, {
+        adapters: [fakeAdapter("behind", { version: "2026.12.2" }).adapter],
+        cli,
+        release: "2026.12.3",
+      });
+      const fixed = yield* installedBinary(s.env);
+      assert.strictEqual(report.ok, false);
+      assert.deepStrictEqual(yield* recordFiles(s), before);
+      assert.strictEqual(yield* readText(fixed), "binary");
+      assert.strictEqual(report.relay?.changed, true);
+      assert.strictEqual(report.relay?.copied_from, cli.path);
+      assert.isString(report.relay?.not_recorded);
+    }).pipe(withServices),
+  );
+
+  it.live("writes a record when there's none yet, still failing the version step", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const report = yield* setup(s, {
+        url,
+        adapters: [fakeAdapter("behind", { version: "2026.12.2" }).adapter],
+        release: "2026.12.3",
+      });
+      assert.strictEqual(report.ok, false);
+      assert.strictEqual(report.harnesses[0]?.steps?.["version"]?.status, "failed");
+      assert.strictEqual(report.relay?.changed, true);
+      assert.isUndefined(report.relay?.not_recorded);
+      assert.deepStrictEqual(yield* configRelay(s), {
+        command: process.execPath,
+        args: [main],
+      });
+    }).pipe(withServices),
+  );
+
+  it.live(
+    "reports the versions without comparing them for a CLI from source or integrations from a checkout",
+    () =>
+      Effect.gen(function* () {
+        for (const options of [{}, { from: checkout, release: "2026.12.3" }]) {
+          const s = yield* withEarlierRecord;
+          const report = yield* setup(s, {
+            adapters: [fakeAdapter("behind", { version: "2026.12.2" }).adapter],
+            ...options,
+          });
+          assert.strictEqual(report.ok, true);
+          assert.strictEqual(report.harnesses[0]?.steps?.["version"]?.status, "skipped");
+          assert.include(report.harnesses[0]?.steps?.["version"]?.detail, "2026.12.2");
+          assert.deepStrictEqual(report.harnesses[0]?.version, { installed: "2026.12.2" });
+          assert.strictEqual(report.relay?.changed, true);
+          assert.notDeepEqual(yield* configRelay(s), earlier);
+        }
+      }).pipe(withServices),
+  );
+
+  it.live("checks no version when removing", () =>
+    Effect.gen(function* () {
+      const s = yield* withEarlierRecord;
+      const report = yield* setup(s, {
+        adapters: [fakeAdapter("behind", { version: "2026.12.2" }).adapter],
+        remove: true,
+        release: "2026.12.3",
+      });
+      assert.strictEqual(report.ok, true);
+      assert.deepStrictEqual(Object.keys(report.harnesses[0]?.steps ?? {}), ["remove"]);
+    }).pipe(withServices),
   );
 });
 

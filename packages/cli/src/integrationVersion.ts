@@ -1,0 +1,153 @@
+// Whether a harness's rotta integration is on this CLI's version. Every
+// integration reads the relay record setup writes, so an integration on
+// another release may not be able to read this CLI's: `rotta setup` keeps the
+// record it found until they match. The adapters read the installed versions
+// (`HarnessAdapter.installedVersion`); this compares them.
+import { Effect } from "effect";
+import type {
+  AdapterContext,
+  AdapterServices,
+  HarnessAdapter,
+  IntegrationSource,
+  StepResult,
+} from "./harnesses/adapter.ts";
+import { packedVersion } from "./packed.ts";
+
+/**
+ * The version an integration should be on: this CLI's release, or none,
+ * with why, for a CLI that isn't a release build or integrations from a
+ * checkout.
+ */
+export type ExpectedVersion =
+  | { readonly kind: "release"; readonly version: string }
+  | { readonly kind: "unchecked"; readonly reason: string };
+
+/**
+ * What integrations installed from `source` should be on: the CLI's
+ * `release`, by default the version a packed CLI was built as. A CLI run
+ * from source has no release, and a checkout's integrations are loaded from
+ * the checkout as they are, so neither is compared.
+ */
+export const expectedVersion = (
+  source: IntegrationSource,
+  release: string | undefined = packedVersion,
+): ExpectedVersion => {
+  if (source.kind === "checkout") {
+    return {
+      kind: "unchecked",
+      reason: "it's loaded from the checkout --from names, so it isn't compared with this CLI",
+    };
+  }
+  if (release === undefined) {
+    return {
+      kind: "unchecked",
+      reason: "this CLI isn't a release build, so there's no release to compare it with",
+    };
+  }
+  return { kind: "release", version: release };
+};
+
+const releaseVersion = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/;
+
+/**
+ * Orders two release versions, `YYYY.M.N` with an optional `-suffix`: below
+ * zero when `a` is older, above when newer, 0 when they're the same. A
+ * prerelease is older than its release. Undefined when either isn't a
+ * release version.
+ */
+export const compareVersions = (a: string, b: string): number | undefined => {
+  const left = releaseVersion.exec(a);
+  const right = releaseVersion.exec(b);
+  if (left === null || right === null) return undefined;
+  for (const part of [1, 2, 3]) {
+    const difference = Number(left[part]) - Number(right[part]);
+    if (difference !== 0) return difference;
+  }
+  const [one, two] = [left[4], right[4]];
+  if (one === two) return 0;
+  if (one === undefined) return 1;
+  if (two === undefined) return -1;
+  return one < two ? -1 : 1;
+};
+
+/** An integration's installed version, what it should be, and the step that reports them. */
+export interface VersionCheck {
+  /** The installed version, when one could be read. */
+  readonly installed?: string;
+  /** This CLI's release, when the installed version is compared with it. */
+  readonly expected?: string;
+  /**
+   * `unchanged` when the versions match, `skipped` when they aren't
+   * compared, and `failed` when they differ or can't be read, saying how to
+   * fix it.
+   */
+  readonly step: StepResult;
+}
+
+/**
+ * Reads the installed version of `adapter`'s integration and compares it
+ * with `expected`. Undefined for an adapter with no integration to check.
+ */
+export const checkVersion = (
+  adapter: HarnessAdapter,
+  context: AdapterContext,
+  expected: ExpectedVersion,
+): Effect.Effect<VersionCheck | undefined, never, AdapterServices> => {
+  const read = adapter.installedVersion;
+  if (read === undefined) return Effect.succeed(undefined);
+  const release = expected.kind === "release" ? expected.version : undefined;
+  return read(context).pipe(
+    Effect.map((installed): VersionCheck => {
+      if (installed === undefined) {
+        const detail = `no rotta integration for ${adapter.title} is installed`;
+        return expected.kind === "release"
+          ? {
+              expected: expected.version,
+              step: { status: "failed", detail: `${detail}; run \`rotta setup\` again` },
+            }
+          : { step: { status: "skipped", detail: `${detail}; ${expected.reason}` } };
+      }
+      const { integration, version } = installed;
+      if (expected.kind === "unchecked") {
+        return {
+          installed: version,
+          step: {
+            status: "skipped",
+            detail: `${integration} ${version} is installed; ${expected.reason}`,
+          },
+        };
+      }
+      if (version === expected.version) {
+        return {
+          installed: version,
+          expected: expected.version,
+          step: { status: "unchanged", detail: `${integration} ${version} matches this CLI` },
+        };
+      }
+      const order = compareVersions(version, expected.version);
+      const fix =
+        order === undefined
+          ? `install the rotta CLI and ${integration} from one release, then run \`rotta setup\` again`
+          : order > 0
+            ? `upgrade the rotta CLI to ${version}, then run \`rotta setup\` again`
+            : installed.updateFix(expected.version);
+      return {
+        installed: version,
+        expected: expected.version,
+        step: {
+          status: "failed",
+          detail: `${integration} is ${version}, and this CLI is ${expected.version}. Fix: ${fix}`,
+        },
+      };
+    }),
+    Effect.catch((error) =>
+      Effect.succeed<VersionCheck>({
+        ...(release === undefined ? {} : { expected: release }),
+        step: {
+          status: expected.kind === "release" ? "failed" : "skipped",
+          detail: `couldn't read the installed version: ${error.message}`,
+        },
+      }),
+    ),
+  );
+};

@@ -651,7 +651,7 @@ listed and a server of another version may have different ones. Each failure the
 meets comes back as the call's result, with a `code` and a `fix`.
 
 `rotta setup` (`packages/cli/src/setup.ts`) saves the server URL, signs in,
-records the command that starts the relay, and runs one adapter per harness.
+runs one adapter per harness, and records the command that starts the relay.
 The record (`RelayRecord` in `config.ts`) is a `command`, an absolute path,
 and optional `args` that come before `mcp`. `runningCli` tells how the CLI
 runs. In the compiled binary, a module's URL starts with `file:///$bunfs/`,
@@ -668,6 +668,11 @@ listed in `harnesses/index.ts`) detects its harness, registers
 `<command> [<args>...] mcp --harness <name>` with it (`relayCommand`),
 installs its skills or commands, and can remove both. `--from <checkout>`
 installs from a checkout's `harness/` instead of the published integrations.
+An adapter with an integration of its own also reads its installed version
+(`installedVersion`), which `src/integrationVersion.ts` compares with the
+CLI's release (`packedVersion`). Setup records the relay last, and keeps the
+record it found while an integration's version differs, since an
+integration of another release may not read this one's record.
 A new harness also needs an entry in `identify.ts`'s `harnesses` table, for its
 session and model variables and process detection, which the relay reads.
 

@@ -141,6 +141,16 @@ export type Step = (
   context: AdapterContext,
 ) => Effect.Effect<StepResult, StepError, AdapterServices>;
 
+/** The version of a harness's rotta integration that's installed, as the harness reports it. */
+export interface InstalledVersion {
+  /** The integration, as people know it: `rotta@rotta`, `@michaeldwan/pi-rotta`. */
+  readonly integration: string;
+  /** The version its manifest gives. */
+  readonly version: string;
+  /** How to bring it up to a newer `expected` version, for a report's fix. */
+  readonly updateFix: (expected: string) => string;
+}
+
 export interface HarnessAdapter {
   /** The name `rotta setup` takes and the relay is registered with (`--harness <name>`). */
   readonly name: string;
@@ -159,6 +169,14 @@ export interface HarnessAdapter {
   readonly installSkills: Step;
   /** Takes out what `register` and `installSkills` added, so the harness no longer starts the relay. */
   readonly remove: Step;
+  /**
+   * The installed version of the integration `register` and `installSkills`
+   * install, or undefined when none is installed. Reads only; changes
+   * nothing. Absent for an adapter with no integration of its own to check.
+   */
+  readonly installedVersion?: (
+    context: AdapterContext,
+  ) => Effect.Effect<InstalledVersion | undefined, StepError, AdapterServices>;
 }
 
 // ---------------------------------------------------------------------------
@@ -294,9 +312,10 @@ export const jsonListing = <T>(
     return items as ReadonlyArray<T>;
   });
 
-/** The `name` in the package.json at `dir`, or undefined. */
-export const packageName = (
+/** A field of the package.json at `dir`, or undefined. */
+const packageField = (
   dir: string | undefined,
+  field: "name" | "version",
 ): Effect.Effect<unknown, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     if (dir === undefined) return undefined;
@@ -307,11 +326,25 @@ export const packageName = (
       .pipe(Effect.orElseSucceed(() => undefined));
     if (text === undefined) return undefined;
     try {
-      return (JSON.parse(text) as { readonly name?: unknown } | null)?.name;
+      const parsed: unknown = JSON.parse(text);
+      return isObject(parsed) ? parsed[field] : undefined;
     } catch {
       return undefined;
     }
   });
+
+/** The `name` in the package.json at `dir`, or undefined. */
+export const packageName = (
+  dir: string | undefined,
+): Effect.Effect<unknown, never, FileSystem.FileSystem | Path.Path> => packageField(dir, "name");
+
+/** The `version` in the package.json at `dir`, when it's a string, or undefined. */
+export const packageVersion = (
+  dir: string | undefined,
+): Effect.Effect<string | undefined, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.map(packageField(dir, "version"), (version) =>
+    typeof version === "string" ? version : undefined,
+  );
 
 /** The marketplace the Claude Code and Codex plugins are published in, and the plugin's id in it. */
 export const marketplace = "rotta";

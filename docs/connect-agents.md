@@ -110,10 +110,7 @@ Setup:
    your Access policy allows.
 3. Copies the binary it runs from to the
    [path agents run it from](#where-agents-run-it-from), unless it's already
-   running from there or the copy there is the same, and records that path as
-   `relay` in the config file and in a `relay` file beside it. Run from a
-   rotta checkout, it records Node and the checkout's script instead
-   ([The relay record](#the-relay-record)).
+   running from there or the copy there is the same.
 4. Sets up each agent it finds on your `PATH`:
    - **Claude Code:** installs the `rotta@rotta` plugin from the `rotta`
      marketplace on GitHub (`michaeldwan/rotta`). The plugin's MCP server
@@ -124,13 +121,41 @@ Setup:
    - **pi:** installs the extension with
      `pi install npm:@michaeldwan/pi-rotta`. It registers the relay and adds
      the `/rotta-*` commands and skills.
+5. Checks that each agent's rotta integration is on the CLI's version
+   ([Integration versions](#integration-versions)).
+6. Records the copied binary's path as `relay` in the config file and in a
+   `relay` file beside it, unless an integration's version differs. Run from
+   a rotta checkout, it records Node and the checkout's script instead
+   ([The relay record](#the-relay-record)).
 
-It prints a JSON report: the config file, the URL, the sign-in, the recorded
-relay command and the binary it copied, and for each agent whether it was
-found and what each step did
-(`changed`, `unchanged`, `manual`, `skipped` or `failed`, with a detail). It
-exits 1 when the sign-in or a step failed, or when an agent you named isn't
-installed.
+It prints a JSON report: the config file, the URL, the sign-in, the relay
+command and the binary it copied, and for each agent whether it was found,
+what each step did (`changed`, `unchanged`, `manual`, `skipped` or `failed`,
+with a detail) and its integration's installed version. It exits 1 when the
+sign-in or a step failed, or when an agent you named isn't installed.
+
+### Integration versions
+
+Each integration reads the relay record, and one from another release may
+not read the record this CLI writes. So after setting up the agents, setup
+reads the version of each one's integration: the `rotta@rotta` plugin that
+`claude plugin list` and `codex plugin list` report, and the
+`@michaeldwan/pi-rotta` that pi loads. When one differs from the CLI's
+release, setup leaves the record it found as it was and says so in the
+report's `relay.not_recorded`. That agent's `version` step fails with both
+versions and the fix, and setup exits 1. Fix it, then run `rotta setup`
+again.
+
+pi installs its packages with npm or the `npmCommand` in its settings, in
+`~/.pi/agent/npm`. pnpm holds back a version published less than a day ago,
+and `pi update` succeeds without moving past it. To take the release now, run
+`pnpm update @michaeldwan/pi-rotta --config.minimum-release-age=0` in
+`~/.pi/agent/npm`, or run `rotta setup` again a day after the release.
+
+With no record yet, setup writes one, since no integration reads an older
+one. A CLI that isn't a release build, run from a checkout's source, and
+setup with `--from`, which loads the checkout's integrations, report the
+installed versions without comparing them.
 
 Then start a new session: restart Claude Code, start a new Codex thread, or
 start a new pi session or run `/reload`.

@@ -17,7 +17,9 @@ import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
+  HarnessError,
   type HarnessAdapter,
+  type InstalledVersion,
   type IntegrationSource,
   isPublishedRepositoryUrl,
   jsonListing,
@@ -296,6 +298,28 @@ const remove: Step = (context) =>
         } as const);
   });
 
+/**
+ * The installed plugin's version, as `codex plugin list --json` lists it.
+ * Behind this CLI's version, it's the published marketplace's plugin that's
+ * behind, as setup has just updated it.
+ */
+const installedVersion: NonNullable<HarnessAdapter["installedVersion"]> = (context) =>
+  Effect.gen(function* () {
+    const installed = yield* installedPlugin(context);
+    if (installed === undefined) return undefined;
+    if (typeof installed.version !== "string" || installed.version === "") {
+      return yield* new HarnessError({
+        message: `codex plugin list --json lists ${plugin} without a version`,
+      });
+    }
+    return {
+      integration: plugin,
+      version: installed.version,
+      updateFix: (expected) =>
+        `run \`rotta setup\` again once the rotta marketplace on GitHub has ${plugin} ${expected}`,
+    } satisfies InstalledVersion;
+  });
+
 export const codexAdapter: HarnessAdapter = {
   name,
   title: "Codex",
@@ -303,4 +327,5 @@ export const codexAdapter: HarnessAdapter = {
   register,
   installSkills,
   remove,
+  installedVersion,
 };
