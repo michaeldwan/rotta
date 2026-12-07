@@ -329,7 +329,8 @@ describe("rotta uninstall, as a process", () => {
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp" });
     const text = await runCli(["uninstall", "--no-json"], { cwd: s.home, env });
     assert.strictEqual(text.code, 0, text.stderr);
-    assert.include(text.stdout, "Took rotta out of this machine's agents:");
+    // No agent is installed here, so it doesn't claim to have taken rotta out of one.
+    assert.notInclude(text.stdout, "Took rotta out");
     assert.include(text.stdout, `the config file`);
     assert.include(text.stdout, s.configFile);
     assert.isFalse(existsSync(s.configFile));

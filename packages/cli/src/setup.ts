@@ -457,7 +457,8 @@ export const attempt = (
   );
 
 /**
- * Sets up the named harnesses, or every installed one. Fails with `SetupError` when it can't start, before changing
+ * Sets up the named harnesses, or every installed one. Fails with
+ * `SetupError` when it can't start, before changing
  * anything but a `relay` in the config file that isn't a record, which it
  * replaces anyway; otherwise reports each part, with `ok` false when one
  * failed. It records the relay command after setting up the harnesses, and
