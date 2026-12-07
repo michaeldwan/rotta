@@ -63,8 +63,6 @@ export interface SetupOptions {
   readonly from?: string | undefined;
   /** Where the generic adapter installs skills. */
   readonly skillsDir?: string | undefined;
-  /** Take the harnesses' registrations out instead of setting them up. */
-  readonly remove?: boolean | undefined;
   /** The running CLI, which the recorded relay command runs (`runningCli`). */
   readonly cli: RunningCli;
   /**
@@ -109,8 +107,8 @@ export interface HarnessReport {
   readonly detected: Detection;
   /**
    * What each step did, by step: register, skills and, for a harness with an
-   * integration of its own, version; or remove. Absent when the harness
-   * isn't installed.
+   * integration of its own, version; or, for `rotta uninstall`, remove.
+   * Absent when the harness isn't installed.
    */
   readonly steps?: Readonly<Record<string, StepResult>>;
   /**
@@ -123,16 +121,16 @@ export interface HarnessReport {
 
 export interface SetupReport {
   readonly config: string;
-  /** The server URL and whether setup changed the config file's. Absent for a removal. */
-  readonly url?: { readonly value: string; readonly changed: boolean; readonly note?: string };
-  readonly sign_in?: SignInReport;
+  /** The server URL and whether setup changed the config file's. */
+  readonly url: { readonly value: string; readonly changed: boolean; readonly note?: string };
+  readonly sign_in: SignInReport;
   /**
    * The command and arguments setup records; whether setup changed the
    * record or the binary at `command`; and the binary it copied there, when
    * it did. With `not_recorded`, setup left the record it found in place
    * instead, for the reason given, and `changed` is about the binary alone.
    */
-  readonly relay?: RelayRecord & {
+  readonly relay: RelayRecord & {
     readonly changed: boolean;
     readonly copied_from?: string;
     readonly not_recorded?: string;
@@ -374,7 +372,7 @@ const homebrewLink = (
   });
 
 /** Picks the adapters to run: the named ones, else every installed one setup may choose. */
-const choose = (
+export const choose = (
   all: ReadonlyArray<HarnessAdapter>,
   named: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<HarnessAdapter>, SetupError> => {
@@ -448,7 +446,7 @@ const ensureSignIn = (
   });
 
 /** Runs one adapter step, turning a failure into a failed step. */
-const attempt = (
+export const attempt = (
   step: Step,
   context: AdapterContext,
 ): Effect.Effect<StepResult, never, SetupServices> =>
@@ -459,13 +457,11 @@ const attempt = (
   );
 
 /**
- * Sets up (or, with `remove`, takes out) the named harnesses, or every
- * installed one. Fails with `SetupError` when it can't start, before changing
+ * Sets up the named harnesses, or every installed one. Fails with `SetupError` when it can't start, before changing
  * anything but a `relay` in the config file that isn't a record, which it
  * replaces anyway; otherwise reports each part, with `ok` false when one
  * failed. It records the relay command after setting up the harnesses, and
  * keeps the record it found while an integration's version step failed.
- * `remove` leaves the config file and the copied binary in place.
  */
 export const runSetup = (
   options: SetupOptions,
@@ -491,55 +487,48 @@ export const runSetup = (
       skillsDir: options.skillsDir,
     };
 
-    let url: SetupReport["url"];
-    let signIn: SignInReport | undefined;
-    let relay: SetupReport["relay"];
-    /** Whether the config file held a relay record before this setup. */
-    let hadRecord = false;
-    /** What the binary's copy did, when setup runs from one. */
-    let installed: "copied" | "made executable" | undefined;
-    if (options.remove !== true) {
-      // Removing needs only each harness's own registration, not the config file.
-      const given = options.url === undefined ? undefined : yield* mcpUrl(options.url);
-      if (cli.kind === "script" && !(yield* exists(cli.script))) {
-        return yield* new SetupError({ message: `the CLI script ${cli.script} doesn't exist` });
-      }
-      const { config, error } = yield* readConfig(file);
-      if (error)
-        return yield* new SetupError({ message: `${file} ${error}; fix or remove it first` });
-      // Every harness's integration reads the one relay record, and those of
-      // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
-      // that record while setting up only some harnesses would leave the
-      // others running an integration that can't read it.
-      if (named && config.relay !== undefined && (yield* relayError(config.relay)) !== undefined) {
-        return yield* new SetupError({
-          message: `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
-        });
-      }
-      hadRecord = config.relay !== undefined;
-      const found = yield* findUrl(given, env, options.cwd);
-      url = {
-        ...found,
-        changed: given !== undefined && (yield* editConfig("url", given, {}, env)).changed,
-      };
-      // The binary goes into place before the harnesses are set up, since
-      // Codex registers its path. The record changes last, after the
-      // integrations' versions are checked, so a setup that stops before it
-      // leaves the one the harnesses read in place.
-      if (cli.kind === "binary") installed = yield* installBinary(cli.path, record.command);
-      signIn = yield* ensureSignIn(
-        url.value,
-        env,
-        log,
-        options.signIn ??
-          ((origin) =>
-            Effect.flatMap(
-              Effect.promise(() => import("./signIn.ts")),
-              (module) => module.signIn(origin, { refresh: true }),
-            )),
-        options.fetchFn,
-      );
+    const given = options.url === undefined ? undefined : yield* mcpUrl(options.url);
+    if (cli.kind === "script" && !(yield* exists(cli.script))) {
+      return yield* new SetupError({ message: `the CLI script ${cli.script} doesn't exist` });
     }
+    const { config, error } = yield* readConfig(file);
+    if (error)
+      return yield* new SetupError({ message: `${file} ${error}; fix or remove it first` });
+    // Every harness's integration reads the one relay record, and those of
+    // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
+    // that record while setting up only some harnesses would leave the
+    // others running an integration that can't read it.
+    if (named && config.relay !== undefined && (yield* relayError(config.relay)) !== undefined) {
+      return yield* new SetupError({
+        message: `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
+      });
+    }
+    /** Whether the config file held a relay record before this setup. */
+    const hadRecord = config.relay !== undefined;
+    const found = yield* findUrl(given, env, options.cwd);
+    const url: SetupReport["url"] = {
+      ...found,
+      changed: given !== undefined && (yield* editConfig("url", given, {}, env)).changed,
+    };
+    // The binary goes into place before the harnesses are set up, since
+    // Codex registers its path. The record changes last, after the
+    // integrations' versions are checked, so a setup that stops before it
+    // leaves the one the harnesses read in place.
+    /** What the binary's copy did, when setup runs from one. */
+    const installed =
+      cli.kind === "binary" ? yield* installBinary(cli.path, record.command) : undefined;
+    const signIn = yield* ensureSignIn(
+      url.value,
+      env,
+      log,
+      options.signIn ??
+        ((origin) =>
+          Effect.flatMap(
+            Effect.promise(() => import("./signIn.ts")),
+            (module) => module.signIn(origin, { refresh: true }),
+          )),
+      options.fetchFn,
+    );
 
     const expected = expectedVersion(source, options.release);
     const harnesses: Array<HarnessReport> = [];
@@ -550,17 +539,7 @@ export const runSetup = (
         harnesses.push({ ...report, detected });
         continue;
       }
-      yield* Effect.sync(() =>
-        log(`${options.remove === true ? "removing" : "setting up"} ${adapter.name}`),
-      );
-      if (options.remove === true) {
-        harnesses.push({
-          ...report,
-          detected,
-          steps: { remove: yield* attempt(adapter.remove, context) },
-        });
-        continue;
-      }
+      yield* Effect.sync(() => log(`setting up ${adapter.name}`));
       const steps: Record<string, StepResult> = {
         register: yield* attempt(adapter.register, context),
         skills: yield* attempt(adapter.installSkills, context),
@@ -574,31 +553,30 @@ export const runSetup = (
       harnesses.push({ ...report, detected, steps: { ...steps, version: step }, version });
     }
 
-    if (options.remove !== true) {
-      // An integration on another version may not read this CLI's record, so
-      // the one it reads stays until they match. With no record yet, there's
-      // none to keep.
-      const behind = harnesses
-        .filter((harness) => harness.steps?.["version"]?.status === "failed")
-        .map((harness) => harness.title);
-      const binary = cli.kind === "binary" ? cli.path : undefined;
-      const copied = installed === "copied" && binary !== undefined ? { copied_from: binary } : {};
-      if (hadRecord && behind.length > 0) {
-        relay = {
-          ...record,
-          changed: installed !== undefined,
-          ...copied,
-          not_recorded: `the rotta integration for ${behind.join(", ")} isn't on this CLI's version (see its version step), so setup kept the relay record it found, which the integrations read; fix each version step, then run \`rotta setup\` again`,
-        };
-      } else {
-        const recorded = yield* recordRelay(record, env);
-        relay = { ...record, changed: installed !== undefined || recorded.changed, ...copied };
-      }
+    // An integration on another version may not read this CLI's record, so
+    // the one it reads stays until they match. With no record yet, there's
+    // none to keep.
+    const behind = harnesses
+      .filter((harness) => harness.steps?.["version"]?.status === "failed")
+      .map((harness) => harness.title);
+    const binary = cli.kind === "binary" ? cli.path : undefined;
+    const copied = installed === "copied" && binary !== undefined ? { copied_from: binary } : {};
+    let relay: SetupReport["relay"];
+    if (hadRecord && behind.length > 0) {
+      relay = {
+        ...record,
+        changed: installed !== undefined,
+        ...copied,
+        not_recorded: `the rotta integration for ${behind.join(", ")} isn't on this CLI's version (see its version step), so setup kept the relay record it found, which the integrations read; fix each version step, then run \`rotta setup\` again`,
+      };
+    } else {
+      const recorded = yield* recordRelay(record, env);
+      relay = { ...record, changed: installed !== undefined || recorded.changed, ...copied };
     }
 
     const ran = harnesses.filter((harness) => harness.steps !== undefined);
     const failed =
-      signIn?.status === "failed" ||
+      signIn.status === "failed" ||
       // A harness named but not installed wasn't set up as asked.
       (named && ran.length < harnesses.length) ||
       ran.some((harness) => Object.values(harness.steps!).some((step) => step.status === "failed"));
@@ -613,9 +591,9 @@ export const runSetup = (
           : `no harness found: ${detectable.length > 0 ? `install ${detectable.join(", ")}, or ` : ""}run \`rotta setup generic\` for any other agent`;
     return {
       config: file,
-      ...(url ? { url } : {}),
-      ...(signIn ? { sign_in: signIn } : {}),
-      ...(relay ? { relay } : {}),
+      url,
+      sign_in: signIn,
+      relay,
       source,
       harnesses,
       ...(note ? { note } : {}),
