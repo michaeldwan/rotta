@@ -6,7 +6,7 @@ Reads: `show`, `list`, `tree`, and `ready`, the unclaimed work that can start no
 Writes: `create`, `update`, `close`, `reopen`, `move`, `delete`, `link`, `unlink`,
 `add_comment`, `delete_comment`, and for goals `add_goal`, `edit_goal`, `remove_goal`,
 `approve_goals`, `reject_goal`, `mark_goal_achieved`, `mark_goal_unmet`. `apply` runs
-several writes in one transaction. A claim marks work as in use: `claim`, `release`.
+several writes in one transaction. A claim marks work as in use.
 
 ## Model
 
