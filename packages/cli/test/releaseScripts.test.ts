@@ -4,6 +4,7 @@
 // scripts/release under a `date` that says January 2026 and an `npm` that has
 // every package except those listed in the bin directory's npm-missing.
 import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,18 +13,16 @@ import { tempDir as makeTempDir } from "./processes.ts";
 import { notReleaseTags, releaseTags } from "./releaseTags.ts";
 import { platformPackage, platforms } from "../../../scripts/platforms.ts";
 
-const scripts = fileURLToPath(new URL("../../../scripts/", import.meta.url));
+const checkout = fileURLToPath(new URL("../../../", import.meta.url));
+const scripts = join(checkout, "scripts");
 
 const tempDir = () => makeTempDir("rotta-release-");
 
-/** The files whose top-level version a release sets. */
-const versioned = [
-  "packages/cli/package.json",
-  "packages/worker/package.json",
-  "harness/pi/package.json",
-  "harness/claude-code/.claude-plugin/plugin.json",
-  "harness/codex/.codex-plugin/plugin.json",
-];
+/** The files whose top-level version a release sets, from scripts/release-manifests. */
+const rawManifests = readFileSync(join(scripts, "release-manifests"), "utf8");
+const versioned = rawManifests.endsWith("\n")
+  ? rawManifests.slice(0, -1).split("\n")
+  : rawManifests.split("\n");
 
 /** The example deployment, whose dependency on the worker a release sets. */
 const example = "examples/cloudflare/package.json";
@@ -107,6 +106,10 @@ const repository = async (version: string) => {
     });
   }
   await writeFile(
+    join(root, "scripts", "release-manifests"),
+    await readFile(join(scripts, "release-manifests")),
+  );
+  await writeFile(
     join(root, "scripts", "platforms.ts"),
     await readFile(join(scripts, "platforms.ts")),
   );
@@ -125,6 +128,36 @@ const repository = async (version: string) => {
       run(root, join(root, "scripts", name), ...args),
   };
 };
+
+describe("scripts/release-manifests", () => {
+  it("matches every release package and harness plugin manifest in the checkout", () => {
+    assert.isTrue(rawManifests.endsWith("\n"), "ends with a trailing newline");
+    assert.isAbove(versioned.length, 0);
+    for (const file of versioned) {
+      assert.strictEqual(
+        file,
+        file.trim(),
+        `${JSON.stringify(file)} has no surrounding whitespace`,
+      );
+      assert.notStrictEqual(file, "", "no blank lines");
+      assert.isTrue(existsSync(join(checkout, file)), `${file} exists in checkout`);
+    }
+    const discovered: Array<string> = ["packages/cli/package.json", "packages/worker/package.json"];
+    const walkHarness = (dir: string, relative: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === "node_modules") continue;
+        const nextRelative = `${relative}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walkHarness(join(dir, entry.name), nextRelative);
+        } else if (entry.name === "plugin.json" || entry.name === "package.json") {
+          discovered.push(nextRelative);
+        }
+      }
+    };
+    walkHarness(join(checkout, "harness"), "harness");
+    assert.deepStrictEqual([...versioned].sort(), discovered.sort());
+  });
+});
 
 describe("scripts/check-release-tag", () => {
   it("accepts every release tag whose version the versioned files set", async () => {

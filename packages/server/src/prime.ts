@@ -14,7 +14,7 @@ export type Topic = (typeof topics)[number];
  * The harnesses a topic can be tailored for, named as `agentOfClient` names
  * their MCP clients. Any other client renders the harness-neutral text.
  */
-export const harnesses = ["claude-code", "codex", "pi"] as const;
+export const harnesses = ["claude-code", "codex", "pi", "antigravity"] as const;
 export type Harness = (typeof harnesses)[number];
 
 /**
@@ -138,13 +138,18 @@ export const renderTopic = (
   return Result.succeed(body + file(text, "partials/footer.md"));
 };
 
-// Planning names the tool a proposal is put through. Only Claude Code has one
-// that can be named outright; pi's comes from an extension, if any.
+// Planning names the tool a proposal is put through. Claude Code and
+// Antigravity each have one that can be named outright; pi's comes from an
+// extension, if any.
+const questionTools: Partial<Record<Harness, string>> = {
+  "claude-code": "the `AskUserQuestion` tool",
+  antigravity: "the `ask_question` tool",
+};
+
 const planningView = (harness: Harness | undefined) => ({
   questionTool:
-    harness === "claude-code"
-      ? "the `AskUserQuestion` tool"
-      : "your harness's structured-question tool",
+    (harness === undefined ? undefined : questionTools[harness]) ??
+    "your harness's structured-question tool",
   questionToolNote:
     harness === "pi"
       ? " On pi that tool comes from an extension, so what this session has\n" +

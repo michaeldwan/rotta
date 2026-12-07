@@ -84,6 +84,9 @@ export const actorHeaders = {
 /** The tool-call `_meta` key Codex sends its turn's session id and model in. */
 const codexTurnMetadata = "x-codex-turn-metadata";
 
+/** The tool-call `_meta` key Antigravity sends its conversation id in. */
+const antigravityConversationId = "antigravity.google/conversation_id";
+
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
@@ -98,6 +101,12 @@ const codexTurn = (metadata: unknown) => {
   return { session: text("session_id"), model: text("model") };
 };
 
+// The session a request's `_meta` carries in Antigravity's conversation id.
+const antigravitySession = (metadata: unknown): string | undefined => {
+  const value = field(metadata, antigravityConversationId);
+  return typeof value === "string" ? value : undefined;
+};
+
 // The header's value, or `fallback` when the header is missing or blank.
 const headerOr = (value: string | undefined, fallback: string | undefined) =>
   value !== undefined && value.trim() !== "" ? value : fallback;
@@ -105,12 +114,12 @@ const headerOr = (value: string | undefined, fallback: string | undefined) =>
 /**
  * Who an MCP request's writes are recorded as: the user its `Identity` gives,
  * the agent its `clientInfo` names, without the version (`codex` for
- * `codex-mcp-client`), and the host, session and model its `X-Rotta-Host`,
- * `X-Rotta-Session` and `X-Rotta-Model` headers carry. Codex can't send a
- * session or model header, so without one the session and model come from the
- * `session_id` and `model` of the request's `x-codex-turn-metadata` `_meta`,
- * which Codex sends on each tool call. Each part is trimmed, and one that is
- * missing or blank is left out.
+ * `codex-mcp-client`, `antigravity` for `antigravity-client`), and the host,
+ * session and model its `X-Rotta-Host`, `X-Rotta-Session` and `X-Rotta-Model`
+ * headers carry. Without a session or model header, Codex's
+ * `x-codex-turn-metadata` (`session_id`, `model`) and Antigravity's
+ * `antigravity.google/conversation_id` `_meta` fields fill them in. Each part
+ * is trimmed, and one that is missing or blank is left out.
  */
 export const actorOf = (from: {
   readonly user: string | undefined;
@@ -125,7 +134,10 @@ export const actorOf = (from: {
       host: from.headers[actorHeaders.host],
       agent: agentOfClient(from.clientInfo?.name),
       model: headerOr(from.headers[actorHeaders.model], turn.model),
-      session: headerOr(from.headers[actorHeaders.session], turn.session),
+      session: headerOr(
+        from.headers[actorHeaders.session],
+        turn.session ?? antigravitySession(from.requestMetadata),
+      ),
     }) ?? {}
   );
 };

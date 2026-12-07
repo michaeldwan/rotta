@@ -41,8 +41,9 @@ the frozen pnpm lockfile.
 - `mise run release`, run only by the human, cuts the next release from a clean
   `main` up to date with origin: it sets the next `YYYY.M.N` in
   `packages/cli/package.json`, `packages/worker/package.json`,
-  `harness/pi/package.json`, both plugin manifests and the Cloudflare example's
-  worker dependency, commits, tags `v<version>` and pushes both. The CLI's
+  `harness/pi/package.json`, the plugin manifests (Claude Code, Codex and
+  Antigravity, listed in `scripts/release-manifests`) and the Cloudflare
+  example's worker dependency, commits, tags `v<version>` and pushes both. The CLI's
   platform packages take the CLI's version when they're packed. The tag starts
   `.github/workflows/release.yml`, which runs the CI checks. Those build the
   four binaries on a macOS runner, ad-hoc sign the darwin ones, and run each
@@ -277,15 +278,18 @@ loads the rotta extension from the scratch home and reaches the dev server.
   Effect UI snapshot is pinned and moved.
 - `prime/` -- the single source of MCP instructions and procedures, including
   shared partials and optional harness fragments.
-- `harness/claude-code/`, `harness/pi/`, `harness/codex/` -- MCP-only
+- `harness/claude-code/`, `harness/pi/`, `harness/codex/`,
+  `harness/antigravity/` -- MCP-only
   integrations and procedure entry points. None runs CLI agent commands or
   session-start hooks. Users install Claude Code's and Codex's from the GitHub
   repo, whose root `.claude-plugin/marketplace.json` and
-  `.agents/plugins/marketplace.json` make it a marketplace for each, and pi's
-  from npm as `@michaeldwan/pi-rotta` (`harness/pi`). `rotta setup` installs
-  all three. Claude Code's plugin starts the relay through
-  `scripts/relay`; pi's extension registers it; Codex's plugin carries only
-  skills, and setup registers the relay with `codex mcp add`.
+  `.agents/plugins/marketplace.json` make it a marketplace for each,
+  Antigravity's from GitHub (`harness/antigravity`) via `agy plugin install`,
+  and pi's from npm as `@michaeldwan/pi-rotta` (`harness/pi`). `rotta setup`
+  installs all four. Claude Code's plugin starts the relay through
+  `scripts/relay`; pi's extension registers it; Codex's and Antigravity's
+  plugins carry only skills, and setup registers the relay with `codex mcp add`
+  or `agy mcp add`.
   `docs/connect-agents.md` has the user commands.
 - `tests/mcp/` -- black-box HTTP/MCP suite against one Worker build in the
   Cloudflare test server, with fresh local storage per file.

@@ -335,8 +335,8 @@ Failed summaries log warnings in Worker logs and retry with backoff.
 - **`models`:** model IDs for subagent tiers: `small` (mechanical work),
   `standard` (default), and `large` (hard tasks). Passed as-is to the agent's
   subagent tool; omitted tiers use the session's model.
-- **`harness`:** overrides `models` for one agent (`claude-code`, `codex`, or
-  `pi`).
+- **`harness`:** overrides `models` for one agent (`claude-code`, `codex`,
+  `pi`, or `antigravity`).
 
 Review hooks (`after_task` and `after_run`) aren't a deployment setting. They
 depend on each machine's tools, so each machine sets them in its rotta config

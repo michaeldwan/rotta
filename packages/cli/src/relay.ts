@@ -43,6 +43,11 @@
 //   a provider prefix is recorded as `<provider>/<model>`). pi gives an MCP
 //   server none of them, so the pi extension sets them in the relay's
 //   environment when it registers it.
+// - antigravity: none in the MCP server's environment. Antigravity connects as
+//   `antigravity-client` (recorded as `antigravity`) and sends its conversation
+//   id in each tool call's `_meta` (`antigravity.google/conversation_id`),
+//   which is forwarded as is.
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -53,11 +58,12 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
   McpError,
+  RootsListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { isObject } from "@rotta/core";
+import { agentOfClient, isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
 import { contextHeading, listTools, promptList, RottaToolkit } from "@rotta/server";
-import { Cause, Deferred, Effect, Exit, Fiber, type Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, type Scope } from "effect";
 import { hookValues } from "./config.ts";
 import { authorize, credentialsFile, loginFix, originOf } from "./credentials.ts";
 import {
@@ -104,6 +110,8 @@ type Forwarded =
       readonly refused: Refused;
       /** The server answered, with a JSON-RPC error. */
       readonly answered?: boolean;
+      /** Workspace roots changed before the request was sent. */
+      readonly superseded?: boolean;
     };
 
 const retry = "then retry; the session doesn't need restarting.";
@@ -166,11 +174,31 @@ const sourceText: Record<ProjectSource, string> = {
  */
 export const contextBlock = (
   identity: Identity,
-  state: { readonly unknown?: boolean; readonly problem?: Refused } = {},
+  state: {
+    readonly unknown?: boolean;
+    readonly problem?: Refused;
+    /**
+     * Set for a harness whose sessions can switch workspace roots after
+     * `initialize` (Antigravity ACP): don't present the startup directory's
+     * project as fixed for the whole session.
+     */
+    readonly dynamicWorkspace?: boolean;
+  } = {},
 ): string => {
   const lines = [contextHeading, ""];
   const { project, url } = identity;
-  if (project.value !== undefined) {
+  if (state.dynamicWorkspace === true) {
+    if (project.value !== undefined && state.unknown !== true) {
+      const from = sourceText[project.source];
+      lines.push(
+        `  project: ${project.value} (from ${from} at startup; calls without \`project\` follow the active workspace root)`,
+      );
+    } else {
+      lines.push(
+        "  project: follows the active workspace root (resolved after initialization). Omit `project` to use the active workspace's project, or pass `project` explicitly.",
+      );
+    }
+  } else if (project.value !== undefined) {
     const from = sourceText[project.source];
     lines.push(
       state.unknown === true
@@ -183,7 +211,24 @@ export const contextBlock = (
       `  Pass \`project\` on each call, or set one for this directory: ${project.fix}. Agree on the name with the human first.`,
     );
   }
-  if (url.value === undefined) {
+  if (state.dynamicWorkspace === true) {
+    if (url.value === undefined) {
+      lines.push(
+        `  server: none at startup (calls follow the active workspace root's server when configured). If the active workspace also has no server: ${url.fix}, ${retry}`,
+      );
+    } else if (state.problem !== undefined) {
+      const { message, fix } = state.problem;
+      lines.push(
+        `  server: ${url.value} (at startup; calls follow the active workspace root)`,
+        `  startup problem: ${message}`,
+      );
+      if (fix !== undefined) {
+        lines.push(`  fix (if the active workspace uses this server): ${fix}`);
+      }
+    } else {
+      lines.push(`  server: ${url.value} (at startup; calls follow the active workspace root)`);
+    }
+  } else if (url.value === undefined) {
     lines.push(`  server: none. ${url.missing}. Fix: ${url.fix}, ${retry}`);
   } else if (state.problem !== undefined) {
     const { message, fix } = state.problem;
@@ -202,23 +247,34 @@ const offlineIntro =
   "run. Once the cause below is fixed, calls work without restarting the session, and " +
   '`prime {"topic":"reference"}` loads the rules.\n';
 
+const dynamicOfflineIntro =
+  "rotta tracks notes, tasks, and plans. The startup directory's server couldn't be asked " +
+  "for its instructions when this session started, so these are incomplete. Calls resolve " +
+  "the server and project from the active workspace root; if that workspace reaches a server, " +
+  'calls work without restarting and `prime {"topic":"reference"}` loads the rules.\n';
+
 /**
  * The instructions for a session: the server's, with the relay's context
  * block in place of the server's, or the offline intro and the context block
  * saying why the server couldn't be asked.
  */
-export const sessionInstructions = (identity: Identity, discovered: Forwarded): string => {
+export const sessionInstructions = (
+  identity: Identity,
+  discovered: Forwarded,
+  options: { readonly dynamicWorkspace?: boolean } = {},
+): string => {
   const upstream = discovered.ok ? discovered.result["instructions"] : undefined;
   if (typeof upstream !== "string") {
     const problem = discovered.ok
       ? { code: "server_error", message: "the server's instructions were missing" }
       : discovered.refused;
-    return `${offlineIntro}\n${contextBlock(identity, { problem })}`;
+    const intro = options.dynamicWorkspace === true ? dynamicOfflineIntro : offlineIntro;
+    return `${intro}\n${contextBlock(identity, { problem, ...options })}`;
   }
   const at = upstream.indexOf(`\n${contextHeading}`);
   const header = at === -1 ? upstream : upstream.slice(0, at);
   const unknown = at !== -1 && /^ {2}project: .*\(unknown\)\s*$/m.test(upstream.slice(at));
-  return `${header.trimEnd()}\n\n${contextBlock(identity, { unknown })}`;
+  return `${header.trimEnd()}\n\n${contextBlock(identity, { unknown, ...options })}`;
 };
 
 /** What the relay's handlers run with: what `identify` and the sign-in read with. */
@@ -239,7 +295,8 @@ export const makeRelay = (
     const fetchFn = options.fetchFn;
     const listTimeoutMs = options.listTimeoutMs ?? 5_000;
     const scope = yield* Effect.scope;
-    const runExit = Effect.runPromiseExitWith(yield* Effect.context<RelayServices>());
+    const services = yield* Effect.context<RelayServices>();
+    const runExit = Effect.runPromiseExitWith(services);
     // The parent processes don't change, so the table is read once, and not
     // at all when the harness is given.
     const table =
@@ -250,12 +307,13 @@ export const makeRelay = (
         : undefined;
     // Resolved again for each request. Its git calls are child processes, so
     // other requests are answered while they run.
-    const resolve = identify({
-      cwd,
-      env,
-      harness: options.harness,
-      processes: Effect.succeed(table),
-    });
+    const identifyAt = (dir: string) =>
+      identify({
+        cwd: dir,
+        env,
+        harness: options.harness,
+        processes: Effect.succeed(table),
+      });
 
     let bundledTools: ReadonlyArray<Record<string, unknown>> | undefined;
     const bundled = () => (bundledTools ??= listTools(RottaToolkit));
@@ -274,6 +332,303 @@ export const makeRelay = (
         ),
       );
 
+    // Antigravity ACP exposes open workspace directories via MCP `roots` (sorted
+    // lexicographically) and fires `notifications/roots/list_changed` when
+    // workspaces change. Track the previous root set so a newly added root
+    // identifies the active workspace unambiguously regardless of sort order;
+    // refuse ambiguous multi-root states rather than guessing.
+    type RootsState =
+      | { readonly kind: "unused" }
+      | { readonly kind: "ready"; readonly dir: string }
+      | { readonly kind: "stale"; readonly reason: string };
+    let rootsState: RootsState = { kind: "unused" };
+    let knownRoots: ReadonlySet<string> | undefined;
+    let activeRootUri: string | undefined;
+    let rootsGeneration = 0;
+    let rootsReady: Deferred.Deferred<void> | undefined;
+    let rootsChanged = Deferred.makeUnsafe<void>();
+    let rootsFiber: Fiber.Fiber<void> | undefined;
+
+    const isAntigravity = () =>
+      options.harness === "antigravity" ||
+      agentOfClient(server?.getClientVersion()?.name) === "antigravity";
+
+    const isExistingDirectory = (dir: string) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const info = yield* fs.stat(dir).pipe(Effect.orElseSucceed(() => undefined));
+        return info !== undefined && info.type === "Directory";
+      });
+
+    /**
+     * Resolves the active session's identity, waiting for the latest in-flight
+     * roots read, revalidating a cached active root on disk, and bounding all
+     * waits within `timeoutMs` when given. Retries automatically if roots change
+     * mid-lookup, and refuses when the workspace roots are unavailable.
+     */
+    const resolveSession = (
+      timeoutMs?: number,
+    ): Effect.Effect<
+      | {
+          readonly ok: true;
+          readonly identity: Identity;
+          readonly generation: number;
+          readonly changed: Deferred.Deferred<void>;
+        }
+      | { readonly ok: false; readonly refused: Refused },
+      never,
+      RelayServices
+    > =>
+      Effect.gen(function* () {
+        const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+        while (true) {
+          while (rootsReady !== undefined) {
+            const waiting = rootsReady;
+            if (deadline === undefined) {
+              yield* Deferred.await(waiting);
+            } else {
+              const remaining = deadline - Date.now();
+              if (remaining <= 0) break;
+              yield* Deferred.await(waiting).pipe(
+                Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.void }),
+              );
+            }
+          }
+          if (rootsReady !== undefined) {
+            return {
+              ok: false,
+              refused: {
+                code: "workspace_unavailable",
+                message: "couldn't read the active workspace from the client's MCP roots in time",
+                fix: "retry the call once the workspace is ready.",
+              },
+            } as const;
+          }
+          if (rootsState.kind === "stale") {
+            const reason = rootsState.reason;
+            readRoots();
+            return {
+              ok: false,
+              refused: {
+                code: "workspace_unavailable",
+                message: `couldn't read the active workspace from the client's MCP roots: ${reason}`,
+                fix: "retry the call once the workspace is ready.",
+              },
+            } as const;
+          }
+          const generation = rootsGeneration;
+          const changed = rootsChanged;
+          const activeDir = rootsState.kind === "ready" ? rootsState.dir : undefined;
+          if (activeDir !== undefined) {
+            let valid: boolean | undefined;
+            if (deadline === undefined) {
+              valid = yield* isExistingDirectory(activeDir);
+            } else {
+              const remaining = deadline - Date.now();
+              if (remaining <= 0) {
+                return {
+                  ok: false,
+                  refused: {
+                    code: "workspace_unavailable",
+                    message: "identifying the active workspace didn't finish in time",
+                    fix: "retry the call once the workspace is ready.",
+                  },
+                } as const;
+              }
+              valid = yield* isExistingDirectory(activeDir).pipe(
+                Effect.timeoutOrElse({
+                  duration: remaining,
+                  orElse: () => Effect.succeed(undefined),
+                }),
+              );
+            }
+            if (rootsGeneration !== generation) continue;
+            if (valid === undefined) {
+              return {
+                ok: false,
+                refused: {
+                  code: "workspace_unavailable",
+                  message: "identifying the active workspace didn't finish in time",
+                  fix: "retry the call once the workspace is ready.",
+                },
+              } as const;
+            }
+            if (!valid) {
+              const reason = `active root ${activeDir} is no longer an existing directory`;
+              rootsState = { kind: "stale", reason };
+              yield* syncLists("bundled");
+              readRoots();
+              return {
+                ok: false,
+                refused: {
+                  code: "workspace_unavailable",
+                  message: `couldn't read the active workspace from the client's MCP roots: ${reason}`,
+                  fix: "retry the call once the workspace is ready.",
+                },
+              } as const;
+            }
+          }
+          const dir = activeDir ?? cwd;
+          let identity: Identity | undefined;
+          if (deadline === undefined) {
+            identity = yield* identifyAt(dir);
+          } else {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+              return {
+                ok: false,
+                refused: {
+                  code: "workspace_unavailable",
+                  message: "identifying the active workspace didn't finish in time",
+                  fix: "retry the call once the workspace is ready.",
+                },
+              } as const;
+            }
+            identity = yield* within(identifyAt(dir), remaining, () => undefined);
+            if (identity === undefined) {
+              return {
+                ok: false,
+                refused: {
+                  code: "workspace_unavailable",
+                  message: "identifying the active workspace didn't finish in time",
+                  fix: "retry the call once the workspace is ready.",
+                },
+              } as const;
+            }
+          }
+          if (rootsGeneration !== generation) continue;
+          return { ok: true, identity, generation, changed } as const;
+        }
+      });
+
+    const readRoots = () => {
+      const active = server;
+      if (!isAntigravity() || active === undefined || !active.getClientCapabilities()?.roots) {
+        return;
+      }
+      const gen = ++rootsGeneration;
+      const previous = rootsReady;
+      const previousChanged = rootsChanged;
+      const previousFiber = rootsFiber;
+      const done = Deferred.makeUnsafe<void>();
+      rootsReady = done;
+      rootsChanged = Deferred.makeUnsafe<void>();
+      // Wake waiters awaiting the superseded refresh or racing an upstream list against a switch.
+      if (previous !== undefined) Deferred.doneUnsafe(previous, Effect.void);
+      Deferred.doneUnsafe(previousChanged, Effect.void);
+      if (previousFiber !== undefined) Effect.runFork(Fiber.interrupt(previousFiber));
+
+      type RootCommit = {
+        readonly roots?: ReadonlySet<string> | undefined;
+        readonly activeUri?: string | undefined;
+      };
+      const finish = (next: RootsState, commit?: RootCommit) => {
+        if (gen !== rootsGeneration) return false;
+        if (commit?.roots !== undefined) knownRoots = commit.roots;
+        if (commit !== undefined && "activeUri" in commit) activeRootUri = commit.activeUri;
+        rootsState = next;
+        rootsReady = undefined;
+        Deferred.doneUnsafe(done, Effect.void);
+        return true;
+      };
+      const markStale = (reason: string, commit?: RootCommit) =>
+        Effect.gen(function* () {
+          if (finish({ kind: "stale", reason }, commit)) yield* syncLists("bundled");
+        });
+
+      const work = Effect.gen(function* () {
+        const { roots } = yield* Effect.tryPromise({
+          try: (signal) => active.listRoots(undefined, { signal }),
+          catch: (error) => error,
+        });
+        if (gen !== rootsGeneration) return;
+        // Antigravity returns the open workspace roots sorted lexicographically.
+        // Commit the new root set and active-root selection atomically in
+        // `finish` so a superseding duplicate notification cannot lose a switch,
+        // and refuse ambiguous multi-root sets rather than guessing by sort order.
+        const uris = roots.map((root) => root.uri);
+        const uriSet = new Set(uris);
+        const previousRoots = knownRoots;
+        if (uris.length === 0) {
+          yield* markStale("the client advertised no active workspace roots", {
+            roots: uriSet,
+            activeUri: undefined,
+          });
+          return;
+        }
+        let targetUri: string;
+        if (uris.length === 1) {
+          targetUri = uris[0]!;
+        } else if (previousRoots === undefined) {
+          yield* markStale(
+            "multiple workspace roots are open at startup; pass `project` explicitly or open a single workspace",
+            { roots: uriSet, activeUri: undefined },
+          );
+          return;
+        } else {
+          const added = uris.filter((uri) => !previousRoots.has(uri));
+          if (added.length === 1) {
+            targetUri = added[0]!;
+          } else if (added.length > 1) {
+            yield* markStale(
+              "multiple workspace roots were added at once; pass `project` explicitly",
+              { roots: uriSet, activeUri: undefined },
+            );
+            return;
+          } else if (activeRootUri !== undefined && uriSet.has(activeRootUri)) {
+            targetUri = activeRootUri;
+          } else {
+            yield* markStale("the active workspace root was closed and multiple roots remain", {
+              roots: uriSet,
+              activeUri: undefined,
+            });
+            return;
+          }
+        }
+        let activeDir: string;
+        try {
+          activeDir = fileURLToPath(targetUri);
+        } catch (error) {
+          // Preserve `activeUri` as a retry candidate if the set stays the same.
+          yield* markStale(
+            `active root ${targetUri} isn't a local file path: ${error instanceof Error ? error.message : String(error)}`,
+            { roots: uriSet, activeUri: targetUri },
+          );
+          return;
+        }
+        const valid = yield* isExistingDirectory(activeDir);
+        if (gen !== rootsGeneration) return;
+        if (!valid) {
+          // Keep `activeUri` remembered so a retry succeeds once the directory appears.
+          yield* markStale(`active root ${activeDir} is not an existing directory`, {
+            roots: uriSet,
+            activeUri: targetUri,
+          });
+          return;
+        }
+        if (!finish({ kind: "ready", dir: activeDir }, { roots: uriSet, activeUri: targetUri })) {
+          return;
+        }
+        // If switching workspaces routes to a different server or none, invalidate cached lists.
+        const nextIdentity = yield* identifyAt(activeDir);
+        if (gen !== rootsGeneration) return;
+        yield* syncLists(nextIdentity.url.value ?? "bundled");
+      }).pipe(
+        Effect.catch((error) => markStale(error instanceof Error ? error.message : String(error))),
+      );
+
+      // Single cancellable lifetime: interrupting `rootsFiber` aborts `listRoots`
+      // and stops the timeout together.
+      const bounded = work.pipe(
+        Effect.timeoutOrElse({
+          duration: listTimeoutMs,
+          orElse: () =>
+            markStale(`roots/list didn't answer within ${listTimeoutMs / 1000} seconds`),
+        }),
+      );
+      rootsFiber = Effect.runFork(Effect.provide(bounded, services));
+    };
+
     // Where the client's tool and prompt lists each came from: a server's
     // URL, or `bundled` for the definitions built into the CLI. A client checks
     // results against the output schemas it listed, so when a request reaches
@@ -290,19 +645,21 @@ export const makeRelay = (
         return to === undefined ? Effect.void : Effect.ignore(Effect.tryPromise(() => send(to)));
       });
 
-    /** A request reached the server at `url`: have the client list again what came from elsewhere. */
-    const reached = (url: string | undefined) =>
+    /** Invalidates any cached list whose source isn't `target` (a server URL or `"bundled"`). */
+    const syncLists = (target: string) =>
       Effect.gen(function* () {
-        if (url === undefined) return;
-        if (listedFrom.tools !== undefined && listedFrom.tools !== url) {
+        if (listedFrom.tools !== undefined && listedFrom.tools !== target) {
           listedFrom.tools = undefined;
           yield* notify((server) => server.sendToolListChanged());
         }
-        if (listedFrom.prompts !== undefined && listedFrom.prompts !== url) {
+        if (listedFrom.prompts !== undefined && listedFrom.prompts !== target) {
           listedFrom.prompts = undefined;
           yield* notify((server) => server.sendPromptListChanged());
         }
       });
+
+    /** A request reached the server at `url`: have the client list again what came from elsewhere. */
+    const reached = (url: string | undefined) => (url === undefined ? Effect.void : syncLists(url));
 
     /**
      * Asks the server for its tools every `probeMs` until a list the client
@@ -318,9 +675,21 @@ export const makeRelay = (
           probe = undefined;
           return;
         }
-        const identity = yield* resolve;
-        const answer = yield* forward(identity, "tools/list", {}, { timeoutMs: listTimeoutMs });
-        if (answer.ok || answer.answered === true) yield* reached(identity.url.value);
+        const resolved = yield* resolveSession(listTimeoutMs);
+        if (!resolved.ok) continue;
+        const { identity, generation } = resolved;
+        const answer = yield* forward(
+          identity,
+          "tools/list",
+          {},
+          {
+            timeoutMs: listTimeoutMs,
+            expectedGeneration: generation,
+          },
+        );
+        if ((answer.ok || answer.answered === true) && rootsGeneration === generation) {
+          yield* reached(identity.url.value);
+        }
       }
     });
 
@@ -347,6 +716,7 @@ export const makeRelay = (
         readonly project?: string | undefined;
         readonly meta?: Record<string, unknown> | undefined;
         readonly timeoutMs?: number | undefined;
+        readonly expectedGeneration?: number | undefined;
       } = {},
     ): Effect.Effect<Forwarded, never, RelayServices> =>
       Effect.gen(function* () {
@@ -367,6 +737,20 @@ export const makeRelay = (
         let stale: string | undefined;
         for (let attempt = 0; ; attempt++) {
           const auth = yield* authorize(url, { env, stale, fetchFn });
+          if (
+            request.expectedGeneration !== undefined &&
+            rootsGeneration !== request.expectedGeneration
+          ) {
+            return {
+              ok: false,
+              superseded: true,
+              refused: {
+                code: "workspace_changed",
+                message: "the active workspace changed while preparing the request",
+                fix: "retry the call.",
+              },
+            } as const;
+          }
           if (auth.kind === "signed-out") {
             return {
               ok: false,
@@ -429,22 +813,83 @@ export const makeRelay = (
       fallback: () => unknown,
     ): Effect.Effect<Record<string, unknown>, never, RelayServices> =>
       Effect.gen(function* () {
-        const identity = yield* resolve;
-        const answer = yield* within(
-          forward(identity, `${kind}/list`, params, { timeoutMs: listTimeoutMs }).pipe(
-            Effect.catchDefect((): Effect.Effect<Forwarded> =>
-              Effect.succeed({ ok: false, refused: { code: "server_error", message: "" } }),
+        const deadline = Date.now() + listTimeoutMs;
+        while (true) {
+          const waitBudget = deadline - Date.now();
+          if (waitBudget <= 0) break;
+          const resolved = yield* resolveSession(waitBudget);
+          const remaining = deadline - Date.now();
+          if (!resolved.ok || remaining <= 0) break;
+          const { identity, generation, changed } = resolved;
+          const fetchList = within(
+            forward(identity, `${kind}/list`, params, {
+              timeoutMs: remaining,
+              expectedGeneration: generation,
+            }).pipe(
+              Effect.catchDefect((): Effect.Effect<Forwarded> =>
+                Effect.succeed({ ok: false, refused: { code: "server_error", message: "" } }),
+              ),
             ),
-          ),
-          listTimeoutMs,
-          (): Forwarded => ({ ok: false, refused: { code: "server_unreachable", message: "" } }),
-        );
-        if (answer.ok && Array.isArray(answer.result[kind]) && identity.url.value !== undefined) {
-          yield* listed(kind, identity.url.value);
-          return answer.result;
+            remaining,
+            (): Forwarded => ({ ok: false, refused: { code: "server_unreachable", message: "" } }),
+          );
+          // Wake immediately if workspace roots change while awaiting an unresponsive server.
+          const answer = yield* Effect.raceFirst(
+            fetchList,
+            Effect.as(Deferred.await(changed), {
+              ok: false,
+              superseded: true,
+              refused: { code: "workspace_changed", message: "" },
+            } satisfies Forwarded),
+          );
+          if ((!answer.ok && answer.superseded === true) || rootsGeneration !== generation) {
+            continue;
+          }
+          if (answer.ok && Array.isArray(answer.result[kind]) && identity.url.value !== undefined) {
+            yield* listed(kind, identity.url.value);
+            return answer.result;
+          }
+          break;
         }
         yield* listed(kind, "bundled");
         return { [kind]: fallback() };
+      });
+
+    /**
+     * Resolves the active workspace, forwards `method` with its generation,
+     * retries if roots change before dispatch, and updates cached list tracking
+     * only for answers from the current generation.
+     */
+    const dispatch = (
+      method: string,
+      params: Record<string, unknown>,
+      request: {
+        readonly project?: string | undefined;
+        readonly meta?: Record<string, unknown> | undefined;
+      } = {},
+    ): Effect.Effect<
+      | { readonly ok: true; readonly identity: Identity; readonly result: Record<string, unknown> }
+      | { readonly ok: false; readonly refused: Refused },
+      never,
+      RelayServices
+    > =>
+      Effect.gen(function* () {
+        while (true) {
+          const resolved = yield* resolveSession();
+          if (!resolved.ok) return resolved;
+          const { identity, generation } = resolved;
+          const forwarded = yield* forward(identity, method, params, {
+            ...request,
+            expectedGeneration: generation,
+          });
+          if (!forwarded.ok && forwarded.superseded === true) continue;
+          // An answer, even an error such as an unknown tool, shows which server the calls reach.
+          if ((forwarded.ok || forwarded.answered === true) && rootsGeneration === generation) {
+            yield* reached(identity.url.value);
+          }
+          if (!forwarded.ok) return { ok: false, refused: forwarded.refused } as const;
+          return { ok: true, identity, result: forwarded.result } as const;
+        }
       });
 
     /** A request's own `_meta`, without its progress token, which is the relay's to answer. */
@@ -473,7 +918,8 @@ export const makeRelay = (
         throw Cause.squash(exit.cause);
       });
 
-    const started = yield* resolve;
+    const started = yield* identifyAt(cwd);
+    const startedHarness = "reason" in started.harness ? undefined : started.harness.name;
     // Whatever goes wrong, the relay starts and each call reports its own cause.
     // A harness waits only so long for a server to start, and renewing a
     // sign-in can wait for another relay's lock, so the relay starts without
@@ -505,7 +951,9 @@ export const makeRelay = (
       { name: "rotta", version: yield* version },
       {
         capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
-        instructions: sessionInstructions(started, discovered),
+        instructions: sessionInstructions(started, discovered, {
+          dynamicWorkspace: options.harness === "antigravity" || startedHarness === "antigravity",
+        }),
       },
     );
     server = relay;
@@ -514,7 +962,17 @@ export const makeRelay = (
       const running = probe;
       probe = undefined;
       if (running !== undefined) Effect.runFork(Fiber.interrupt(running));
+      const reading = rootsFiber;
+      rootsFiber = undefined;
+      if (reading !== undefined) Effect.runFork(Fiber.interrupt(reading));
+      const pending = rootsReady;
+      rootsReady = undefined;
+      if (pending !== undefined) Deferred.doneUnsafe(pending, Effect.void);
+      Deferred.doneUnsafe(rootsChanged, Effect.void);
     };
+
+    relay.oninitialized = readRoots;
+    relay.setNotificationHandler(RootsListChangedNotificationSchema, readRoots);
 
     relay.setRequestHandler(ListToolsRequestSchema, (request, extra) =>
       handle(list("tools", paramsOf(request.params), bundled), extra.signal),
@@ -530,7 +988,6 @@ export const makeRelay = (
     relay.setRequestHandler(CallToolRequestSchema, (request, extra) =>
       handle(
         Effect.gen(function* () {
-          const identity = yield* resolve;
           const args = request.params.arguments ?? {};
           const named = args["project"];
           // A `project` argument is the call's project, sent as the header the
@@ -540,14 +997,12 @@ export const makeRelay = (
             if (problem !== undefined)
               return toolError({ code: "validation", message: problem, path: "project" });
           }
-          const forwarded = yield* forward(identity, "tools/call", paramsOf(request.params), {
+          const outcome = yield* dispatch("tools/call", paramsOf(request.params), {
             project: typeof named === "string" ? named : undefined,
             meta: metaOf(request.params),
           });
-          // An answer, even an error such as an unknown tool, shows which server the calls reach.
-          if (forwarded.ok || forwarded.answered === true) yield* reached(identity.url.value);
-          if (!forwarded.ok) return toolError(forwarded.refused);
-          return withDirectoryFix(forwarded.result as CallToolResult, identity);
+          if (!outcome.ok) return toolError(outcome.refused);
+          return withDirectoryFix(outcome.result as CallToolResult, outcome.identity);
         }),
         extra.signal,
       ),
@@ -556,13 +1011,11 @@ export const makeRelay = (
     relay.setRequestHandler(GetPromptRequestSchema, (request, extra) =>
       handle(
         Effect.gen(function* () {
-          const identity = yield* resolve;
-          const forwarded = yield* forward(identity, "prompts/get", paramsOf(request.params), {
+          const outcome = yield* dispatch("prompts/get", paramsOf(request.params), {
             meta: metaOf(request.params),
           });
-          if (forwarded.ok || forwarded.answered === true) yield* reached(identity.url.value);
-          if (forwarded.ok) return forwarded.result as never;
-          const { message, fix } = forwarded.refused;
+          if (outcome.ok) return outcome.result as never;
+          const { message, fix } = outcome.refused;
           return yield* Effect.fail(
             new McpError(ErrorCode.InternalError, fix ? `${message}. Fix: ${fix}` : message),
           );

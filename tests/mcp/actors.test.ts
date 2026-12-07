@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type Actor, createClient, post, projectHeaders } from "./client.js";
+import { type Actor, createClient, post, projectHeaders, protocolVersion } from "./client.js";
 import { agentActor, startServer, testOwner, type TestServer } from "./launcher.js";
 
 // Who an MCP write is recorded as: the verified identity as user, clientInfo's name
@@ -224,6 +224,70 @@ describe("a Codex write's actor", () => {
       host: "laptop",
       agent: "codex",
       model: "gpt-5.5",
+      session: "from-header",
+    });
+  });
+});
+
+describe("an Antigravity write's actor", () => {
+  test("records agent antigravity and session from _meta antigravity.google/conversation_id", async () => {
+    const client = createClient(server.url, server.project, { "X-Rotta-Host": "studio" });
+    const { id } = await client.tool<Thing>(
+      "create",
+      { title: "actors: antigravity" },
+      { name: "antigravity-client", version: "v1.0.0" },
+    );
+    expect((await show(id)).created_by).toEqual({
+      user: testOwner,
+      host: "studio",
+      agent: "antigravity",
+    });
+
+    const callWithMeta = async (reqId: number, extra: Record<string, string> = {}) => {
+      const response = await post(
+        server.url,
+        {
+          jsonrpc: "2.0",
+          id: reqId,
+          method: "tools/call",
+          params: {
+            name: "create",
+            arguments: { title: `actors: antigravity ${reqId}` },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": protocolVersion,
+              "io.modelcontextprotocol/clientInfo": {
+                name: "antigravity-client",
+                version: "v1.0.0",
+              },
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "antigravity.google/conversation_id": "agy-conv-123",
+            },
+          },
+        },
+        {
+          ...projectHeaders(server.project),
+          "MCP-Protocol-Version": protocolVersion,
+          "Mcp-Method": "tools/call",
+          "Mcp-Name": "create",
+          "X-Rotta-Host": "studio",
+          ...extra,
+        },
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { result: { content: { text: string }[] } };
+      return show((JSON.parse(body.result.content[0].text) as Thing).id);
+    };
+
+    expect((await callWithMeta(1)).created_by).toEqual({
+      user: testOwner,
+      host: "studio",
+      agent: "antigravity",
+      session: "agy-conv-123",
+    });
+    expect((await callWithMeta(2, { "X-Rotta-Session": "from-header" })).created_by).toEqual({
+      user: testOwner,
+      host: "studio",
+      agent: "antigravity",
       session: "from-header",
     });
   });

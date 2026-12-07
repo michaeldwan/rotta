@@ -20,15 +20,18 @@ const actorRows = Effect.gen(function* () {
 });
 
 describe("agentOfClient", () => {
-  it("names Codex's client codex and every other client by its trimmed name", () => {
+  it("names Codex's and Antigravity's clients by their agent and every other client by its trimmed name", () => {
     const cases: ReadonlyArray<readonly [string | undefined, string | undefined]> = [
       [undefined, undefined],
       ["", ""],
       ["codex-mcp-client", "codex"],
       [" codex-mcp-client ", "codex"],
+      ["antigravity-client", "antigravity"],
+      [" antigravity-client ", "antigravity"],
       ["claude-code", "claude-code"],
       ["pi", "pi"],
       ["codex", "codex"],
+      ["antigravity", "antigravity"],
     ];
     for (const [name, agent] of cases) {
       assert.strictEqual(agentOfClient(name), agent, JSON.stringify(name));

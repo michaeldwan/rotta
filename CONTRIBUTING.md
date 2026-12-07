@@ -126,10 +126,10 @@ mkdir -p "$CODEX_HOME"   # codex refuses a CODEX_HOME that doesn't exist
 "$node" "$checkout/packages/cli/src/main.ts" setup --url http://127.0.0.1:8787 --from "$checkout"
 ```
 
-Start `claude`, `codex` or `pi` from that shell. The relay runs this
+Start `claude`, `codex`, `pi` or `agy` from that shell. The relay runs this
 checkout's CLI from source, and Claude Code and pi load the checkout's
-integrations in place. Codex copies its plugin, so run setup again after
-changing `harness/codex`. Each agent needs its own model sign-in in the
+integrations in place. Codex and Antigravity copy their plugins, so run setup
+again after changing `harness/codex` or `harness/antigravity`. Each agent needs its own model sign-in in the
 scratch home: sign in again, or pass an API key in the environment. Run
 `"$node" "$checkout/packages/cli/src/main.ts" identify` there to see which
 server and project a session will use.
@@ -143,11 +143,11 @@ session runs your installed CLI, not this checkout's.
 ### Use your checkout every day
 
 `mise run dogfood`, from a `main` checkout, runs `rotta setup --from` the
-checkout for each of Claude Code, Codex and pi on your `PATH`, with this
-checkout's CLI as the relay. Claude Code and pi load the checkout in place,
-so each `git pull` is the version you run; Codex copies the plugin, so run
-dogfood again after pulling. It refuses on any other branch, since every
-session would run that branch's code.
+checkout for each of Claude Code, Codex, pi and Antigravity on your `PATH`,
+with this checkout's CLI as the relay. Claude Code and pi load the checkout in
+place, so each `git pull` is the version you run; Codex and Antigravity copy
+their plugins, so run dogfood again after pulling. It refuses on any other
+branch, since every session would run that branch's code.
 
 It uses the server URL already in your rotta config file. The first time,
 pass it: `mise run dogfood -- --url https://rotta.example.com`. Arguments
