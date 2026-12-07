@@ -5,9 +5,13 @@
 import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundledSkills } from "../bundledSkills.ts";
-import { readOrUndefined } from "../config.ts";
 import { readSkills, type Skill, skillsPath } from "../skills.ts";
-import type { AdapterContext, HarnessAdapter, StepResult } from "./adapter.ts";
+import {
+  type AdapterContext,
+  type HarnessAdapter,
+  readOrUndefined,
+  type StepResult,
+} from "./adapter.ts";
 
 const name = "generic";
 

@@ -1,4 +1,4 @@
-import { fileURLToPath } from "node:url";
+import { Effect, Path } from "effect";
 import { packedVersion } from "./packed.ts";
 
 /**
@@ -17,6 +17,7 @@ export const environment: Environment =
   packedVersion !== undefined ? "installed" : process.env["VITEST"] ? "test" : "development";
 
 /** The development store: the `storage/dev` of the checkout this CLI runs from. */
-export const developmentStore: string = fileURLToPath(
-  new URL("../../../storage/dev", import.meta.url),
-);
+export const developmentStore: Effect.Effect<string, never, Path.Path> = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return yield* path.fromFileUrl(new URL("../../../storage/dev", import.meta.url));
+}).pipe(Effect.orDie);

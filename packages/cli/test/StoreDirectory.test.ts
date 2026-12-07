@@ -30,6 +30,7 @@ import {
   resolveProjectName,
   writeProject,
 } from "../src/StoreDirectory.ts";
+import { withServices } from "./services.ts";
 
 const tempDir = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "rotta-store-"))),
@@ -468,7 +469,7 @@ describe("resolveDirectory", () => {
   });
 
   const resolved = (flag: string | undefined, env: Environment) =>
-    Effect.runSync(resolveDirectory(flag, env));
+    Effect.runSync(withServices(resolveDirectory(flag, env)));
 
   it("takes --dir in every environment", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
@@ -480,19 +481,21 @@ describe("resolveDirectory", () => {
   it("defaults development to the checkout's storage/dev, ignoring ROTTA_DIR", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
     const dir = resolved(undefined, "development");
-    assert.strictEqual(dir, developmentStore);
+    assert.strictEqual(dir, Effect.runSync(withServices(developmentStore)));
     assert.isTrue(dir.endsWith(join("storage", "dev")));
   });
 
   it("gives test no default", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
-    const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "test")));
+    const error = Effect.runSync(withServices(Effect.flip(resolveDirectory(undefined, "test"))));
     assert.include(error.message, "--dir");
   });
 
   it("gives an installed CLI no default", () => {
     vi.stubEnv("ROTTA_DIR", "/elsewhere");
-    const error = Effect.runSync(Effect.flip(resolveDirectory(undefined, "installed")));
+    const error = Effect.runSync(
+      withServices(Effect.flip(resolveDirectory(undefined, "installed"))),
+    );
     assert.include(error.message, "--dir");
   });
 });

@@ -7,6 +7,7 @@
 // script, from a checkout, it records the runtime and the script. Running it
 // again changes only what's out of date.
 import { isLoopbackHost } from "@rotta/server";
+import { Effect, type Layer } from "effect";
 import {
   chmodSync,
   closeSync,
@@ -27,7 +28,6 @@ import {
   editConfig,
   homeOf,
   readConfig,
-  real,
   recordRelay,
   relayError,
   type RelayRecord,
@@ -42,6 +42,7 @@ import {
   type HarnessAdapter,
   type IntegrationSource,
   packageName,
+  real,
   relayCommand,
   type RunCommand,
   runWith,
@@ -49,8 +50,13 @@ import {
 } from "./harnesses/adapter.ts";
 import { adapters as knownAdapters } from "./harnesses/index.ts";
 import { identify } from "./identify.ts";
+import { layerServices } from "./platform.ts";
 import type { SignedIn } from "./signIn.ts";
 import { send } from "./upstream.ts";
+
+/** Runs one of the Effects this module's Promise code calls, with the platform's services. */
+const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layerServices>>): Promise<A> =>
+  Effect.runPromise(effect.pipe(Effect.provide(layerServices)));
 
 /** A setup that can't start: an unknown harness, a bad URL or checkout, an unreadable config file. */
 export class SetupError extends Error {
@@ -332,25 +338,27 @@ const ensureSignIn = async (
 ): Promise<SignInReport> => {
   const server = originOf(url);
   if (isLoopbackHost(new URL(url).host)) return { status: "not_needed", server };
-  let authorization = await authorize(url, { env, fetchFn });
+  let authorization = await run(authorize(url, { env, fetchFn }));
   // A token that hasn't expired by its own clock may still have been revoked:
   // ask the server, and renew it once if the server refuses it. A server that
   // can't be reached leaves the stored sign-in as it is. Once the server has
   // refused it, a renewal that fails for any reason means signing in again.
   let refused = false;
   for (let attempt = 0; authorization.kind === "bearer"; attempt++) {
-    const checked = await send({
-      url,
-      method: "server/discover",
-      params: {},
-      authorization: `Bearer ${authorization.token}`,
-      timeoutMs: 10_000,
-      fetchFn,
-    });
+    const checked = await run(
+      send({
+        url,
+        method: "server/discover",
+        params: {},
+        authorization: `Bearer ${authorization.token}`,
+        timeoutMs: 10_000,
+        fetchFn,
+      }),
+    );
     if (checked.kind !== "unauthorized") return { status: "signed_in", server };
     refused = true;
     if (attempt > 0) break;
-    authorization = await authorize(url, { env, stale: authorization.token, fetchFn });
+    authorization = await run(authorize(url, { env, stale: authorization.token, fetchFn }));
   }
   if (authorization.kind === "none") return { status: "signed_in", server };
   if (authorization.kind === "unavailable" && !refused) {
@@ -363,7 +371,8 @@ const ensureSignIn = async (
   }
   log(`signing in to ${server} in the browser`);
   try {
-    await saveSignIn(url, await signIn(server), env);
+    const signedIn = await signIn(server);
+    await run(saveSignIn(url, signedIn, env));
     return { status: "new", server };
   } catch (error) {
     return {
@@ -402,7 +411,7 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
   const named = (options.harnesses ?? []).length > 0;
   const source: IntegrationSource =
     options.from === undefined ? { kind: "published" } : checkoutSource(options.from);
-  const file = configFile(env);
+  const file = await run(configFile(env));
   const { cli } = options;
   const record = relayRecord(cli, env);
   const context: AdapterContext = {
@@ -423,27 +432,31 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
     if (cli.kind === "script" && !existsSync(cli.script)) {
       throw new SetupError(`the CLI script ${cli.script} doesn't exist`);
     }
-    const { config, error } = readConfig(file);
+    const { config, error } = await run(readConfig(file));
     if (error) throw new SetupError(`${file} ${error}; fix or remove it first`);
     // Every harness's integration reads the one relay record, and those of
     // an earlier rotta read only the `{node, cli}` form it wrote. Replacing
     // that record while setting up only some harnesses would leave the
     // others running an integration that can't read it.
-    if (named && config.relay !== undefined && relayError(config.relay) !== undefined) {
+    if (
+      named &&
+      config.relay !== undefined &&
+      (await run(relayError(config.relay))) !== undefined
+    ) {
       throw new SetupError(
         `${file} holds the relay record of an earlier rotta, which the other harnesses' rotta integrations still read: run \`rotta setup\` without naming harnesses, to set them all up with this one`,
       );
     }
-    const found = findUrl(given, env, options.cwd);
+    const found = await findUrl(given, env, options.cwd);
     url = {
       ...found,
-      changed: given !== undefined && editConfig("url", given, {}, env).changed,
+      changed: given !== undefined && (await run(editConfig("url", given, {}, env))).changed,
     };
     // The record changes last, so a setup that stops before it leaves the
     // one the harnesses read in place.
     const binary = cli.kind === "binary" ? cli.path : undefined;
     const installed = binary === undefined ? undefined : installBinary(binary, record.command);
-    const recorded = recordRelay(record, env);
+    const recorded = await run(recordRelay(record, env));
     relay = {
       ...record,
       changed: installed !== undefined || recorded.changed,
@@ -454,7 +467,7 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
       env,
       log,
       options.signIn ??
-        (async (origin) => (await import("./signIn.ts")).signIn(origin, { refresh: true })),
+        (async (origin) => run((await import("./signIn.ts")).signIn(origin, { refresh: true }))),
       options.fetchFn,
     );
   }
@@ -511,13 +524,13 @@ export const runSetup = async (options: SetupOptions): Promise<SetupReport> => {
 };
 
 /** The URL given, else the one already configured, with a note when the config file doesn't hold it. */
-const findUrl = (
+const findUrl = async (
   given: string | undefined,
   env: NodeJS.ProcessEnv,
   cwd: string | undefined,
-): { readonly value: string; readonly note?: string } => {
+): Promise<{ readonly value: string; readonly note?: string }> => {
   if (given !== undefined) return { value: given };
-  const { url } = identify({ cwd, env, processes: () => undefined });
+  const { url } = await run(identify({ cwd, env, processes: Effect.succeed(undefined) }));
   if (url.value === undefined) {
     throw new SetupError(`${url.missing}: pass --url <the server's MCP URL>`);
   }

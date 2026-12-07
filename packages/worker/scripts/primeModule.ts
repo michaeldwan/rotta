@@ -8,7 +8,9 @@
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Effect } from "effect";
 import { describeBuild } from "../../cli/src/buildVersion.ts";
+import { layerServices } from "../../cli/src/platform.ts";
 import worker from "../package.json" with { type: "json" };
 
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
@@ -17,8 +19,12 @@ const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 export const releaseVersion = worker.version;
 
 /** What a Worker built from this checkout reports: the package's version and the commit. */
-export const checkoutVersion = (): string =>
-  `${worker.version} (${describeBuild(checkout, { release: false }).commit})`;
+export const checkoutVersion = async (): Promise<string> => {
+  const build = await Effect.runPromise(
+    describeBuild(checkout, { release: false }).pipe(Effect.provide(layerServices)),
+  );
+  return `${worker.version} (${build.commit})`;
+};
 
 /** The text of src/prime.generated.ts, reporting `version`. */
 export const primeModule = (version: string): string => {
@@ -35,7 +41,7 @@ export const primeModule = (version: string): string => {
 export const primeModulePath = fileURLToPath(new URL("../src/prime.generated.ts", import.meta.url));
 
 if (import.meta.main) {
-  const module = primeModule(checkoutVersion());
+  const module = primeModule(await checkoutVersion());
   const out = primeModulePath;
   // cf dev rebuilds when src/ changes and runs this first: an unchanged module
   // isn't rewritten, or every build would start another. It's written whole by

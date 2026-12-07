@@ -13,7 +13,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
@@ -24,6 +23,7 @@ import {
   marketplace,
   marketplaceSource,
   plugin,
+  real,
   type RelayCommand,
   runOrThrow,
   type StepResult,

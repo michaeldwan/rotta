@@ -144,17 +144,12 @@ const connect = (server: string, standIns: TransferStandIns) =>
     const origin = url.origin;
     const headers = loopback
       ? {}
-      : yield* Effect.tryPromise({
-          try: async (interrupted) => {
-            const { credentials } = await import("./signIn.ts");
-            const signal =
-              signIn.signal === undefined
-                ? interrupted
-                : AbortSignal.any([interrupted, signIn.signal]);
-            return credentials(origin, { ...signIn, signal });
-          },
-          catch: (cause) => refuse(`sign in to ${origin}: ${describeCause(cause)}`, cause),
-        });
+      : yield* Effect.promise(() => import("./signIn.ts")).pipe(
+          Effect.flatMap(({ credentials }) => credentials(origin, signIn)),
+          Effect.mapError((cause) =>
+            refuse(`sign in to ${origin}: ${describeCause(cause)}`, cause),
+          ),
+        );
     return {
       origin,
       headers,

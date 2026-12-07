@@ -26,10 +26,11 @@ import type {
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isObject } from "@rotta/core";
 import { isLoopbackHost } from "@rotta/server";
+import { Clock, Data, Effect, FileSystem, Option, Path } from "effect";
+import type { PlatformError } from "effect/PlatformError";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { configFile, writeFileAtomic } from "./config.ts";
+import { configFile, isNotFound, writeFileAtomic } from "./config.ts";
+import { describeCause } from "./describeCause.ts";
 import type { SignedIn } from "./signIn.ts";
 
 /** One server's stored sign-in. */
@@ -52,9 +53,22 @@ export interface CredentialsFile {
   readonly servers: Readonly<Record<string, StoredSignIn>>;
 }
 
+/** A credentials file that couldn't be read or written, or a lock that couldn't be taken. */
+export class CredentialsError extends Data.TaggedError("CredentialsError")<{
+  readonly message: string;
+}> {}
+
+/** What reading and writing the credentials file needs. */
+type Files = FileSystem.FileSystem | Path.Path;
+
 /** `credentials.json` beside the config file. */
-export const credentialsFile = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(dirname(configFile(env)), "credentials.json");
+export const credentialsFile = (
+  env: NodeJS.ProcessEnv = process.env,
+): Effect.Effect<string, never, Path.Path> =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    return path.join(path.dirname(yield* configFile(env)), "credentials.json");
+  });
 
 /** A server URL's origin, the key its sign-in is stored under. */
 export const originOf = (url: string): string => new URL(url).origin;
@@ -63,53 +77,73 @@ export const originOf = (url: string): string => new URL(url).origin;
 export const loginFix = (url: string): string => `run \`rotta login ${originOf(url)}\``;
 
 /** The file's sign-ins, none when it's missing, and why it's unusable when it is. */
-const read = (file: string): { readonly content: CredentialsFile; readonly error?: string } => {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { content: { servers: {} } };
-    return {
-      content: { servers: {} },
-      error: `${file} can't be read: ${(error as Error).message}`,
-    };
-  }
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (isObject(parsed) && isObject(parsed["servers"])) {
-      return { content: { servers: parsed["servers"] as CredentialsFile["servers"] } };
-    }
-  } catch {}
-  return { content: { servers: {} }, error: `${file} isn't a credentials file` };
-};
+interface Found {
+  readonly content: CredentialsFile;
+  readonly error?: string;
+}
 
-const write = (file: string, content: CredentialsFile): void =>
+const read = (file: string): Effect.Effect<Found, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* fs.readFileString(file).pipe(
+      Effect.map((text): Found => {
+        try {
+          const parsed: unknown = JSON.parse(text);
+          if (isObject(parsed) && isObject(parsed["servers"])) {
+            return { content: { servers: parsed["servers"] as CredentialsFile["servers"] } };
+          }
+        } catch {}
+        return { content: { servers: {} }, error: `${file} isn't a credentials file` };
+      }),
+      Effect.catch((error) =>
+        Effect.succeed<Found>(
+          isNotFound(error)
+            ? { content: { servers: {} } }
+            : {
+                content: { servers: {} },
+                error: `${file} can't be read: ${describeCause(error)}`,
+              },
+        ),
+      ),
+    );
+  });
+
+const write = (file: string, content: CredentialsFile) =>
   writeFileAtomic(file, `${JSON.stringify(content, null, 2)}\n`, 0o600);
+
+/** A write to the credentials file that failed. */
+const writeFailed = (file: string) => (error: PlatformError) =>
+  new CredentialsError({ message: `write ${file}: ${describeCause(error)}` });
 
 /** How long a lock may be held before another process takes it over. */
 const lockStaleMs = 60_000;
 /** How long a refresh may take, kept well inside `lockStaleMs`. */
 const refreshTimeoutMs = 20_000;
 
-/** Whether the process `pid` is running on this machine. */
-const running = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
+/**
+ * Whether the process `pid` is running on this machine. No platform service
+ * signals another process, so this sends signal 0 itself.
+ */
+const running = (pid: number): Effect.Effect<boolean> =>
+  Effect.sync(() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  });
 
 /** The owner's pid in a lock, or undefined when it isn't written (yet). */
-const lockOwner = (lock: string): number | undefined => {
-  try {
-    const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+const lockOwner = (lock: string): Effect.Effect<number | undefined, never, Files> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const text = yield* fs.readFileString(path.join(lock, "pid")).pipe(Effect.option);
+    if (Option.isNone(text)) return undefined;
+    const pid = Number(text.value);
     return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
-  }
-};
+  });
 
 /**
  * Whether a lock was left behind: its owner has exited, or it's older than
@@ -117,72 +151,103 @@ const lockOwner = (lock: string): number | undefined => {
  * owner is read twice, so a lock another process has just taken over isn't
  * taken for the stale one it replaced.
  */
-const stale = (lock: string): boolean => {
-  let age: number;
-  try {
-    age = Date.now() - statSync(lock).mtimeMs;
-  } catch {
-    return false;
-  }
-  const owner = lockOwner(lock);
-  const left = age > lockStaleMs || (owner !== undefined && !running(owner));
-  return left && lockOwner(lock) === owner;
-};
+const stale = (lock: string): Effect.Effect<boolean, never, Files> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(lock).pipe(Effect.option);
+    if (Option.isNone(info)) return false;
+    const now = yield* Clock.currentTimeMillis;
+    const age = now - Option.match(info.value.mtime, { onNone: () => now, onSome: Number });
+    const owner = yield* lockOwner(lock);
+    const left = age > lockStaleMs || (owner !== undefined && !(yield* running(owner)));
+    return left && (yield* lockOwner(lock)) === owner;
+  });
+
+/**
+ * Takes `lock` once: makes it and writes this process's pid into it. False
+ * when another process holds it.
+ */
+const takeLock = (lock: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const made = yield* fs.makeDirectory(lock, { mode: 0o700 }).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(error),
+      ),
+    );
+    if (made) yield* fs.writeFileString(path.join(lock, "pid"), `${process.pid}\n`);
+    return made;
+  });
+
+/**
+ * Takes over a lock left behind by renaming it aside, which only one process
+ * can do. Between the check and the rename, another process may have taken
+ * over the stale lock and made a live one: that one is put back.
+ */
+const takeOver = (lock: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const suffix = yield* Effect.sync(() => randomBytes(4).toString("hex"));
+    const aside = `${lock}.stale.${process.pid}.${suffix}`;
+    // The loser of the rename tries again.
+    const renamed = yield* fs.rename(lock, aside).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!renamed) return;
+    const removeAside = Effect.ignore(fs.remove(aside, { recursive: true, force: true }));
+    if (yield* stale(aside)) yield* removeAside;
+    else yield* fs.rename(aside, lock).pipe(Effect.catch(() => removeAside));
+  });
 
 /**
  * Runs `run` holding `credentials.json.lock`, waiting up to `waitMs` for it.
- * The lock is a directory, made atomically by `mkdir`, holding its owner's
- * pid. One whose owner has exited, or older than `lockStaleMs`, is taken over
- * by renaming it aside, which only one process can do; the loser of that
- * rename tries again, and a live lock renamed by mistake is put back. When `run` ends, the lock is removed only if it still
- * holds this process's pid, so a holder that was suspended past `lockStaleMs`
- * doesn't remove the lock of whoever took over.
+ * The lock is a directory, made atomically, holding its owner's pid. One
+ * whose owner has exited, or older than `lockStaleMs`, is taken over
+ * (`takeOver`). When `run` ends, the lock is removed only if it still holds
+ * this process's pid, so a holder that was suspended past `lockStaleMs`
+ * doesn't remove the lock of whoever took over. Waiting can be interrupted;
+ * taking the lock can't, so an interrupted wait leaves no lock behind.
  */
-export const withCredentialsLock = async <A>(
+export const withCredentialsLock = <A, E, R>(
   file: string,
-  run: () => Promise<A>,
+  run: Effect.Effect<A, E, R>,
   waitMs = 30_000,
-): Promise<A> => {
-  const lock = `${file}.lock`;
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-      writeFileSync(join(lock, "pid"), `${process.pid}\n`);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    if (stale(lock)) {
-      const aside = `${lock}.stale.${process.pid}.${randomBytes(4).toString("hex")}`;
-      try {
-        renameSync(lock, aside);
-      } catch {
-        // Another process took it over first.
-        continue;
+): Effect.Effect<A, E | CredentialsError, R | Files> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const lock = `${file}.lock`;
+    const lockFailed = (error: PlatformError) =>
+      new CredentialsError({ message: `${lock} couldn't be taken: ${describeCause(error)}` });
+    yield* fs
+      .makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
+      .pipe(Effect.mapError(lockFailed));
+    const deadline = (yield* Clock.currentTimeMillis) + waitMs;
+    const release = Effect.gen(function* () {
+      if ((yield* lockOwner(lock)) === process.pid) {
+        yield* Effect.ignore(fs.remove(lock, { recursive: true, force: true }));
       }
-      // Between the check and the rename, another process may have taken
-      // over the stale lock and made a live one: put that back.
-      if (stale(aside)) rmSync(aside, { recursive: true, force: true });
-      else {
-        try {
-          renameSync(aside, lock);
-        } catch {
-          rmSync(aside, { recursive: true, force: true });
+    });
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        for (;;) {
+          if (yield* takeLock(lock).pipe(Effect.mapError(lockFailed))) break;
+          if (yield* stale(lock)) {
+            yield* takeOver(lock);
+            continue;
+          }
+          if ((yield* Clock.currentTimeMillis) > deadline) {
+            return yield* new CredentialsError({ message: `${lock} is held by another process` });
+          }
+          yield* restore(Effect.sleep(50));
         }
-      }
-      continue;
-    }
-    if (Date.now() > deadline) throw new Error(`${lock} is held by another process`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  try {
-    return await run();
-  } finally {
-    if (lockOwner(lock) === process.pid) rmSync(lock, { recursive: true, force: true });
-  }
-};
+        return yield* restore(run).pipe(Effect.ensuring(release));
+      }),
+    );
+  });
 
 const stored = (
   client: Pick<StoredSignIn, "client_id" | "issuer" | "metadata" | "resource">,
@@ -209,51 +274,65 @@ const stored = (
  * Stores a sign-in for the server at `url`'s origin, replacing any before it,
  * and returns the file. A credentials file that can't be read is replaced.
  */
-export const saveSignIn = async (
+export const saveSignIn = (
   url: string,
   signedIn: SignedIn,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<string> => {
-  const file = credentialsFile(env);
-  const entry = stored(
-    {
-      client_id: signedIn.clientId,
-      issuer: signedIn.issuer,
-      metadata: signedIn.metadata,
-      resource: signedIn.resource,
-    },
-    signedIn.tokens,
-    undefined,
-    Date.now(),
-  );
-  await withCredentialsLock(file, async () => {
-    const { servers } = read(file).content;
-    write(file, { servers: { ...servers, [originOf(url)]: entry } });
+): Effect.Effect<string, CredentialsError, Files> =>
+  Effect.gen(function* () {
+    const file = yield* credentialsFile(env);
+    const entry = stored(
+      {
+        client_id: signedIn.clientId,
+        issuer: signedIn.issuer,
+        metadata: signedIn.metadata,
+        resource: signedIn.resource,
+      },
+      signedIn.tokens,
+      undefined,
+      yield* Clock.currentTimeMillis,
+    );
+    yield* withCredentialsLock(
+      file,
+      Effect.gen(function* () {
+        const { servers } = (yield* read(file)).content;
+        yield* write(file, { servers: { ...servers, [originOf(url)]: entry } }).pipe(
+          Effect.mapError(writeFailed(file)),
+        );
+      }),
+    );
+    return file;
   });
-  return file;
-};
 
 /** Forgets the sign-in for the server at `url`'s origin. Whether there was one. */
-export const removeSignIn = async (
+export const removeSignIn = (
   url: string,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> => {
-  const file = credentialsFile(env);
-  return withCredentialsLock(file, async () => {
-    const { content, error } = read(file);
-    if (error) throw new Error(`${error}; fix or remove it`);
-    const { [originOf(url)]: removed, ...rest } = content.servers;
-    if (removed === undefined) return false;
-    write(file, { servers: rest });
-    return true;
+): Effect.Effect<boolean, CredentialsError, Files> =>
+  Effect.gen(function* () {
+    const file = yield* credentialsFile(env);
+    return yield* withCredentialsLock(
+      file,
+      Effect.gen(function* () {
+        const { content, error } = yield* read(file);
+        if (error) return yield* new CredentialsError({ message: `${error}; fix or remove it` });
+        const { [originOf(url)]: removed, ...rest } = content.servers;
+        if (removed === undefined) return false;
+        yield* write(file, { servers: rest }).pipe(Effect.mapError(writeFailed(file)));
+        return true;
+      }),
+    );
   });
-};
 
 /** The stored sign-in for the server at `url`'s origin, as it is, without refreshing it. */
 export const storedSignIn = (
   url: string,
   env: NodeJS.ProcessEnv = process.env,
-): StoredSignIn | undefined => read(credentialsFile(env)).content.servers[originOf(url)];
+): Effect.Effect<StoredSignIn | undefined, never, Files> =>
+  Effect.gen(function* () {
+    const file = yield* credentialsFile(env);
+    return (yield* read(file)).content.servers[originOf(url)];
+  });
 
 /**
  * How a request to the server at a URL is signed in:
@@ -284,7 +363,6 @@ export interface AuthorizeOptions {
   readonly fetchFn?: FetchLike | undefined;
   /** An access token the server refused: refresh rather than use it again. */
   readonly stale?: string | undefined;
-  readonly now?: (() => number) | undefined;
   /** How long to wait for the lock. Default: 30 seconds. */
   readonly lockWaitMs?: number | undefined;
 }
@@ -304,107 +382,114 @@ const grantRefused = (error: unknown): boolean =>
  * browser: when there's no usable sign-in, the result says to run
  * `rotta login`.
  */
-export const authorize = async (
+export const authorize = (
   url: string,
   options: AuthorizeOptions = {},
-): Promise<Authorization> => {
-  if (isLoopbackHost(new URL(url).host)) return { kind: "none" };
-  const env = options.env ?? process.env;
-  const now = options.now ?? Date.now;
-  const origin = originOf(url);
-  const file = credentialsFile(env);
-  const fix = loginFix(url);
-  const usable = (entry: StoredSignIn): boolean =>
-    entry.access_token !== options.stale &&
-    (entry.expires_at === undefined || entry.expires_at - expiryMarginMs > now());
-  const bearer = (entry: StoredSignIn): Authorization => ({
-    kind: "bearer",
-    token: entry.access_token,
-  });
-  // What a sign-in that isn't usable as it is comes to, before refreshing.
-  const unusable = (found: {
-    readonly content: CredentialsFile;
-    readonly error?: string;
-  }): Authorization | StoredSignIn => {
-    if (found.error) return { kind: "signed-out", reason: found.error, fix };
-    const entry = found.content.servers[origin];
-    if (entry === undefined)
-      return { kind: "signed-out", reason: `not signed in to ${origin}`, fix };
-    if (usable(entry)) return bearer(entry);
-    if (entry.refresh_token === undefined) {
-      return {
-        kind: "signed-out",
-        reason: `the sign-in to ${origin} has expired, and the server gave no refresh token to renew it`,
-        fix,
-      };
-    }
-    return entry;
-  };
-  const first = unusable(read(file));
-  if ("kind" in first) return first;
-  try {
-    return await withCredentialsLock(
-      file,
-      async () => {
-        // Another relay may have refreshed it while this one waited for the lock.
-        const entry = unusable(read(file));
-        if ("kind" in entry) return entry;
-        let tokens: OAuthTokens;
-        try {
-          const fetchFn = options.fetchFn ?? fetch;
-          tokens = await refreshAuthorization(entry.issuer, {
+): Effect.Effect<Authorization, never, Files> =>
+  Effect.gen(function* () {
+    if (isLoopbackHost(new URL(url).host)) return { kind: "none" } as const;
+    const env = options.env ?? process.env;
+    const origin = originOf(url);
+    const file = yield* credentialsFile(env);
+    const fix = loginFix(url);
+    const usable = (entry: StoredSignIn, now: number): boolean =>
+      entry.access_token !== options.stale &&
+      (entry.expires_at === undefined || entry.expires_at - expiryMarginMs > now);
+    const bearer = (entry: StoredSignIn): Extract<Authorization, { kind: "bearer" }> => ({
+      kind: "bearer",
+      token: entry.access_token,
+    });
+    // What a sign-in that isn't usable as it is comes to, before refreshing.
+    const unusable = (found: Found) =>
+      Effect.map(Clock.currentTimeMillis, (now): Authorization | StoredSignIn => {
+        if (found.error) return { kind: "signed-out", reason: found.error, fix };
+        const entry = found.content.servers[origin];
+        if (entry === undefined)
+          return { kind: "signed-out", reason: `not signed in to ${origin}`, fix };
+        if (usable(entry, now)) return bearer(entry);
+        if (entry.refresh_token === undefined) {
+          return {
+            kind: "signed-out",
+            reason: `the sign-in to ${origin} has expired, and the server gave no refresh token to renew it`,
+            fix,
+          };
+        }
+        return entry;
+      });
+    const first = yield* unusable(yield* read(file));
+    if ("kind" in first) return first;
+    const fetchFn = options.fetchFn ?? fetch;
+    const refresh = Effect.gen(function* () {
+      // Another relay may have refreshed it while this one waited for the lock.
+      const entry = yield* unusable(yield* read(file));
+      if ("kind" in entry) return entry;
+      const refreshed = yield* Effect.tryPromise({
+        try: (signal) =>
+          refreshAuthorization(entry.issuer, {
             metadata: entry.metadata,
             clientInformation: { client_id: entry.client_id },
             refreshToken: entry.refresh_token!,
             // The audience string as advertised, not re-serialized.
             resource: entry.resource,
             fetchFn: (input, init) =>
-              fetchFn(input, { ...init, signal: AbortSignal.timeout(refreshTimeoutMs) }),
-          });
-        } catch (error) {
-          const message = (error as Error).message || (error as Error).name;
-          // Another process may have renewed it with the same refresh token
-          // first, as when two relays each took over a lock left behind: use
-          // what that one saved.
-          const saved = read(file).content.servers[origin];
-          if (
-            grantRefused(error) &&
-            saved !== undefined &&
-            saved.refresh_token !== entry.refresh_token &&
-            usable(saved)
-          ) {
-            return bearer(saved);
-          }
-          return grantRefused(error)
-            ? {
-                kind: "signed-out",
-                reason: `the sign-in to ${origin} has expired and the server refused to renew it: ${message}`,
-                fix,
-              }
-            : {
-                kind: "unavailable",
-                reason: `the sign-in to ${origin} needs renewing, and renewing it failed: ${message}`,
-              };
+              fetchFn(input, {
+                ...init,
+                signal: AbortSignal.any([signal, AbortSignal.timeout(refreshTimeoutMs)]),
+              }),
+          }),
+        catch: (error) => error,
+      }).pipe(Effect.result);
+      if (refreshed._tag === "Failure") {
+        const error = refreshed.failure;
+        const message = (error as Error).message || (error as Error).name;
+        // Another process may have renewed it with the same refresh token
+        // first, as when two relays each took over a lock left behind: use
+        // what that one saved.
+        const saved = (yield* read(file)).content.servers[origin];
+        if (
+          grantRefused(error) &&
+          saved !== undefined &&
+          saved.refresh_token !== entry.refresh_token &&
+          usable(saved, yield* Clock.currentTimeMillis)
+        ) {
+          return bearer(saved);
         }
-        const refreshed = stored(entry, tokens, entry.refresh_token, now());
-        try {
-          write(file, { servers: { ...read(file).content.servers, [origin]: refreshed } });
-        } catch (error) {
-          // The new token is good for this request even though it couldn't be kept.
-          return {
-            ...bearer(refreshed),
-            warning: `the renewed sign-in to ${origin} couldn't be saved to ${file}: ${(error as Error).message}`,
-          };
-        }
-        return bearer(refreshed);
-      },
-      options.lockWaitMs,
+        return grantRefused(error)
+          ? ({
+              kind: "signed-out",
+              reason: `the sign-in to ${origin} has expired and the server refused to renew it: ${message}`,
+              fix,
+            } as const)
+          : ({
+              kind: "unavailable",
+              reason: `the sign-in to ${origin} needs renewing, and renewing it failed: ${message}`,
+            } as const);
+      }
+      const renewed = stored(
+        entry,
+        refreshed.success,
+        entry.refresh_token,
+        yield* Clock.currentTimeMillis,
+      );
+      const servers = (yield* read(file)).content.servers;
+      return yield* write(file, { servers: { ...servers, [origin]: renewed } }).pipe(
+        Effect.as(bearer(renewed)),
+        // The new token is good for this request even though it couldn't be kept.
+        Effect.catch((error) =>
+          Effect.succeed<Authorization>({
+            ...bearer(renewed),
+            warning: `the renewed sign-in to ${origin} couldn't be saved to ${file}: ${describeCause(error)}`,
+          }),
+        ),
+      );
+    });
+    return yield* withCredentialsLock(file, refresh, options.lockWaitMs).pipe(
+      // The lock couldn't be taken in time, or its directory couldn't be made.
+      Effect.catch((error) =>
+        Effect.succeed<Authorization>({
+          kind: "unavailable",
+          reason: `the sign-in to ${origin} needs renewing, and the lock ${file}.lock couldn't be taken: ${error.message}`,
+        }),
+      ),
     );
-  } catch (error) {
-    // The lock couldn't be taken in time, or its directory couldn't be made.
-    return {
-      kind: "unavailable",
-      reason: `the sign-in to ${origin} needs renewing, and the lock ${file}.lock couldn't be taken: ${(error as Error).message}`,
-    };
-  }
-};
+  });

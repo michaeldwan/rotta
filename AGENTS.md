@@ -63,6 +63,19 @@ The dashboard's Stories, Scenes and Plays run in Node with no DOM under
 `mise run web-test`. The Durable Object and Worker suites run in workerd
 through `@cloudflare/vitest-plugin`.
 
+Write `packages/cli` code in Effect. Files, paths and processes go through
+the services `src/platform.ts` provides, Node's under Node and Bun's in the
+binary, never `node:fs`, `node:path` or `node:child_process` directly. Three
+exceptions:
+
+- Call the MCP SDK's OAuth client helpers through `Effect.tryPromise`.
+- Run `os.hostname()` and `os.userInfo()` in `Effect.sync`.
+- Pure helpers and constants that do no I/O stay plain functions.
+
+Some modules still predate this: the relay, setup and the harness adapters
+run these Effects where they call them, and push, pull, backups and the
+store directory still use `node:fs` and `node:path`.
+
 ## Stores and safety
 
 **Spec from live, behavior verified against a dev or scratch store.** This

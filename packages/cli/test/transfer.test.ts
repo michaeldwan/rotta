@@ -24,6 +24,7 @@ import {
 } from "../src/transfer.ts";
 import { type HostedFake, startHostedFake } from "./hostedFake.ts";
 import { runCli as run, spawnCli } from "./processes.ts";
+import { runEffect } from "./services.ts";
 import {
   emptyStore,
   fileRows,
@@ -37,11 +38,11 @@ import {
 
 /** `rotta push`, in this process. */
 const push = (options: Omit<PushOptions, "replace"> & { readonly replace?: boolean }) =>
-  Effect.runPromise(pushProject({ replace: false, ...options }));
+  runEffect(pushProject({ replace: false, ...options }));
 
 /** `rotta pull`, in this process. */
 const pull = (options: Omit<PullOptions, "replace"> & { readonly replace?: boolean }) =>
-  Effect.runPromise(pullProject({ replace: false, ...options }));
+  runEffect(pullProject({ replace: false, ...options }));
 
 /** What a push or pull was refused with: the message the command prints. */
 const refusal = (transfer: Promise<unknown>) =>

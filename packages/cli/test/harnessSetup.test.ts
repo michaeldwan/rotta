@@ -16,7 +16,8 @@ import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
-import { readConfig, relayFile } from "../src/config.ts";
+import { Effect } from "effect";
+import { readConfig, relayFile as relayFileEffect } from "../src/config.ts";
 import { storedSignIn } from "../src/credentials.ts";
 import type { AdapterContext, HarnessAdapter, StepResult } from "../src/harnesses/adapter.ts";
 import { generic } from "../src/harnesses/generic.ts";
@@ -34,6 +35,9 @@ import type { SignedIn } from "../src/signIn.ts";
 import { readSkills } from "../src/skills.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
 import { runCli, tempDir } from "./processes.ts";
+import { runEffect, withServices } from "./services.ts";
+
+const relayFile = (env: NodeJS.ProcessEnv) => Effect.runSync(withServices(relayFileEffect(env)));
 
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -137,19 +141,19 @@ describe("rotta setup", () => {
   it("refuses to start without a URL, an unknown harness, or a directory that isn't a checkout, changing nothing", async () => {
     const s = await scratchHome();
     const { adapter } = fakeAdapter("one");
-    const refusals = [
-      setup(s, { adapters: [adapter] }),
-      setup(s, { url: "http://127.0.0.1:8787", adapters: [adapter], harnesses: ["nope"] }),
-      setup(s, { url: "http://127.0.0.1:8787", adapters: [adapter], from: s.home }),
-      setup(s, { url: "ftp://example.com", adapters: [adapter] }),
-    ];
-    for (const refusal of refusals) {
-      const error = await refusal.then(
+    // Each refusal is caught as it's made, since the others settle while one is awaited.
+    const refused = (setup: Promise<unknown>) =>
+      setup.then(
         () => undefined,
         (error: unknown) => error,
       );
-      assert.instanceOf(error, SetupError);
-    }
+    const refusals = [
+      refused(setup(s, { adapters: [adapter] })),
+      refused(setup(s, { url: "http://127.0.0.1:8787", adapters: [adapter], harnesses: ["nope"] })),
+      refused(setup(s, { url: "http://127.0.0.1:8787", adapters: [adapter], from: s.home })),
+      refused(setup(s, { url: "ftp://example.com", adapters: [adapter] })),
+    ];
+    for (const refusal of refusals) assert.instanceOf(await refusal, SetupError);
     assert.isFalse(existsSync(s.configFile));
   });
 
@@ -282,7 +286,7 @@ describe("rotta setup", () => {
     };
     const first = await setup(s, { url: `${server}/mcp`, adapters: [], signIn });
     assert.deepStrictEqual(first.sign_in, { status: "new", server });
-    assert.strictEqual(storedSignIn(server, s.env)?.access_token, "a1");
+    assert.strictEqual((await runEffect(storedSignIn(server, s.env)))?.access_token, "a1");
     // The server accepts the stored token.
     const accepts = (async (_input: string | URL | Request, init?: RequestInit) =>
       Response.json({
@@ -330,9 +334,10 @@ describe("rotta setup", () => {
     const earlier = { node: process.execPath, cli: main };
     await s.writeConfig({ url: "http://127.0.0.1:8787/mcp", relay: earlier });
     // It doesn't stop this CLI reading the rest of the file.
-    assert.isUndefined(readConfig(s.configFile).error);
+    assert.isUndefined((await runEffect(readConfig(s.configFile))).error);
     assert.strictEqual(
-      identify({ cwd: s.home, env: s.env, processes: () => undefined }).url.value,
+      (await runEffect(identify({ cwd: s.home, env: s.env, processes: Effect.succeed(undefined) })))
+        .url.value,
       "http://127.0.0.1:8787/mcp",
     );
     const report = await setup(s, { adapters: [] });

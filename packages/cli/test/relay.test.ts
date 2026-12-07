@@ -11,6 +11,7 @@ import { assert, describe, it } from "vitest";
 import { saveSignIn, storedSignIn } from "../src/credentials.ts";
 import { makeRelay, type RelayOptions } from "../src/relay.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
+import { runEffect } from "./services.ts";
 
 const server = "https://rotta.test";
 const url = `${server}/mcp`;
@@ -108,26 +109,28 @@ const standIn = (
 
 /** Stores a sign-in for the stand-in with `access` expiring in `expiresIn` seconds. */
 const signIn = (s: ScratchHome, access: string, expiresIn = 300) =>
-  saveSignIn(
-    url,
-    {
-      tokens: {
-        access_token: access,
-        token_type: "Bearer",
-        expires_in: expiresIn,
-        refresh_token: "r0",
-      },
-      clientId: "rotta-cli",
-      issuer,
-      metadata: {
+  runEffect(
+    saveSignIn(
+      url,
+      {
+        tokens: {
+          access_token: access,
+          token_type: "Bearer",
+          expires_in: expiresIn,
+          refresh_token: "r0",
+        },
+        clientId: "rotta-cli",
         issuer,
-        authorization_endpoint: `${issuer}/authorize`,
-        token_endpoint: `${issuer}/token`,
-        response_types_supported: ["code"],
+        metadata: {
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          response_types_supported: ["code"],
+        },
+        resource: `${server}/`,
       },
-      resource: `${server}/`,
-    },
-    s.env,
+      s.env,
+    ),
   );
 
 /** A relay for `dir` connected to an MCP client named `claude-code`. */
@@ -321,7 +324,7 @@ describe("rotta mcp", () => {
     assert.deepStrictEqual(fake.refreshes, ["r0"]);
     assert.isFalse((await call("list")).isError);
     assert.strictEqual(fake.seen.at(-1)!.headers.get("authorization"), "Bearer fresh");
-    const stored = storedSignIn(url, s.env)!;
+    const stored = (await runEffect(storedSignIn(url, s.env)))!;
     assert.strictEqual(stored.access_token, "fresh");
     assert.strictEqual(stored.refresh_token, "r1");
   });

@@ -7,7 +7,6 @@
 // command that setup recorded in the config directory (config.ts's
 // `relayFile`).
 import { isObject } from "@rotta/core";
-import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
@@ -19,6 +18,7 @@ import {
   marketplaceSource,
   plugin,
   publishedRepository,
+  real,
   runOrThrow,
   type StepResult,
 } from "./adapter.ts";

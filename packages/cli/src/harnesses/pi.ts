@@ -6,13 +6,13 @@
 // the checkout's `harness/pi`, which pi loads in place. Any other copy of the
 // extension is removed, so a session loads only the one asked for.
 import { join } from "node:path";
-import { real } from "../config.ts";
 import {
   type AdapterContext,
   detectProgram,
   type HarnessAdapter,
   isPublishedRepositoryUrl,
   packageName,
+  real,
   runOrThrow,
 } from "./adapter.ts";
 

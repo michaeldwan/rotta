@@ -1,6 +1,6 @@
 import { ConfigFile, Directory, projectNameError } from "@rotta/core";
 import { StoreError } from "@rotta/server";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Path, Schema } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
@@ -73,11 +73,11 @@ export const projectFromFileName = (name: string): string | undefined => {
 export const resolveDirectory = (
   flag: string | undefined,
   env: Environment = environment,
-): Effect.Effect<string, StoreError> => {
+): Effect.Effect<string, StoreError, Path.Path> => {
   if (flag !== undefined) return Effect.succeed(resolve(flag));
   switch (env) {
     case "development":
-      return Effect.succeed(developmentStore);
+      return developmentStore;
     case "test":
       return Effect.fail(
         new StoreError({

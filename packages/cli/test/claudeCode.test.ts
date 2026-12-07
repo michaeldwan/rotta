@@ -10,13 +10,21 @@ import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, it } from "vitest";
-import { recordRelay, relayFile } from "../src/config.ts";
+import { Effect } from "effect";
+import { recordRelay as recordRelayEffect, relayFile as relayFileEffect } from "../src/config.ts";
 import type { AdapterContext, CommandResult, IntegrationSource } from "../src/harnesses/adapter.ts";
 import { publishedRepository } from "../src/harnesses/adapter.ts";
 import { claudeCode } from "../src/harnesses/claude-code.ts";
 import { runSetup } from "../src/setup.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
 import { onCleanup, tempDir, track } from "./processes.ts";
+import { runEffect, withServices } from "./services.ts";
+
+/** Records the relay setup would, for `env`. */
+const recordRelay = (...args: Parameters<typeof recordRelayEffect>) =>
+  runEffect(recordRelayEffect(...args));
+
+const relayFile = (env: NodeJS.ProcessEnv) => Effect.runSync(withServices(relayFileEffect(env)));
 
 const checkout = fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 const launcher = join(checkout, "harness", "claude-code", "scripts", "relay");
@@ -259,7 +267,7 @@ describe("the Claude Code plugin's launcher", () => {
   it("runs the recorded command and its arguments for Claude Code in the session's directory", async () => {
     const s = await scratchHome();
     const cli = await echoCli(s.home);
-    recordRelay({ command: process.execPath, args: [cli, "two words"] }, s.env);
+    await recordRelay({ command: process.execPath, args: [cli, "two words"] }, s.env);
     const session = await s.directory("work", "dir with spaces");
     const env = { XDG_CONFIG_HOME: s.env["XDG_CONFIG_HOME"]! };
     const result = await runLauncher(s, session, env);
@@ -272,7 +280,7 @@ describe("the Claude Code plugin's launcher", () => {
     const binary = join(s.home, "rotta");
     await writeFile(binary, '#!/bin/sh\necho "$# $*"\n');
     await chmod(binary, 0o755);
-    recordRelay({ command: binary }, s.env);
+    await recordRelay({ command: binary }, s.env);
     const alone = await runLauncher(s, session, env);
     assert.strictEqual(alone.code, 0, alone.stderr);
     assert.strictEqual(alone.stdout, "3 mcp --harness claude-code\n");
@@ -282,7 +290,7 @@ describe("the Claude Code plugin's launcher", () => {
     const s = await scratchHome();
     const cli = await echoCli(s.home);
     // Recorded under HOME's .config, as for an unset XDG_CONFIG_HOME.
-    recordRelay({ command: process.execPath, args: [cli] }, { HOME: s.home });
+    await recordRelay({ command: process.execPath, args: [cli] }, { HOME: s.home });
     assert.strictEqual((await runLauncher(s, s.home)).code, 0);
     assert.strictEqual((await runLauncher(s, s.home, { XDG_CONFIG_HOME: "relative" })).code, 0);
     const elsewhere = await s.directory("elsewhere");
@@ -296,7 +304,7 @@ describe("the Claude Code plugin's launcher", () => {
     const command = join(s.home, "old-rotta");
     await writeFile(command, "#!/bin/sh\n");
     await chmod(command, 0o755);
-    recordRelay({ command }, { HOME: s.home });
+    await recordRelay({ command }, { HOME: s.home });
     await rm(command);
     const gone = await runLauncher(s, s.home);
     assert.strictEqual(gone.code, 1);
@@ -307,7 +315,7 @@ describe("the Claude Code plugin's launcher", () => {
     assert.include(gone.stderr, "`rotta setup`");
     // A checkout's script, recorded for Node, that's moved.
     const script = join(s.home, "checkout", "main.ts");
-    recordRelay({ command: process.execPath, args: [script] }, { HOME: s.home });
+    await recordRelay({ command: process.execPath, args: [script] }, { HOME: s.home });
     const moved = await runLauncher(s, s.home);
     assert.strictEqual(moved.code, 1);
     assert.include(
@@ -320,7 +328,7 @@ describe("the Claude Code plugin's launcher", () => {
   it("refuses a relay file that names no command, or holds an older rotta's record", async () => {
     const s = await scratchHome();
     const file = relayFile({ HOME: s.home });
-    recordRelay({ command: process.execPath }, { HOME: s.home });
+    await recordRelay({ command: process.execPath }, { HOME: s.home });
     await writeFile(file, "# nothing\n");
     const none = await runLauncher(s, s.home);
     assert.strictEqual(none.code, 1);
@@ -355,7 +363,7 @@ describe("the Claude Code plugin's launcher", () => {
       [{ command, args: ["--old"] }, command],
       [{ command: process.execPath, args: [script] }, script],
     ] as const) {
-      recordRelay(relay, { HOME: s.home });
+      await recordRelay(relay, { HOME: s.home });
       const viaRotta = await runLauncher(s, s.home, { PATH: `${bin}:/usr/bin:/bin` });
       assert.strictEqual(viaRotta.code, 0, viaRotta.stderr);
       assert.strictEqual(viaRotta.stdout, "rotta mcp --harness claude-code\n");

@@ -9,7 +9,7 @@
 // harness's session and model variables and its process detection, which the
 // relay reads.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { isObject } from "@rotta/core";
 import type { RelayRecord } from "../config.ts";
@@ -147,6 +147,24 @@ export interface HarnessAdapter {
 
 // ---------------------------------------------------------------------------
 // Helpers for adapters
+
+/** A path with symlinks resolved, or as given when it doesn't exist. */
+export const real = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
+/** A file's text, or undefined when it can't be read. */
+export const readOrUndefined = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
 
 /** The relay command for `harness`: the recorded command and arguments, then `mcp --harness <harness>`. */
 export const relayCommand = (

@@ -6,7 +6,7 @@
 // runs the relay a harness starts in each session with mcp; and connects this
 // machine's harnesses to a server, once, with setup.
 import { isLoopbackHost } from "@rotta/server";
-import { Cause, Data, Effect, Exit, Option, Predicate } from "effect";
+import { Cause, Clock, Data, Effect, Exit, Option, Predicate } from "effect";
 import { Argument, CliOutput, Command, Flag } from "effect/cli";
 import { type ConfigKey, type ConfigScope, editConfig, hookNames, urlError } from "./config.ts";
 import { originOf, removeSignIn, saveSignIn } from "./credentials.ts";
@@ -25,7 +25,6 @@ const dirFlag = Flag.String("dir").pipe(
   Flag.optional,
 );
 
-/** A config file `rotta config` refused to change, or a sign-in `rotta login` couldn't make. */
 /** A config, sign-in or setup failure, reported as its message alone. */
 class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
 
@@ -163,13 +162,11 @@ const identifyCommand = Command.make(
     ),
   },
   ({ harness, directory }) =>
-    Effect.sync(() => {
-      const identity = identify({
-        cwd: Option.getOrUndefined(directory),
-        harness: Option.getOrUndefined(harness),
-      });
-      process.stdout.write(`${JSON.stringify(identity, null, 2)}\n`);
-    }),
+    Effect.flatMap(
+      identify({ cwd: Option.getOrUndefined(directory), harness: Option.getOrUndefined(harness) }),
+      (identity) =>
+        Effect.sync(() => process.stdout.write(`${JSON.stringify(identity, null, 2)}\n`)),
+    ),
 ).pipe(
   Command.withDescription(
     'Print, as JSON, which rotta server and project a directory uses, who is calling, and which hooks apply. Reads only local files, git, the environment and the process table; never the network. url: ROTTA_MCP_URL, else the longest matching `paths` rule with a url, else the config file\'s url. project: ROTTA_PROJECT, else the longest matching `paths` rule with a project, else `git config rotta.project`, else the `origin` remote\'s repository name. host: ROTTA_HOST, else the hostname up to its first dot. harness: --harness, else the nearest Claude Code, Codex or pi among the parent processes, with its session and model where it sets them. hooks: the config file\'s hooks, then the harness\'s (harness.<name>.hooks), then each matching `paths` rule\'s from the broadest, each replacing only the hooks it names. The config file is $XDG_CONFIG_HOME/rotta/config.json, else ~/.config/rotta/config.json: {"url": ..., "hooks": {"after_task": ..., "after_run": ...}, "harness": {"codex": {"hooks": ...}}, "paths": {"~/src/acme": {"url": ..., "project": ..., "hooks": ...}}}. A value not found carries `missing`, what\'s missing, and `fix`, how to supply it; `ready` is true when both url and project were found. Exits 0 either way.',
@@ -188,10 +185,8 @@ const harnessFlag = Flag.String("harness").pipe(
 
 /** Sets or removes one value in the config file and prints where. */
 const changeConfig = (key: ConfigKey, value: string | undefined, scope: ConfigScope) =>
-  Effect.try({
-    try: () => editConfig(key, value, scope),
-    catch: cliError,
-  }).pipe(
+  editConfig(key, value, scope).pipe(
+    Effect.mapError(cliError),
     Effect.flatMap(({ file, at, value: stored, changed }) =>
       printLines([{ file, at, ...(stored !== undefined ? { value: stored } : {}), changed }]),
     ),
@@ -297,17 +292,16 @@ const configCommand = Command.make("config").pipe(
 
 /** The URL a login or logout is for: the one given, else the current directory's. */
 const serverUrl = (given: Option.Option<string>) =>
-  Effect.suspend(() => {
+  Effect.gen(function* () {
     if (Option.isSome(given)) {
       const url = given.value;
       const problem = urlError(url);
-      return problem === undefined
-        ? Effect.succeed(url)
-        : Effect.fail(new CliError({ message: problem }));
+      if (problem === undefined) return url;
+      return yield* new CliError({ message: problem });
     }
-    const { url } = identify({ processes: () => undefined });
-    if (url.value !== undefined) return Effect.succeed(url.value);
-    return Effect.fail(new CliError({ message: `${url.missing}; ${url.fix}, or pass the URL` }));
+    const { url } = yield* identify({ processes: Effect.succeed(undefined) });
+    if (url.value !== undefined) return url.value;
+    return yield* new CliError({ message: `${url.missing}; ${url.fix}, or pass the URL` });
   });
 
 const urlArgument = Argument.String("url").pipe(
@@ -326,17 +320,12 @@ const loginCommand = Command.make("login", { url: urlArgument }, ({ url: given }
         { server, signed_in: false, reason: "a loopback server needs no sign-in" },
       ]);
     }
-    const signedIn = yield* Effect.tryPromise({
-      try: async () => {
-        const { signIn } = await import("./signIn.ts");
-        return signIn(server, { refresh: true });
-      },
-      catch: (error) => new CliError({ message: `sign-in failed: ${(error as Error).message}` }),
-    });
-    const file = yield* Effect.tryPromise({
-      try: () => saveSignIn(url, signedIn),
-      catch: cliError,
-    });
+    const signedIn = yield* Effect.promise(() => import("./signIn.ts")).pipe(
+      Effect.flatMap(({ signIn }) => signIn(server, { refresh: true })),
+      Effect.mapError((error) => new CliError({ message: `sign-in failed: ${error.message}` })),
+    );
+    const file = yield* saveSignIn(url, signedIn).pipe(Effect.mapError(cliError));
+    const now = yield* Clock.currentTimeMillis;
     const { expires_in, refresh_token } = signedIn.tokens;
     yield* printLines([
       {
@@ -344,7 +333,7 @@ const loginCommand = Command.make("login", { url: urlArgument }, ({ url: given }
         signed_in: true,
         file,
         ...(expires_in !== undefined
-          ? { expires_at: new Date(Date.now() + expires_in * 1000).toISOString() }
+          ? { expires_at: new Date(now + expires_in * 1000).toISOString() }
           : {}),
         refreshable: refresh_token !== undefined,
       },
@@ -359,10 +348,7 @@ const loginCommand = Command.make("login", { url: urlArgument }, ({ url: given }
 const logoutCommand = Command.make("logout", { url: urlArgument }, ({ url: given }) =>
   Effect.gen(function* () {
     const url = yield* serverUrl(given);
-    const removed = yield* Effect.tryPromise({
-      try: () => removeSignIn(url),
-      catch: cliError,
-    });
+    const removed = yield* removeSignIn(url).pipe(Effect.mapError(cliError));
     yield* printLines([{ server: originOf(url), removed }]);
   }),
 ).pipe(
@@ -483,7 +469,7 @@ const report = (cause: Cause.Cause<unknown>) => {
   );
 };
 
-Command.run(rotta, { version }).pipe(
+Effect.flatMap(version, (version) => Command.run(rotta, { version })).pipe(
   // `rotta --version` prints `rotta <version>`, without the default's `v`
   // before a version that may be `dev <commit> <time>`.
   Effect.provide(

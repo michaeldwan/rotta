@@ -7,12 +7,20 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, assert, describe, it, vi } from "vitest";
 import extension, { literal, recordedRelay, relayServer } from "../../../harness/pi/index.ts";
-import { recordRelay, relayFile } from "../src/config.ts";
+import { Effect } from "effect";
+import { recordRelay as recordRelayEffect, relayFile as relayFileEffect } from "../src/config.ts";
 import type { AdapterContext, CommandResult } from "../src/harnesses/adapter.ts";
 import { parsePiList, pi } from "../src/harnesses/pi.ts";
 import { runSetup } from "../src/setup.ts";
 import { scratchHome, type ScratchHome } from "./home.ts";
 import { tempDir } from "./processes.ts";
+import { runEffect, withServices } from "./services.ts";
+
+/** Records the relay setup would, for `env`. */
+const recordRelay = (...args: Parameters<typeof recordRelayEffect>) =>
+  runEffect(recordRelayEffect(...args));
+
+const relayFile = (env: NodeJS.ProcessEnv) => Effect.runSync(withServices(relayFileEffect(env)));
 
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 const extensionDir = join(checkout, "harness", "pi");
@@ -157,7 +165,7 @@ describe("the pi extension", () => {
     assert.match(problem(recordedRelay(s.env)), /isn't valid JSON/);
     // The relay file setup writes beside it still starts the relay, which reports the invalid file.
     await s.writeConfig({});
-    recordRelay(relay, s.env);
+    await recordRelay(relay, s.env);
     await s.writeConfig("{not json");
     assert.deepStrictEqual(recordedRelay(s.env), relay);
     // Unless it names no command.

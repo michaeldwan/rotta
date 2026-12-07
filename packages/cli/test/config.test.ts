@@ -1,13 +1,18 @@
 // `rotta config set` and `rotta config unset`, which edit the config file
 // `identify` reads, keeping what they don't change. Every case runs in a
 // scratch home (home.ts).
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { assert, describe, it } from "vitest";
 import { editConfig } from "../src/config.ts";
 import { identify } from "../src/identify.ts";
 import { scratchHome } from "./home.ts";
 import { runCli } from "./processes.ts";
+import { withServices } from "./services.ts";
+
+/** `identify` in `cwd`, with no process table to read. */
+const identifyIn = (cwd: string, env: Record<string, string>) =>
+  withServices(identify({ cwd, env, processes: Effect.succeed(undefined) }));
 
 const readJson = async (file: string): Promise<unknown> => JSON.parse(await readFile(file, "utf8"));
 
@@ -38,58 +43,67 @@ describe("rotta config set", () => {
     });
   });
 
-  it("writes a url and project for a directory tree, as a paths rule under ~", async () => {
-    const s = await scratchHome();
-    const acme = await s.directory("src", "acme");
-    const url = await runCli(["config", "set", "url", "--path", acme, "https://acme.example/mcp"], {
-      env: s.env,
-    });
-    assert.strictEqual(url.code, 0, url.stderr);
-    assert.strictEqual(JSON.parse(url.stdout).at, 'paths["~/src/acme"].url');
-    // Without --path, a project is set for the current directory.
-    const project = await runCli(["config", "set", "project", "acme/web"], {
-      cwd: acme,
-      env: s.env,
-    });
-    assert.strictEqual(project.code, 0, project.stderr);
-    assert.deepStrictEqual(await readJson(s.configFile), {
-      paths: { "~/src/acme": { url: "https://acme.example/mcp", project: "acme/web" } },
-    });
-    const identity = identify({ cwd: join(acme), env: s.env, processes: () => undefined });
-    assert.strictEqual(identity.url.value, "https://acme.example/mcp");
-    assert.strictEqual(identity.project.value, "acme/web");
-  });
+  it.effect("writes a url and project for a directory tree, as a paths rule under ~", () =>
+    Effect.gen(function* () {
+      const s = yield* Effect.promise(scratchHome);
+      const acme = yield* Effect.promise(() => s.directory("src", "acme"));
+      const url = yield* Effect.promise(() =>
+        runCli(["config", "set", "url", "--path", acme, "https://acme.example/mcp"], {
+          env: s.env,
+        }),
+      );
+      assert.strictEqual(url.code, 0, url.stderr);
+      assert.strictEqual(JSON.parse(url.stdout).at, 'paths["~/src/acme"].url');
+      // Without --path, a project is set for the current directory.
+      const project = yield* Effect.promise(() =>
+        runCli(["config", "set", "project", "acme/web"], { cwd: acme, env: s.env }),
+      );
+      assert.strictEqual(project.code, 0, project.stderr);
+      assert.deepStrictEqual(yield* Effect.promise(() => readJson(s.configFile)), {
+        paths: { "~/src/acme": { url: "https://acme.example/mcp", project: "acme/web" } },
+      });
+      const identity = yield* identifyIn(acme, s.env);
+      assert.strictEqual(identity.url.value, "https://acme.example/mcp");
+      assert.strictEqual(identity.project.value, "acme/web");
+    }),
+  );
 
-  it("gives a url that names only the server the /mcp path, as setup does", async () => {
-    const s = await scratchHome();
-    const acme = await s.directory("src", "acme");
-    const set = await runCli(["config", "set", "url", "--path", acme, "http://127.0.0.1:8796"], {
-      env: s.env,
-    });
-    assert.strictEqual(set.code, 0, set.stderr);
-    assert.strictEqual(JSON.parse(set.stdout).value, "http://127.0.0.1:8796/mcp");
-    assert.deepStrictEqual(await readJson(s.configFile), {
-      paths: { "~/src/acme": { url: "http://127.0.0.1:8796/mcp" } },
-    });
-    // A bare origin written by hand resolves the same way.
-    await s.writeConfig({ url: "https://rotta.example" });
-    const identity = identify({ cwd: s.home, env: s.env, processes: () => undefined });
-    assert.strictEqual(identity.url.value, "https://rotta.example/mcp");
-  });
+  it.effect("gives a url that names only the server the /mcp path, as setup does", () =>
+    Effect.gen(function* () {
+      const s = yield* Effect.promise(scratchHome);
+      const acme = yield* Effect.promise(() => s.directory("src", "acme"));
+      const set = yield* Effect.promise(() =>
+        runCli(["config", "set", "url", "--path", acme, "http://127.0.0.1:8796"], { env: s.env }),
+      );
+      assert.strictEqual(set.code, 0, set.stderr);
+      assert.strictEqual(JSON.parse(set.stdout).value, "http://127.0.0.1:8796/mcp");
+      assert.deepStrictEqual(yield* Effect.promise(() => readJson(s.configFile)), {
+        paths: { "~/src/acme": { url: "http://127.0.0.1:8796/mcp" } },
+      });
+      // A bare origin written by hand resolves the same way.
+      yield* Effect.promise(() => s.writeConfig({ url: "https://rotta.example" }));
+      const identity = yield* identifyIn(s.home, s.env);
+      assert.strictEqual(identity.url.value, "https://rotta.example/mcp");
+    }),
+  );
 
-  it("adds to an existing rule written another way, and writes a path outside HOME as it is", async () => {
-    const s = await scratchHome();
-    await s.writeConfig({ paths: { "~/src/": { project: "src" } } });
-    const src = await s.directory("src");
-    editConfig("url", "https://src.example/mcp", { path: src }, s.env);
-    editConfig("project", "outside", { path: "/opt/elsewhere" }, s.env);
-    assert.deepStrictEqual(await readJson(s.configFile), {
-      paths: {
-        "~/src/": { project: "src", url: "https://src.example/mcp" },
-        "/opt/elsewhere": { project: "outside" },
-      },
-    });
-  });
+  it.effect(
+    "adds to an existing rule written another way, and writes a path outside HOME as it is",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Effect.promise(scratchHome);
+        yield* Effect.promise(() => s.writeConfig({ paths: { "~/src/": { project: "src" } } }));
+        const src = yield* Effect.promise(() => s.directory("src"));
+        yield* withServices(editConfig("url", "https://src.example/mcp", { path: src }, s.env));
+        yield* withServices(editConfig("project", "outside", { path: "/opt/elsewhere" }, s.env));
+        assert.deepStrictEqual(yield* Effect.promise(() => readJson(s.configFile)), {
+          paths: {
+            "~/src/": { project: "src", url: "https://src.example/mcp" },
+            "/opt/elsewhere": { project: "outside" },
+          },
+        });
+      }),
+  );
 
   it("writes hooks globally, per harness and per directory", async () => {
     const s = await scratchHome();
@@ -162,18 +176,22 @@ describe("rotta config unset", () => {
     assert.isFalse((await unset("hook", "after_run")).changed);
   });
 
-  it("doesn't create a config file to remove nothing from", async () => {
-    const s = await scratchHome();
-    const result = editConfig("url", undefined, {}, s.env);
-    assert.deepStrictEqual(result, {
-      file: s.configFile,
-      at: "url",
-      value: undefined,
-      changed: false,
-    });
-    await readFile(s.configFile).then(
-      () => assert.fail("the config file was created"),
-      () => undefined,
-    );
-  });
+  it.effect("doesn't create a config file to remove nothing from", () =>
+    Effect.gen(function* () {
+      const s = yield* Effect.promise(scratchHome);
+      const result = yield* withServices(editConfig("url", undefined, {}, s.env));
+      assert.deepStrictEqual(result, {
+        file: s.configFile,
+        at: "url",
+        value: undefined,
+        changed: false,
+      });
+      yield* Effect.promise(() =>
+        readFile(s.configFile).then(
+          () => assert.fail("the config file was created"),
+          () => undefined,
+        ),
+      );
+    }),
+  );
 });

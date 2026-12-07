@@ -51,6 +51,7 @@ import {
 import { isObject } from "@rotta/core";
 import { projectNameError } from "@rotta/core/projectName";
 import { contextHeading, listTools, promptList, RottaToolkit } from "@rotta/server";
+import { Effect, type Layer } from "effect";
 import { hookValues } from "./config.ts";
 import { authorize, credentialsFile, loginFix, originOf } from "./credentials.ts";
 import {
@@ -60,8 +61,13 @@ import {
   type ProcessEntry,
   type ProjectSource,
 } from "./identify.ts";
+import { layerServices } from "./platform.ts";
 import { send, type UpstreamOutcome } from "./upstream.ts";
 import { version } from "./version.ts";
+
+/** Runs one of the Effects this module's Promise code calls, with the platform's services. */
+const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layerServices>>): Promise<A> =>
+  Effect.runPromise(effect.pipe(Effect.provide(layerServices)));
 
 /** What the relay runs with: its directory, environment and harness, and test seams. */
 export interface RelayOptions {
@@ -237,8 +243,13 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   // The parent processes don't change, so the table is read once, and not
   // at all when the harness is given.
   const table =
-    options.harness === undefined ? (options.processes ?? readProcessTable)() : undefined;
-  const resolve = () => identify({ cwd, env, harness: options.harness, processes: () => table });
+    options.harness === undefined
+      ? options.processes !== undefined
+        ? options.processes()
+        : await run(readProcessTable)
+      : undefined;
+  const resolve = () =>
+    run(identify({ cwd, env, harness: options.harness, processes: Effect.succeed(table) }));
 
   let bundledTools: ReadonlyArray<Record<string, unknown>> | undefined;
   const bundled = () => (bundledTools ??= listTools(RottaToolkit));
@@ -278,9 +289,9 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     probe = setInterval(() => {
       if (probing) return;
       probing = true;
-      const identity = resolve();
-      void forward(identity, "tools/list", {}, { timeoutMs: listTimeoutMs })
-        .then((answer) => {
+      void resolve()
+        .then(async (identity) => {
+          const answer = await forward(identity, "tools/list", {}, { timeoutMs: listTimeoutMs });
           if (answer.ok || answer.answered === true) reached(identity.url.value);
         })
         .catch(() => {})
@@ -301,7 +312,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     params: Record<string, unknown>,
     fallback: () => unknown,
   ): Promise<Record<string, unknown>> => {
-    const identity = resolve();
+    const identity = await resolve();
     const answer = await within(
       forward(identity, `${kind}/list`, params, { timeoutMs: listTimeoutMs }).catch(
         (): Forwarded => ({ ok: false, refused: { code: "server_error", message: "" } }),
@@ -350,7 +361,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     const hooks = hookValues(identity.hooks);
     let stale: string | undefined;
     for (let attempt = 0; ; attempt++) {
-      const auth = await authorize(url, { env, stale, fetchFn });
+      const auth = await run(authorize(url, { env, stale, fetchFn }));
       if (auth.kind === "signed-out") {
         return {
           ok: false,
@@ -371,23 +382,25 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
           },
         };
       }
-      const outcome = await send({
-        url,
-        method,
-        params,
-        project: request.project ?? identity.project.value,
-        clientInfo: server?.getClientVersion(),
-        meta: request.meta,
-        actor: {
-          host: identity.host.value,
-          session: harness?.session,
-          model: harness?.model,
-        },
-        hooks,
-        authorization: auth.kind === "bearer" ? `Bearer ${auth.token}` : undefined,
-        timeoutMs: request.timeoutMs,
-        fetchFn,
-      });
+      const outcome = await run(
+        send({
+          url,
+          method,
+          params,
+          project: request.project ?? identity.project.value,
+          clientInfo: server?.getClientVersion(),
+          meta: request.meta,
+          actor: {
+            host: identity.host.value,
+            session: harness?.session,
+            model: harness?.model,
+          },
+          hooks,
+          authorization: auth.kind === "bearer" ? `Bearer ${auth.token}` : undefined,
+          timeoutMs: request.timeoutMs,
+          fetchFn,
+        }),
+      );
       // A refused token may have been revoked or expired early: refresh it once.
       if (outcome.kind === "unauthorized" && auth.kind === "bearer" && attempt === 0) {
         stale = auth.token;
@@ -415,7 +428,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     return rest;
   };
 
-  const started = resolve();
+  const started = await resolve();
   // Whatever goes wrong, the relay starts and each call reports its own cause.
   // A harness waits only so long for a server to start, and renewing a
   // sign-in can wait for another relay's lock, so the relay starts without
@@ -442,7 +455,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
     }),
   );
   server = new Server(
-    { name: "rotta", version },
+    { name: "rotta", version: await run(version) },
     {
       capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
       instructions: sessionInstructions(started, discovered),
@@ -465,7 +478,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   );
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const identity = resolve();
+    const identity = await resolve();
     const args = request.params.arguments ?? {};
     const named = args["project"];
     // A `project` argument is the call's project, sent as the header the
@@ -486,7 +499,7 @@ export const makeRelay = async (options: RelayOptions = {}): Promise<Server> => 
   });
 
   server.setRequestHandler(GetPromptRequestSchema, async (request) => {
-    const identity = resolve();
+    const identity = await resolve();
     const forwarded = await forward(identity, "prompts/get", paramsOf(request.params), {
       meta: metaOf(request.params),
     });
@@ -537,8 +550,11 @@ export const runRelay = async (options: RelayOptions = {}): Promise<void> => {
   await server.connect(new StdioServerTransport());
   // A harness that closes stdin is done with the relay.
   process.stdin.once("end", () => void server.close());
+  const [running, signIns] = await run(
+    Effect.all([version, credentialsFile(options.env ?? process.env)]),
+  );
   process.stderr.write(
-    `rotta mcp ${version}: relaying for ${options.cwd ?? process.cwd()}; sign-ins in ${credentialsFile(options.env ?? process.env)}\n`,
+    `rotta mcp ${running}: relaying for ${options.cwd ?? process.cwd()}; sign-ins in ${signIns}\n`,
   );
   await closed;
 };
