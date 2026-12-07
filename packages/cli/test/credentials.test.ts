@@ -499,6 +499,28 @@ describe("the credentials lock", () => {
     }),
   );
 
+  it.live("gives up on a call in this process that holds it past the wait", () =>
+    Effect.gen(function* () {
+      const s = yield* scratch;
+      const holding = yield* Effect.forkChild(
+        withServices(withCredentialsLock(s.credentialsFile, Effect.sleep(1_000))),
+      );
+      yield* Effect.sleep(100);
+      const started = Date.now();
+      const failed = yield* Effect.flip(
+        withServices(withCredentialsLock(s.credentialsFile, Effect.void, 200)),
+      );
+      assert.include(failed.message, "another call in this process");
+      assert.isBelow(Date.now() - started, 800);
+      yield* Fiber.join(holding);
+      // Both the permit and the lock were given back.
+      assert.strictEqual(
+        yield* withServices(withCredentialsLock(s.credentialsFile, Effect.succeed("ran"), 200)),
+        "ran",
+      );
+    }),
+  );
+
   it.live("is signed out, not failed, when the stored sign-in can't be read", () =>
     Effect.gen(function* () {
       const s = yield* scratch;

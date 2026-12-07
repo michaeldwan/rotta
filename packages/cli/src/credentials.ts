@@ -231,8 +231,9 @@ const holderOf = (lock: string): Semaphore.Semaphore => {
  * (`takeOver`). When `run` ends, the lock is removed only if it still holds
  * this process's pid, so a holder that was suspended past `lockStaleMs`
  * doesn't remove the lock of whoever took over. This process's calls take
- * it one at a time (`holderOf`). Waiting can be interrupted; taking the lock
- * can't, so an interrupted wait leaves no lock behind.
+ * it one at a time (`holderOf`): each waits for its permit, then for the
+ * lock, both within `waitMs`. Waiting can be interrupted; taking the permit
+ * and the lock can't, so an interrupted wait leaves neither held.
  */
 export const withCredentialsLock = <A, E, R>(
   file: string,
@@ -254,23 +255,33 @@ export const withCredentialsLock = <A, E, R>(
         yield* Effect.ignore(fs.remove(lock, { recursive: true, force: true }));
       }
     });
-    const held = Effect.uninterruptibleMask((restore) =>
+    const holder = holderOf(lock);
+    let permitted = false;
+    const giveBack = Effect.suspend(() => {
+      if (!permitted) return Effect.void;
+      permitted = false;
+      return Effect.asVoid(holder.release(1));
+    });
+    return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         for (;;) {
-          if (yield* takeLock(lock).pipe(Effect.mapError(lockFailed))) break;
-          if (yield* stale(lock)) {
-            yield* takeOver(lock);
-            continue;
+          if (!permitted) permitted = yield* holder.takeIfAvailable(1);
+          if (permitted) {
+            if (yield* takeLock(lock).pipe(Effect.mapError(lockFailed))) break;
+            if (yield* stale(lock)) {
+              yield* takeOver(lock);
+              continue;
+            }
           }
           if ((yield* Clock.currentTimeMillis) > deadline) {
-            return yield* new CredentialsError({ message: `${lock} is held by another process` });
+            const holds = permitted ? "another process" : "another call in this process";
+            return yield* new CredentialsError({ message: `${lock} is held by ${holds}` });
           }
           yield* restore(Effect.sleep(50));
         }
         return yield* restore(run).pipe(Effect.ensuring(release));
-      }),
+      }).pipe(Effect.ensuring(giveBack)),
     );
-    return yield* holderOf(lock).withPermit(held);
   });
 
 const stored = (

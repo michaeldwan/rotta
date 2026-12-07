@@ -207,7 +207,9 @@ describe("rotta setup", () => {
         adapters: [],
         cwd: s.home,
       });
-      assert.match(ruled.url?.note ?? "", /ROTTA_MCP_URL/);
+      assert.include(ruled.url?.note, "ROTTA_MCP_URL");
+      assert.include(ruled.url?.note, `rotta config unset url --path ${s.home}`);
+      assert.notInclude(ruled.url?.note, "--url");
     }).pipe(withServices),
   );
 
@@ -517,6 +519,10 @@ describe("rotta setup, checking the integrations' versions", () => {
     assert.strictEqual(compareVersions("2026.12.3", "2026.12.3"), 0);
     assert.isBelow(compareVersions("2026.12.3-rc.1", "2026.12.3")!, 0);
     assert.isAbove(compareVersions("2026.12.3-rc.10", "2026.12.3-rc.2")!, 0);
+    assert.isAbove(
+      compareVersions("2026.12.3-rc.9007199254740993", "2026.12.3-rc.9007199254740992")!,
+      0,
+    );
     assert.isBelow(compareVersions("2026.12.3-rc", "2026.12.3-rc.1")!, 0);
     assert.isBelow(compareVersions("2026.12.3-1", "2026.12.3-alpha")!, 0);
     assert.isBelow(compareVersions("2026.12.3-alpha", "2026.12.3-beta")!, 0);

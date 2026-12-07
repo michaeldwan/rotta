@@ -362,7 +362,8 @@ const checkMcpJson = (
         }
         const servers = isObject(parsed) ? parsed["mcpServers"] : undefined;
         const entry = isObject(servers) ? servers["rotta"] : undefined;
-        const registers = entry === undefined ? undefined : otherServer(entry, url, record, path);
+        const registers =
+          entry === undefined ? undefined : otherServer(entry, url, record, path, inspection.env);
         if (registers !== undefined) others.push({ file, registers });
       }
       const parent = path.dirname(dir);
@@ -394,10 +395,35 @@ const checkMcpJson = (
     };
   });
 
-/** Whether `named` is the server at `url`. */
-const sameServer = (named: string, url: string | undefined): boolean => {
+/**
+ * `text` with its `${VAR}` and `${VAR:-default}` references to `env`
+ * expanded, as Claude Code expands a `.mcp.json` server's values. Undefined
+ * when one names a variable that's unset and has no default, which Claude
+ * Code leaves as it is.
+ */
+const expand = (text: string, env: NodeJS.ProcessEnv): string | undefined => {
+  let unset = false;
+  const expanded = text.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
+    (reference, name: string, fallback: string | undefined) => {
+      const value = env[name] ?? fallback;
+      if (value === undefined) unset = true;
+      return value ?? reference;
+    },
+  );
+  return unset ? undefined : expanded;
+};
+
+/**
+ * Whether `named` is the server at `url`, after expanding its references to
+ * `env`. One that names an unset variable can't be told apart, so it
+ * counts as the same.
+ */
+const sameServer = (named: string, url: string | undefined, env: NodeJS.ProcessEnv): boolean => {
+  const value = expand(named, env);
+  if (value === undefined) return true;
   try {
-    return url !== undefined && withMcpPath(named) === url;
+    return url !== undefined && withMcpPath(value) === url;
   } catch {
     return false;
   }
@@ -409,11 +435,12 @@ const otherServer = (
   url: string | undefined,
   record: RelayRecord | undefined,
   path: Path.Path,
+  env: NodeJS.ProcessEnv,
 ): string | undefined => {
   if (!isObject(entry)) return "an entry that isn't an object";
   if (typeof entry["url"] === "string") {
     const named = entry["url"];
-    return sameServer(named, url) ? undefined : `the server at ${named}`;
+    return sameServer(named, url, env) ? undefined : `the server at ${named}`;
   }
   if (typeof entry["command"] === "string") {
     const command = entry["command"];
@@ -424,7 +451,7 @@ const otherServer = (
     if (!relay) return shown;
     // The relay reaches the server its environment's ROTTA_MCP_URL names before the config file's.
     const named = isObject(entry["env"]) ? entry["env"]["ROTTA_MCP_URL"] : undefined;
-    return typeof named !== "string" || named === "" || sameServer(named, url)
+    return typeof named !== "string" || named === "" || sameServer(named, url, env)
       ? undefined
       : `${shown} with ROTTA_MCP_URL ${named}`;
   }
@@ -535,22 +562,15 @@ const integrationFinding = (integration: IntegrationCheck, inspection: Inspectio
       apply: setUpAgain(adapter, inspection, ["register", "installSkills"]),
     };
   }
-  if (integration.disabled === true) {
-    return {
-      check: {
-        ...check,
-        repair: `turn ${integration.integration ?? "its integration"} on in ${integration.title}, as \`rotta setup\` does`,
-      },
-      apply: setUpAgain(adapter, inspection, ["register", "installSkills"]),
-    };
-  }
   // Only an integration behind this CLI's release can be brought up to it.
-  if (expected === undefined || (compareVersions(installed, expected) ?? 0) >= 0) return { check };
+  const behind = expected !== undefined && (compareVersions(installed, expected) ?? 0) < 0;
+  const off = integration.disabled === true;
+  if (!behind && !off) return { check };
+  const named = integration.integration ?? "its integration";
+  const change =
+    off && behind ? `turn on and update ${named}` : off ? `turn ${named} on` : `update ${named}`;
   return {
-    check: {
-      ...check,
-      repair: `update ${integration.integration ?? "its integration"} in ${integration.title}, as \`rotta setup\` does`,
-    },
+    check: { ...check, repair: `${change} in ${integration.title}, as \`rotta setup\` does` },
     apply: setUpAgain(adapter, inspection, ["register", "installSkills"]),
   };
 };

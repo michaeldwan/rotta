@@ -630,27 +630,29 @@ export const checkIntegrations = (
           } as const;
         }
         const { step, ...versions } = compareInstalled(adapter, installed, expected);
+        const off = installed.disabled === true;
         const found = {
           ...agent,
           agent_installed: true,
           integration: installed.integration,
           ...versions,
+          ...(off ? { disabled: true } : {}),
         };
         const named = `${installed.integration} ${installed.version}`;
+        const turnedOff = `turned off, so ${adapter.title} doesn't load it`;
         if (step.status === "failed") {
           return {
             ...found,
             status: "problem",
-            detail: step.detail,
+            detail: off ? `${step.detail}; it's also ${turnedOff}` : step.detail,
             ...(step.fix !== undefined ? { fix: step.fix } : {}),
           };
         }
-        return installed.disabled === true
+        return off
           ? {
               ...found,
-              disabled: true,
               status: "problem",
-              detail: `${named} is installed but turned off, so ${adapter.title} doesn't load it`,
+              detail: `${named} is installed but ${turnedOff}`,
               fix: "run `rotta setup`",
             }
           : {

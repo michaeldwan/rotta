@@ -272,6 +272,24 @@ describe("rotta doctor", () => {
       assert.include(check, { status: "problem" });
       assert.include(check?.detail, "ROTTA_MCP_URL https://other.example");
       assert.notInclude(check?.detail, join(s.home, "src", ".mcp.json"));
+
+      // Claude Code expands a reference to the environment, as doctor does.
+      const env = {
+        ...s.env,
+        SHARED: "http://127.0.0.1:8787/mcp",
+        ELSEWHERE: "https://other.example",
+      };
+      const mcpCheck = (value: string) =>
+        Effect.gen(function* () {
+          yield* promise(() => writeFile(join(repo, ".mcp.json"), relay(value)));
+          const found = yield* runDoctor({ ...options(s, repo, [], cli), env });
+          return byName(found)["mcp_json"]?.status;
+        });
+      assert.strictEqual(yield* mcpCheck("${SHARED}"), "ok");
+      assert.strictEqual(yield* mcpCheck("${UNSET:-http://127.0.0.1:8787}"), "ok");
+      // An unset variable with no default can't be told apart from this server.
+      assert.strictEqual(yield* mcpCheck("${UNSET}"), "ok");
+      assert.strictEqual(yield* mcpCheck("${ELSEWHERE}"), "problem");
     }).pipe(withServices),
   );
 
@@ -350,6 +368,22 @@ describe("rotta doctor", () => {
       );
       assert.strictEqual(byName(report)["integration:codex"]?.status, "ok");
       assert.isFalse(codex.disabled);
+
+      // Turned off and behind: both are said, and one fix does both.
+      const behind: HarnessAdapter = {
+        ...adapter,
+        installedVersion: () =>
+          Effect.succeed({
+            integration: "rotta@rotta",
+            version: "2026.12.2",
+            disabled: true,
+            updateFix: () => "update it",
+          }),
+      };
+      const both = byName(yield* runDoctor(options(s, repo, [behind], cli)))["integration:codex"];
+      assert.include(both, { status: "problem", disabled: true, installed: "2026.12.2" });
+      assert.include(both?.detail, "also turned off");
+      assert.include(both?.repair, "turn on and update rotta@rotta");
     }).pipe(withServices),
   );
 

@@ -644,17 +644,16 @@ const findUrl = (
         message: `${url.missing}: pass --url <the server's MCP URL>`,
       });
     }
+    if (url.source !== "ROTTA_MCP_URL") return { value: url.value };
     // What a harness that doesn't pass the shell's environment on resolves:
     // the config file's `paths` rule for this directory, else its `url`.
-    const held =
-      url.source !== "ROTTA_MCP_URL" ||
-      (yield* resolve({ ...env, ROTTA_MCP_URL: undefined })).value === url.value;
-    return {
-      value: url.value,
-      ...(!held
-        ? {
-            note: "the URL is ROTTA_MCP_URL's, which the config file doesn't hold; a harness that doesn't pass your shell's environment on, such as Codex, won't see it. Pass it with --url to save it.",
-          }
-        : {}),
-    };
+    const without = yield* resolve({ ...env, ROTTA_MCP_URL: undefined });
+    if (without.value === url.value) return { value: url.value };
+    const harness = "a harness that doesn't pass your shell's environment on, such as Codex";
+    // --url saves the global `url`, which a `paths` rule for the directory comes before.
+    const note =
+      without.value !== undefined && without.source === "paths"
+        ? `the URL is ROTTA_MCP_URL's, but the config file's rule for ${without.path} gives ${without.value}, which ${harness} uses. Change the rule with \`rotta config set url <url> --path ${without.path}\`, or remove it with \`rotta config unset url --path ${without.path}\`.`
+        : `the URL is ROTTA_MCP_URL's, which the config file doesn't hold; ${harness} won't see it. Pass it with --url to save it.`;
+    return { value: url.value, note };
   });

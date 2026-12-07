@@ -63,7 +63,12 @@ const comparePrerelease = (a: string, b: string): number => {
     const [one, two] = [left[index]!, right[index]!];
     if (one === two) continue;
     const [oneNumber, twoNumber] = [numeric.test(one), numeric.test(two)];
-    if (oneNumber && twoNumber) return Number(one) - Number(two);
+    if (oneNumber && twoNumber) {
+      // As BigInts, since an identifier can be past what a Number holds exactly.
+      const difference = BigInt(one) - BigInt(two);
+      if (difference === 0n) continue;
+      return difference < 0n ? -1 : 1;
+    }
     if (oneNumber !== twoNumber) return oneNumber ? -1 : 1;
     return one < two ? -1 : 1;
   }
