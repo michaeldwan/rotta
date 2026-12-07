@@ -81,7 +81,7 @@ with MCP `show`. Never create test records there: deletion is irreversible, not
 cleanup with undo.
 
 The CLI, run from a checkout with `bin/rotta-dev` and published as `rotta`,
-connects agents (`setup`, `mcp`, `identify`, `config`, `login`) and moves
+connects agents (`setup`, `uninstall`, `mcp`, `identify`, `config`, `login`) and moves
 projects with `rotta push` and `rotta pull`. Those two copy a whole project
 between a Worker and a local store directory of SQLite files. One project is one database in `projects/`; backups
 are in `backups/<project>/`. A slash in a project name becomes `+` in both file
@@ -98,8 +98,8 @@ only on a scratch or dev store.
 **No branch installs over the live integrations.** `mise run dogfood` refuses
 outside `main`. It runs `rotta setup --from` the checkout, which rewrites the
 rotta integrations of Claude Code, Codex and pi on PATH and the relay record
-in `~/.config/rotta`. Don't use it, or `rotta setup` outside a scratch home,
-to test a branch; "MCP and harnesses" below has the scratch-home setup. A
+in `~/.config/rotta`. Don't use it, or `rotta setup` or `rotta uninstall`
+outside a scratch home, to test a branch; "MCP and harnesses" below has the scratch-home setup. A
 bounded task can forbid these actions on `main` too -- follow its boundaries.
 
 **Deploy from the separate deployment repo.** Follow the
@@ -199,9 +199,11 @@ through MCP `prime`. The server also exposes `planning`, `execute` and
 
 An agent may run `rotta identify` to see the server and project a directory
 resolves, as the server's instructions suggest when a session has no project.
-`rotta setup`, `rotta login`, `rotta logout` and `rotta config` change the
-human's machine-wide configuration: run them only in a scratch home unless
-the human asks.
+`rotta setup`, `rotta uninstall`, `rotta login`, `rotta logout` and
+`rotta config` change the human's machine-wide configuration: run them only
+in a scratch home unless the human asks. `rotta uninstall` asks nothing
+before it removes the agents' integrations, the config file, the sign-ins
+and the installed binary.
 
 **Test a branch only in a scratch home.** A session started normally uses the
 human's installed integrations, which reach the hosted server. To test a
@@ -257,7 +259,10 @@ loads the rotta extension from the scratch home and reaches the dev server.
   beside it (`src/credentials.ts`). `rotta mcp` (`src/relay.ts`) is the
   stdio relay every harness runs, and `rotta setup` (`src/setup.ts`)
   connects a machine's harnesses through one adapter each in
-  `src/harnesses/`. `rotta status` (`src/status.ts`) reads what a directory
+  `src/harnesses/`. `rotta uninstall` (`src/uninstall.ts`) runs each
+  adapter's `remove` step, then removes the config file, the relay file, the
+  sign-ins, the binary at its fixed path and `install.sh`'s link to it; with
+  harnesses named it runs only their `remove` steps. `rotta status` (`src/status.ts`) reads what a directory
   is connected to and changes nothing; `rotta doctor` (`src/doctor.ts`) runs
   those checks and more, and fixes problems by rerunning setup's steps.
   Tests of these run in a scratch home (`test/home.ts`).

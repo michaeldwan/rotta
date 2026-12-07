@@ -41,7 +41,7 @@ For Codex, setup:
 Codex installs a plugin by copying it into `plugins/cache/`, so setup adds the
 plugin again on every run and reports it changed only when the copy changed.
 Run setup again to update the plugin, then start a new thread.
-`rotta setup --remove codex` removes the server, the plugin and the marketplace.
+`rotta uninstall codex` removes the server, the plugin and the marketplace.
 
 ## How Codex runs the relay
 

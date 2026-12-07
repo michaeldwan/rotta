@@ -5,8 +5,9 @@ Cloudflare's free plans. This guide walks through deploying it by hand and
 operating it afterward.
 
 - **Setup:** [What a deployment is](#what-a-deployment-is) · [Set it up](#set-it-up) · [Connect your agents](#connect-your-agents)
-- **Operate:** [Configure](#configure) · [Update a deployment](#update-a-deployment) · [Add and remove people](#add-and-remove-people)
-- **Data & local dev:** [Backups and restore](#backups-and-restore) · [Move a project in or out](#move-a-project-in-or-out) · [Run the deployment repo locally](#run-the-deployment-repo-locally)
+- **Operate:** [Configure](#configure) · [Update a deployment](#update-a-deployment) · [Add and remove people](#add-and-remove-people) · [Delete a deployment](#delete-a-deployment)
+- **Data:** [Backups and restore](#backups-and-restore) · [Move a project in or out](#move-a-project-in-or-out)
+- **Before deploying:** [Check your deployment repo before deploying](#check-your-deployment-repo-before-deploying)
 
 ## What a deployment is
 
@@ -166,7 +167,7 @@ pnpm exec cf deploy --mode deploy --dry-run
 
 This builds the Worker and previews the deploy without touching your account.
 `cf deploy` and `cf dev` always require `--mode`: `deploy` for production, or
-`dev` / `dev-ai` for [local runs](#run-the-deployment-repo-locally).
+`dev` / `dev-ai` for a [local check](#check-your-deployment-repo-before-deploying).
 
 ### 3. Sign in to Cloudflare
 
@@ -295,8 +296,9 @@ rotta setup --url https://rotta.example.com
 If the shell can't find `rotta`, add `~/.local/bin` to your `PATH` with
 `export PATH="$HOME/.local/bin:$PATH"` in your shell's profile, then run setup.
 Setup signs you in through Access in your browser once, and connects Claude
-Code, Codex and pi. See [Connect agents](connect-agents.md) for the other ways
-to install the CLI, choosing projects, hooks and the config file.
+Code, Codex, pi and Antigravity. See [Connect agents](connect-agents.md) for
+the other ways to install the CLI, choosing projects, hooks and the config
+file.
 
 ## Configure
 
@@ -402,6 +404,79 @@ Access controls → Policies**, or via `cf`):
 - **Remove someone:** delete their rule. Existing Access sessions last up to 14
   days, so revoke their sessions in Zero Trust to cut them off immediately.
   Their past changes keep their email as author.
+
+## Delete a deployment
+
+Deleting a deployment is permanent. Treat every project on it, and every
+backup in its bucket, as gone once you delete the Worker and the bucket.
+
+> [!TIP]
+> **Prefer to have your agent do this?** Open your agent in the deployment
+> repo and ask it to delete the deployment following the "Delete a deployment"
+> section of
+> [skills/rotta-cloudflare-setup/SKILL.md](https://github.com/michaeldwan/rotta/blob/main/skills/rotta-cloudflare-setup/SKILL.md).
+> It asks for approval before every change to your account.
+
+1. **Keep a copy of each project you want.** The dashboard's project list
+   shows them. Pull each into a local directory:
+
+   ```sh
+   rotta pull acme/web https://rotta.example.com --dir ~/rotta-archive
+   ```
+
+   [Move a project in or out](#move-a-project-in-or-out) covers pushing one
+   to another deployment later.
+
+2. **Find the resources.** From the deployment repo, signed in to the right
+   account ([step 3](#3-sign-in-to-cloudflare)), list the Worker, the backup
+   bucket the first deploy created, and the Access application and policy you
+   created in [step 4](#4-protect-the-hostname-with-access):
+
+   ```sh
+   pnpm exec cf workers list
+   pnpm exec cf r2 buckets list
+   pnpm exec cf zero-trust access applications list
+   pnpm exec cf zero-trust access policies list
+   ```
+
+3. **Delete the Worker first,** while Access still protects the hostname, so
+   it's never reachable signed out:
+
+   ```sh
+   pnpm exec cf workers delete <worker>
+   ```
+
+4. **Delete the Access application, then its policy:**
+
+   ```sh
+   pnpm exec cf zero-trust access applications delete <app id>
+   pnpm exec cf zero-trust access policies delete <policy id>
+   ```
+
+   Keep a policy that other applications use.
+
+5. **Delete the backup bucket:**
+
+   ```sh
+   pnpm exec cf r2 buckets delete <bucket name>
+   ```
+
+   If Cloudflare refuses a bucket that still holds backups, empty it under
+   **R2** in the dashboard first.
+
+6. **Check.** Run the list commands again. The Worker, bucket, application
+   and policy should be gone, and the hostname should no longer serve rotta.
+
+7. **On each machine that connected to it,** run `rotta uninstall`. It takes
+   rotta out of every agent and removes the config file, sign-ins and binary
+   ([Uninstall](connect-agents.md#uninstall)). On a machine that also uses
+   another rotta server, run `rotta logout https://rotta.example.com` instead
+   and set the other server's URL with `rotta config set url <url>`.
+
+You can delete the same resources in the Cloudflare dashboard: the Worker
+under **Workers & Pages**, the bucket under **R2**, and the application and
+policy under **Zero Trust → Access controls**. Delete the deployment repo
+when you no longer need it.
 
 ## Backups and restore
 
@@ -557,9 +632,11 @@ Key rules:
   `saved`, the file holding the rows a `--replace` replaced; for a push,
   `snapshot`, the file sent; and for a pull, `database` and `created`.
 
-## Run the deployment repo locally
+## Check your deployment repo before deploying
 
-Run your deployment's exact build locally with no Cloudflare account:
+Before a first deploy or an update, you can run your deployment repo's exact
+build on your own machine. It needs no Cloudflare account and changes nothing
+on one:
 
 ```sh
 cd ~/rotta-deployment
@@ -570,7 +647,10 @@ pnpm exec cf dev --mode dev
 The dashboard runs at `http://127.0.0.1:8787/` and MCP at
 `http://127.0.0.1:8787/mcp`, starting with no projects. Without `.dev.vars`,
 every route except `/_/health` returns 401 (`ROTTA_DEV_EMAIL` only applies on
-loopback).
+loopback). `/_/health` reports the version you're about to deploy.
 
 `--mode dev` disables summaries; `--mode dev-ai` enables them using Workers AI
 on the account `cf` is signed in to.
+
+This checks the build. Its projects stay on your machine and aren't in the
+deployment, so deploy to use rotta.
